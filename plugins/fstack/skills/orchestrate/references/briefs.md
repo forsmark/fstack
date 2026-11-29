@@ -29,6 +29,29 @@ Budget: about <n> tool calls                            (optional, for an open q
 
 Haiku 5.5 searches less often when it does not know today's date.
 
+## Researcher
+
+```
+Question: <one open question>
+Why: <the decision that the answer feeds>
+Known: <what you know, and what you ruled out>
+Start from: <paths, docs or URLs>                       (optional)
+Holds for: <the versions or the date that the answer must apply to>
+Options: <the options to compare, and the criteria>     (a choice only)
+Leave to others: <what another researcher covers>       (fan-out only)
+Done when: <what the answer must settle>, or new sources add no new fact.
+Answer form: <a recommendation, a table of options, or a list>
+Findings file: <the absolute path of a new Markdown file>
+Today's date: <date>
+Budget: about <n> tool calls
+```
+
+- Always set the budget. The researcher runs at `xhigh`, and without a budget it can follow side questions for many tool calls.
+- Start a fan-out of researchers only when the user asks for it. Each one runs on Opus at `xhigh`.
+- Put the findings file in the session's scratchpad, unless the user wants the findings kept in the project. The researcher writes the full report there and replies with the path and the answer only.
+- Give the researcher the question, not your guess at the answer. A researcher that gets a hypothesis tends to confirm it.
+- Name the versions or the date. A search can rank the docs of an older version first.
+
 ## Worker
 
 ```

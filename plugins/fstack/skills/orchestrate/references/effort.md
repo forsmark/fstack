@@ -12,6 +12,8 @@ Effort sets how many tokens a model spends on a reply: its thinking, its text an
 | `xhigh` | One long agentic or coding task, of more than about 30 minutes. |
 | `max` | The rare task where time and tokens do not matter. It often gains little over `xhigh`. |
 
+`fstack:researcher` runs at `xhigh` by default, also for a short question. The guide in the table above does not set its level.
+
 At a lower level a model makes fewer tool calls, combines operations, and confirms in fewer words. At a higher level it plans aloud and makes more calls. Effort barely changes the length of a reply, so state the length you want in the brief.
 
 ## Models

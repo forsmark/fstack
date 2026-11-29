@@ -12,13 +12,14 @@ finished work without its history. Then it splits by the context each piece
 needs, picks an agent and an effort level for each piece, writes the briefs,
 and plans what happens when an agent fails.
 
-It works with the three agents of the fstack plugin:
+It works with the four agents of the fstack plugin:
 
 | Agent | Model | Effort | What it does |
 | --- | --- | --- | --- |
 | `fstack:reader` | Haiku 5.5 | low | Reads and reports, with paths and lines. Changes nothing. |
 | `fstack:worker` | Opus | medium | Does one scoped task, such as a change with its tests. |
 | `fstack:verifier` | Opus | medium | Checks finished work against criteria, and judges findings. Changes nothing. |
+| `fstack:researcher` | Opus | xhigh | Answers one open question from many sources, and weighs them. Writes only its findings file. |
 
 Each agent has its own tools and prompt.
 

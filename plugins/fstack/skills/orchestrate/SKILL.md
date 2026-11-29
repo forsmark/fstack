@@ -66,20 +66,22 @@ Done when each piece names what it reads and what it writes, and no two pieces w
 | Role | Agent | Model | Effort |
 | --- | --- | --- | --- |
 | A lookup, a search, or one path of a parallel read | `fstack:reader` | Haiku 5.5 | low |
+| One open question that needs many sources and judgement, such as a choice between two libraries | `fstack:researcher` | Opus | xhigh |
 | One scoped task, such as a change with its tests | `fstack:worker` | Opus | medium |
 | One whole task of a batch, such as a backlog task that carries an OpenSpec change | `fstack:worker` | Opus | high, passed on the Agent call |
 | A check of finished work, or a verdict on findings | `fstack:verifier` | Opus | medium |
 | A wide search of an unknown codebase | `Explore` | its own | its own |
 | A piece that needs this conversation | a fork | this session's | this session's |
 
-The fstack agents set their own model and effort. The worker and the verifier run on Opus whatever model the session runs on. A `model` that you pass on the Agent call overrides that. For any other agent, pass `effort` on the Agent call.
+The fstack agents set their own model and effort. The worker, the verifier and the researcher run on Opus whatever model the session runs on. A `model` that you pass on the Agent call overrides that. For any other agent, pass `effort` on the Agent call.
 
 - Haiku 5.5 costs five times more per token when the prompt of a request passes 100K tokens. A reader at a higher effort makes more tool calls, so its prompt grows faster. Keep the reader at low and give it one narrow question. Split a wide read across several readers.
-- When a read needs judgement, such as a choice between two designs, pass `model` on the Agent call to run the reader on a larger model.
+- The researcher runs on Opus at `xhigh`, the highest level of the fstack agents. On the same task, a higher level spends more tokens. Give it one open question that needs many sources and judgement, and a budget. Give a lookup with a known place to look to a reader. Research with many pieces, such as one check for each of many sources, fits a workflow. Start a fan-out of researchers only when the user asks for it.
+- When one narrow read needs judgement, such as which of two code paths a caller takes, pass `model` on the Agent call to run the reader on a larger model.
 - An agent with no model runs on the session's model. Change its effort before you change its model. [references/effort.md](references/effort.md) lists the levels of each model and how Claude Code picks an agent's level.
 - An agent at low effort skips searches and checks more often. Give it a checklist. When its work comes back shallow, raise the effort before you add instructions.
 - Keep each fan-out uniform: the same agent, model, effort and tools. In a workflow run, a uniform fan-out also shares one prompt cache.
-- Raise an agent above `high` only when the user asks for it.
+- Raise an agent above `high` only when the user asks for it. The exception is the researcher, whose definition sets `xhigh` as its default.
 
 Done when each agent has an agent type, a model and an effort level.
 

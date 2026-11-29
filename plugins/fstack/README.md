@@ -9,13 +9,14 @@ The plugin that holds the fstack skills. Each skill runs as
 - [orchestrate](skills/orchestrate/README.md)
 - [openspec-migrate](skills/openspec-migrate/README.md)
 
-It also holds three agents, which the orchestrate skill hands work to. The
-reader runs on Haiku 5.5. The worker and the verifier run on Opus, whatever
-model the session runs on. Each agent sets its own effort level:
+It also holds four agents, which the orchestrate skill hands work to. The
+reader runs on Haiku 5.5. The worker, the verifier and the researcher run on
+Opus, whatever model the session runs on. Each agent sets its own effort level:
 
 - `fstack:reader`, low: reads and reports, and changes nothing.
 - `fstack:worker`, medium: does one scoped task, such as a change with its tests.
 - `fstack:verifier`, medium: checks finished work against criteria, and changes nothing.
+- `fstack:researcher`, xhigh: answers one open question from many sources, and writes only its findings file.
 
 Install it alone with:
 

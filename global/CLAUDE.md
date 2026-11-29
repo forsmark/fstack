@@ -16,7 +16,7 @@ Before you report work done, give it to `fstack:verifier` with the criteria, als
 
 Fix what fails. Then give the verifier one re-check that holds only the failed criteria and your fixes. A fix to wording or a comment needs no re-check. The review runs in the first round only. After the re-check, fix what still fails with no third check. Name in your report each criterion that no check passed.
 
-Set an effort level for each agent you start. `fstack:reader` runs at low. `fstack:worker` and `fstack:verifier` run at medium. For a whole task of a batch, such as a backlog task, pass `effort: high` on its Agent call. For any other agent, pass `effort` on the Agent call:
+Set an effort level for each agent you start. `fstack:reader` runs at low. `fstack:worker` and `fstack:verifier` run at medium. `fstack:researcher` runs at xhigh. For a whole task of a batch, such as a backlog task, pass `effort: high` on its Agent call. For any other agent, pass `effort` on the Agent call:
 
 - `low` for a lookup or a search with a checklist,
 - `medium` for a scoped task with a clear end,

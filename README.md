@@ -73,10 +73,12 @@ The skills ship in the `fstack` plugin, so each one runs as
 | [orchestrate](plugins/fstack/skills/orchestrate/README.md) | Plans work across subagents, forks and workflows: whether to split, how to split by context, and each agent's effort. |
 | [openspec-migrate](plugins/fstack/skills/openspec-migrate/README.md) | Temporary. Moves one repo to OpenSpec 2.1 skills. |
 
-The plugin also ships three agents for orchestrate. `fstack:reader` reads on
+The plugin also ships four agents for orchestrate. `fstack:reader` reads on
 Haiku 5.5 at low effort. `fstack:worker` does one scoped task at medium
-effort, and `fstack:verifier` checks finished work at medium effort. Both run on
-Opus, whatever model the session runs on.
+effort, and `fstack:verifier` checks finished work at medium effort.
+`fstack:researcher` answers one open question from many sources at xhigh
+effort, and writes the answer to a findings file. The worker, the verifier and
+the researcher run on Opus, whatever model the session runs on.
 
 ## Output styles
 
