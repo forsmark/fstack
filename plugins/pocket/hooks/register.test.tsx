@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import type { Question } from '../types'
-import { age, bandText, parseArgs, resolveAnswer, sorted } from './register'
+import { age, bandText, herdrValue, parseArgs, resolveAnswer, sorted } from './register'
 
 const NOW_MS = 1794909600000
 const DIR = '/home/u/.claude/pocket/-home-u-dev-shows'
@@ -29,13 +29,20 @@ const RESET = {
 
 type Engine = Parameters<Extract<Parameters<typeof test>[1], (...args: never[]) => unknown>>[1]
 type Dollar = Parameters<Extract<Parameters<typeof test>[1], (...args: never[]) => unknown>>[0]
-type World = { session?: string; drop?: string; isPaneOpen?: boolean }
+type World = {
+  session?: string
+  drop?: string
+  isPaneOpen?: boolean
+  env?: Record<string, string>
+  isHerdrDown?: boolean
+  isHerdrHung?: boolean
+}
 
 // Stands for the engine beneath the mod. Returns what the mod did.
 function engine(on: Engine, world: World = {}) {
   const clock = mock.clock(on, { now: NOW_MS })
   const session = mock.session(on)
-  mock.env(on, { HOME: '/home/u' })
+  mock.env(on, { HOME: '/home/u', ...world.env })
   const seen = {
     clock,
     files: {} as Record<string, string>,
@@ -43,6 +50,8 @@ function engine(on: Engine, world: World = {}) {
     toasts: [] as string[],
     notifications: [] as string[],
     opened: [] as string[],
+    herdr: [] as string[][],
+    herdrTimeouts: [] as (number | undefined)[],
     notes: () => session.appended().map(row => (row.message.content[0] as unknown as { text: string }).text),
     question: (id: string, where = DIR) => JSON.parse(seen.files[`${where}/${id}.json`]!) as Question,
   }
@@ -68,6 +77,12 @@ function engine(on: Engine, world: World = {}) {
   })
   on('process.run', (_, e) => {
     if (e.argv[0] === 'rm') delete seen.files[e.argv[2]!]
+    if (e.argv[2] === 'report-metadata') {
+      seen.herdr.push([...e.argv])
+      seen.herdrTimeouts.push(e.init?.timeoutMs)
+      if (world.isHerdrDown) throw new Error('herdr: no server')
+      if (world.isHerdrHung) return new Promise<never>(() => undefined)
+    }
     return { value: { exitCode: 0, stdout: '', stderr: '' } } as never
   })
   on('prompt.submit', (_, e) => {
@@ -78,6 +93,7 @@ function engine(on: Engine, world: World = {}) {
   on('turn.start', (_, e) => ({ turnId: e.turnId }) as never)
   on('turn.complete', () => ({ text: 'done' }) as never)
   on('session.compact', (_, e) => ({ messages: e.messages }) as never)
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }) as never)
   on('ui.toast', (_, e) => {
     seen.toasts.push((e as { text: string }).text)
     return { value: undefined }
@@ -379,4 +395,96 @@ test('the /pocket row is one line in the terminal while the pane shows the quest
     expect(await full.find({ type: 'Button', key: 'Q1:a' })).not.toBe(undefined)
     await full.unmount()
   }
+})
+
+const HERDR = { HERDR_ENV: '1', HERDR_PANE_ID: 'w1:p2', HERDR_BIN_PATH: '/opt/herdr' }
+// What each report to Herdr set: the token's flag and its value.
+const reports = (seen: { herdr: string[][] }) => seen.herdr.map(argv => argv.slice(6, 8).join(' '))
+const end = ($: Dollar, reason: string) => $.session.end({ reason, sessionId: 's1', resume: { id: 's1' } } as never)
+
+test('the Herdr token holds the open count, and no token means no open question', () => {
+  const one = (over: Partial<Question>) => ({ status: 'open', urgency: 'no_hurry', asked_at: NOW_MS, ...over }) as Question
+  expect(herdrValue([one({}), one({ urgency: 'blocks' }), one({ status: 'withdrawn' })])).toBe('pocket 2')
+  expect(herdrValue([one({ status: 'withdrawn' })])).toBe('')
+  expect(herdrValue([])).toBe('')
+})
+
+test('in a Herdr pane the count follows the pocket, and the end of the process clears it', async ($, on) => {
+  const seen = engine(on, { env: HERDR })
+  await start($)
+  await call($, ASK, RETENTION)
+  await call($, ASK, RESET)
+  await seen.clock.settle()
+  expect(reports(seen)).toEqual(['--clear-token pocket', '--token pocket=pocket 1', '--token pocket=pocket 2'])
+  expect(seen.herdr[2]).toEqual([
+    '/opt/herdr', 'pane', 'report-metadata', 'w1:p2', '--source', 'fstack:pocket', '--token', 'pocket=pocket 2', '--seq', expect.any(String),
+  ])
+  const seqs = seen.herdr.map(argv => BigInt(argv[9]!))
+  expect(seqs.every((seq, i) => i === 0 || seq > seqs[i - 1]!)).toBe(true)
+
+  await call($, UPDATE, { id: 'Q1', withdraw_reason: 'The backups changed.' })
+  await pocket($, '2 yes')
+  await seen.clock.settle()
+  expect(reports(seen).slice(3)).toEqual(['--token pocket=pocket 1', '--clear-token pocket'])
+
+  // After a /clear the process goes on in the same pane, so the token stays.
+  const before = seen.herdr.length
+  await end($, 'clear')
+  expect(seen.herdr.length).toBe(before)
+  await end($, 'prompt_input_exit')
+  expect(reports(seen).slice(before)).toEqual(['--clear-token pocket'])
+  expect(seen.herdrTimeouts.at(-1)).toBeLessThanOrEqual(1000)
+
+  // The process ends: a refresh after the end sends nothing.
+  await pocket($, '')
+  await turn($, seen)
+  expect(seen.herdr.length).toBe(before + 1)
+})
+
+test('a pane id without HERDR_ENV sends no report', async ($, on) => {
+  const seen = engine(on, { env: { HERDR_PANE_ID: 'w1:p2', HERDR_BIN_PATH: '/opt/herdr' } })
+  await start($)
+  await call($, ASK, RETENTION)
+  await end($, 'prompt_input_exit')
+  await seen.clock.settle()
+  expect(seen.herdr).toEqual([])
+})
+
+test('outside Herdr no report goes out', async ($, on) => {
+  const seen = engine(on)
+  await start($)
+  expect((await call($, ASK, RETENTION)).result).toContain('Pocketed as Q1')
+  await end($, 'prompt_input_exit')
+  await seen.clock.settle()
+  expect(seen.herdr).toEqual([])
+})
+
+test('a claude -p run in a Herdr pane leaves the pane token alone', async ($, on) => {
+  const seen = engine(on, { env: HERDR })
+  await $.session.start({ cwd: '/home/u/dev/shows', surface: null, isInteractive: false })
+  expect((await call($, ASK, RETENTION)).result).toContain('Pocketed as Q1')
+  await end($, 'other')
+  await seen.clock.settle()
+  expect(seen.herdr).toEqual([])
+})
+
+test('a Herdr failure does not reach the pocket', async ($, on) => {
+  const seen = engine(on, { env: HERDR, isHerdrDown: true })
+  await start($)
+  expect((await call($, ASK, RETENTION)).result).toContain('Pocketed as Q1')
+  await seen.clock.settle()
+  expect(seen.question('Q1').status).toBe('open')
+  expect(reports(seen)).toEqual(['--clear-token pocket', '--token pocket=pocket 1'])
+  expect(await end($, 'prompt_input_exit')).toEqual({ sessionId: 's1' })
+  expect(seen.herdr.length).toBe(3)
+})
+
+test('the pocket does not wait for a Herdr that does not answer', async ($, on) => {
+  const seen = engine(on, { env: HERDR, isHerdrHung: true })
+  await start($)
+  expect((await call($, ASK, RETENTION)).result).toContain('Pocketed as Q1')
+  expect(await pocket($, '1 a')).toContain('Q1')
+  await seen.clock.settle()
+  expect(seen.question('Q1', `${DIR}/done`).status).toBe('answered')
+  expect(reports(seen)).toEqual(['--clear-token pocket', '--token pocket=pocket 1', '--clear-token pocket'])
 })

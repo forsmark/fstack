@@ -54,7 +54,7 @@ To install one plugin from GitHub, without a checkout:
 | [cache-warmer](plugins/cache-warmer/README.md) | Keeps an idle session's 1-hour prompt cache warm with a cheap ping before it expires. |
 | [email-guard](plugins/email-guard/README.md) | Blocks a tool call that would put a personal email address into a request header. |
 | [usage-limits](plugins/usage-limits/README.md) | Reads the 5-hour and weekly usage windows, and tells Claude to write a handoff at 90%. |
-| [pocket](plugins/pocket/README.md) | Holds Claude's questions while you are away, so it can keep working. You answer when you are ready. |
+| [pocket](plugins/pocket/README.md) | Holds Claude's questions while you are away, so it can keep working. You answer when you are ready. In Herdr, the sidebar shows the count of open questions beside each session. |
 | [image-preview](plugins/image-preview/README.md) | Shows a preview of an image in the transcript. |
 | [ketch-first](plugins/ketch-first/README.md) | Answers WebSearch and WebFetch with the `ketch` CLI when it is installed. The built-in tool runs when ketch fails. |
 | [spec-checks](plugins/spec-checks/README.md) | An OpenSpec working practice and the checks that hold specs to it, for projects that opt in. A local viewer shows the specs as web pages. |
@@ -137,7 +137,7 @@ the steps below show.
 
 | Part | Needs | Change before you install |
 | --- | --- | --- |
-| Mods: cache-warmer, email-guard, usage-limits, pocket, image-preview, ketch-first | A Claude Code build that loads mods. A mod is a plugin whose `hooks/hooks.json` names TypeScript modules under `"modules"`. | email-guard: put the user's addresses in `~/.config/email-guard/emails`, one per line. Without the file it guards the global git `user.email`. ketch-first: nothing. It does nothing without `ketch`. |
+| Mods: cache-warmer, email-guard, usage-limits, pocket, image-preview, ketch-first | A Claude Code build that loads mods. A mod is a plugin whose `hooks/hooks.json` names TypeScript modules under `"modules"`. | email-guard: put the user's addresses in `~/.config/email-guard/emails`, one per line. Without the file it guards the global git `user.email`. ketch-first: nothing. It does nothing without `ketch`. pocket: to see the count in Herdr's sidebar, add `$pocket` to Herdr's agent rows, as its README shows. |
 | spec-checks | Node 22 or later, the `openspec` CLI 2.1.0, git. The coverage check loads `typescript` from the project. | None |
 | humanize | Nothing | None |
 | affected-tests | Node 22 or later. The heavy lock needs `flock`, so it is Linux only. | None |

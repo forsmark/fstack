@@ -72,6 +72,28 @@ After a compaction, and at the start of a session, Claude is told which
 questions are open. A second session in the same project sees the same
 questions. An answer goes to the session where you give it.
 
+In Herdr: when a session runs in a Herdr pane, the pocket sends the count of
+open questions to Herdr as the pane token `pocket`, such as `pocket 3`.
+Herdr's sidebar shows the token in an agent row that holds `$pocket`. Add
+this to `~/.config/herdr/config.toml`, then run `herdr server reload-config`:
+
+```toml
+[ui.sidebar.agents]
+rows = [["state_icon", "machine", "workspace", "tab"], ["agent", { token = "$pocket", bold = true }]]
+```
+
+- The count is the project's, the same as the row above the prompt. A pane
+  with no open question shows no token.
+- The pocket sends the count each time it reads the directory: at the start,
+  after each turn, and after each change. After a `/clear` or a resume the
+  token stays, because the same process goes on in the pane. When the
+  process ends, the pocket clears the token.
+- A `claude -p` run sends nothing, so a run that a tool starts in the pane
+  leaves the pane's token alone.
+- A Herdr failure, such as a stopped server, does not stop the pocket, and
+  the pocket does not wait for Herdr. Only at the end of the process does it
+  wait for the clear, for one second at most.
+
 What it does not do:
 
 - An answer does not reach Claude in the middle of a turn. It waits for the
@@ -83,5 +105,13 @@ What it does not do:
 - An answer that was not delivered goes out again only from the session that
   took it. If that session never returns, read the answer from the file.
 - It has no view of what is running.
+- In Herdr, a pane of an idle session shows a change that another session
+  in the same project made only after the idle session's next turn.
+- A session that crashes leaves its token in the pane, until the pane closes
+  or a new session starts there. A restart of the Herdr server drops every
+  token, and the count comes back at the session's next turn or `/pocket`.
+- A second interactive Claude that starts inside the pane, such as in tmux,
+  reports to the same pane token. It replaces the count, and clears the
+  token when it ends.
 
-Run the tests with `claude plugin test pocket`.
+Run the tests from the repository root with `claude plugin test plugins/pocket`.

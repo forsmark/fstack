@@ -237,10 +237,72 @@ async function loadAll($: EngineInterface) {
 const isShown = (q: Question) => q.status === 'open' || q.status === 'withdrawn'
 
 async function refresh($: EngineInterface) {
+  // Herdr ignores a report whose seq is not above the last one it took. The
+  // seq is taken before the read, so an older read that ends later loses.
+  const target = herdr
+  const seq = target === undefined ? undefined : await herdrStamp($).catch(() => undefined)
   const all = await loadAll($)
   const shown = sorted(all.filter(isShown))
   await update($, questions, () => shown)
+  if (target !== undefined && seq !== undefined) reportToHerdr($, target, seq, herdrValue(shown))
   return all
+}
+
+// ------------------------------------------------------------ herdr
+
+// Herdr can show a pane's named tokens in its sidebar. While this session
+// runs in a Herdr pane, the pocket reports its open count as the token
+// `pocket`, and a sidebar row with `$pocket` shows it. The count is the
+// project's, the same as the band's.
+//
+// Herdr keeps a token until its reporter clears it, and drops every token at
+// a server restart. So each refresh reports, also with no change, and the
+// session clears the token when its process ends.
+const HERDR_SOURCE = 'fstack:pocket'
+const HERDR_TOKEN = 'pocket'
+// After a /clear or a resume the process goes on, in the same pane.
+const HERDR_KEEPS: readonly string[] = ['clear', 'resume']
+
+type Herdr = { bin: string; pane: string }
+
+// Set at session.start, only for a session a person uses in a Herdr pane. A
+// `claude -p` run that a tool starts in the pane inherits the pane's id, and
+// must not change the pane's token.
+let herdr: Herdr | undefined
+let herdrSeq = 0
+
+// The token's value: empty clears it, so a pane with no open question shows
+// nothing.
+export function herdrValue(list: readonly Question[]) {
+  const open = list.filter(q => q.status === 'open').length
+  return open === 0 ? '' : `pocket ${open}`
+}
+
+async function findHerdr($: EngineInterface): Promise<Herdr | undefined> {
+  if ((await $.env.get('HERDR_ENV')) !== '1') return undefined
+  const pane = await $.env.get('HERDR_PANE_ID')
+  if (!pane) return undefined
+  return { bin: (await $.env.get('HERDR_BIN_PATH')) || 'herdr', pane }
+}
+
+// The clock keeps the seq rising across sessions in the same pane.
+async function herdrStamp($: EngineInterface) {
+  herdrSeq = Math.max(herdrSeq + 1, Math.floor((await $.clock.now()) * 1000))
+  return herdrSeq
+}
+
+async function sendToHerdr($: EngineInterface, target: Herdr, seq: number, value: string, timeoutMs: number) {
+  const token = value === '' ? ['--clear-token', HERDR_TOKEN] : ['--token', `${HERDR_TOKEN}=${value}`]
+  await $.process.run(
+    [target.bin, 'pane', 'report-metadata', target.pane, '--source', HERDR_SOURCE, ...token, '--seq', String(seq)],
+    { timeoutMs },
+  )
+}
+
+// A Herdr failure never reaches the pocket: the call is not awaited, and its
+// errors end here.
+function reportToHerdr($: EngineInterface, target: Herdr, seq: number, value: string) {
+  void sendToHerdr($, target, seq, value, 3000).catch(() => undefined)
 }
 
 async function find($: EngineInterface, id: string) {
@@ -537,6 +599,7 @@ async function view($: EngineInterface, e: Parameters<EngineInterface['ui']['res
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
+    herdr = e.isInteractive ? await findHerdr($).catch(() => undefined) : undefined
     await $.tool.register({
       name: 'ask',
       description: ASK_DESCRIPTION,
@@ -634,6 +697,22 @@ export const register: Register = on => {
       flushSoon($)
     }
     return next(e)
+  })
+
+  // The process ends, so its pane stops showing the count, and no later
+  // refresh reports. Every hook of the end shares one short bound: the clear
+  // runs beside the rest of the end, for one second at most.
+  on('session.end', async ($, e, next) => {
+    const target = herdr
+    if (target === undefined || HERDR_KEEPS.includes(e.reason)) return next(e)
+    herdr = undefined
+    const timeoutMs = Math.max(1, Math.min(1000, next.budget.remainingMs - 200))
+    const clearing = herdrStamp($)
+      .then(seq => sendToHerdr($, target, seq, '', timeoutMs))
+      .catch(() => undefined)
+    const ended = await next(e)
+    await clearing
+    return ended
   })
 
   // A compaction may drop what Claude knew of the pocket: tell it again.
