@@ -72,9 +72,28 @@ const CONFIG = {
 const args = process.argv.slice(2);
 const affected = args.includes('--affected');
 const isListOnly = args.includes('--list');
-const base = args.includes('--base') ? args[args.indexOf('--base') + 1] : CONFIG.base;
+const baseJoined = args.find((arg) => arg.startsWith('--base='));
+const baseValue = baseJoined
+  ? baseJoined.slice('--base='.length)
+  : args.includes('--base')
+    ? args[args.indexOf('--base') + 1]
+    : CONFIG.base;
+if (!baseValue || baseValue.startsWith('--')) {
+  console.error('verify: --base needs a ref, such as --base origin/main.');
+  process.exit(1);
+}
+const base = baseValue;
 
-const run = ([cmd, ...args]) => spawnSync(cmd, args, { stdio: 'inherit' }).status ?? 1;
+/**
+ * The root of the checkout. Every command starts here, so a run from a
+ * subfolder starts the same commands, and a glob such as the script tests'
+ * matches the same files.
+ */
+const TOP =
+  spawnSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).stdout?.trim() ||
+  process.cwd();
+
+const run = ([cmd, ...args]) => spawnSync(cmd, args, { cwd: TOP, stdio: 'inherit' }).status ?? 1;
 
 // Take the snapshot before verify reads the changes. holdHeavyLock below starts
 // this script again under the lock. That run takes its own snapshot under the
@@ -86,11 +105,10 @@ const before = snapshot(process.cwd(), base);
  * not, and untracked files too.
  */
 function changes() {
-  const top = spawnSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' });
   // From the root, with -z: each path is relative to the root and unquoted, also
   // when verify runs in a subfolder or a name holds a character outside ASCII.
   const paths = (cmd) =>
-    spawnSync('git', [...cmd, '-z'], { cwd: top.stdout.trim() || undefined, encoding: 'utf8' })
+    spawnSync('git', [...cmd, '-z'], { cwd: TOP, encoding: 'utf8' })
       .stdout.split('\0')
       .filter(Boolean);
   const merged = spawnSync('git', ['merge-base', base, 'HEAD'], { encoding: 'utf8' });
@@ -268,6 +286,10 @@ function verifyAll() {
     } catch (error) {
       console.log(`verify: could not record the pass: ${error.message}`);
     }
+  } else if (status === 0 && before && !before.upToDate) {
+    const why = `the branch lacks the newest commit of ${base}, so the merge would hold code that this run did not test`;
+    const again = affected ? `run \`${LIST_COMMAND}\` and then verify again` : 'run verify again';
+    console.log(`verify: recorded nothing, as ${why}. Merge ${base} in, then ${again}.`);
   } else if (status === 0) {
     console.log('verify: recorded nothing, as the tree was not clean or moved during the run');
   }

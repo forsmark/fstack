@@ -28,9 +28,9 @@ A project can name these scripts in another way. Its `AGENTS.md` or `CLAUDE.md` 
 4. When it fails, repair the cause, commit, and run the affected verify again. When the repair changed the list, the gate refuses the run. Run the affected list again, read it, then run the affected verify.
 5. Report the affected list, each run of its own from step 2, and the last line of the affected verify. That line says whether verify recorded the pass.
 
-When the affected list runs tests instead of printing a list, the project's `verify.mjs` is older than `--list`. Count that run as the affected verify of step 3, and do not run it again. Tell the owner that the templates hold newer copies of four files: `verify.mjs`, `verify/affected.mjs`, `verify/affected.test.mjs` and `verify/record.test.mjs`. The project owns its copies, so the owner merges the new code into all four by hand, and keeps CONFIG and the layout. The tests fail when only the first two change.
+When the affected list runs tests instead of printing a list, the project's `verify.mjs` is older than `--list`. Count that run as the affected verify of step 3, and do not run it again. Tell the owner that the templates hold newer copies. The project owns its copies, so the owner merges the new code by hand into each file that differs from its template, and keeps CONFIG and the layout. `diff -r <the templates folder> scripts/` lists those files. Merge all of them together: the tests fail when only some change.
 
-A pass on a clean tree leaves a record. A merge step that finds the record skips its own run on the same tree and base.
+A pass on a clean tree leaves a record, when the branch holds the newest commit of the base. A branch behind its base gets no record, because the merge would hold code that the run did not test. A merge step that finds the record skips its own run on the same tree and base.
 
 The full verify belongs to whoever builds the batch. It runs once, on the batch, before the release. A subagent runs the affected verify only.
 
@@ -107,5 +107,5 @@ Done when the tests pass. An affected list for a change in one package names tha
 - The guard reads paths from the text. A path that code builds from variables stays unseen. Review a new test that reads files.
 - `heavy-lock.mjs` needs `flock` from util-linux and reads `/proc`. Without `flock` it warns and runs the job with no lock. That is the case on macOS.
 - The gate keeps a hash of the last affected list in the file `verify-list` in the git folder of the checkout. Each worktree has its own git folder, so each has its own list, and the tree stays clean.
-- The lock and the records live under `~/.cache/<name>/`, where `<name>` is the folder name of the main checkout. `HEAVY_LOCK_FILE` and `VERIFY_RECORDS` set other paths.
+- The lock and the records live under `~/.cache/<name>/`, where `<name>` is the folder name of the main checkout. `HEAVY_LOCK_FILE` and `VERIFY_RECORDS` set other paths. `HEAVY_LOCK_WAIT_SECONDS` sets another limit than two hours for the wait.
 - The templates need Node 22 or later and use no packages.

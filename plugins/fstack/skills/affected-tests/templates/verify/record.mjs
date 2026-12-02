@@ -4,7 +4,9 @@
  *
  * A record names the tree that verify saw, the base ref and its commit, and the
  * scope. verify writes one only after it exits 0, on a tree that was clean
- * from start to end. Any doubt leaves no record, and the later step runs verify.
+ * from start to end, and only when HEAD holds the base's commit. A branch
+ * behind its base merges into code that the run did not test. Any doubt leaves
+ * no record, and the later step runs verify.
  *
  * A merge step uses it like this:
  *
@@ -39,7 +41,8 @@ function git(args, cwd) {
 
 /**
  * What a run would verify in `cwd` against `baseRef`: HEAD's commit and tree,
- * the base's commit, and whether the checkout is clean. Clean means
+ * the base's commit, whether HEAD holds that commit, and whether the checkout
+ * is clean. Clean means
  * `git status --porcelain` is empty: no change to a tracked file and no
  * untracked file that is not ignored, since verify reads both. Null when a ref
  * does not resolve.
@@ -50,15 +53,25 @@ export function snapshot(cwd, baseRef) {
   const base = git(['rev-parse', '--verify', '--quiet', `${baseRef}^{commit}`], cwd);
   const status = git(['status', '--porcelain'], cwd);
   if (!head || !tree || !base || status === null) return null;
-  return { head, tree, base: { ref: baseRef, commit: base }, clean: status === '' };
+  const holdsBase = spawnSync('git', ['merge-base', '--is-ancestor', base, head], { cwd });
+  if (holdsBase.status !== 0 && holdsBase.status !== 1) return null;
+  return {
+    head,
+    tree,
+    base: { ref: baseRef, commit: base },
+    upToDate: holdsBase.status === 0,
+    clean: status === '',
+  };
 }
 
 /**
  * The record a run leaves, or null. `scope` is `affected` or `full`. Only a
- * run that exited 0, clean at both ends, with HEAD and the base unmoved, earns one.
+ * run that exited 0, clean at both ends, with HEAD and the base unmoved, and
+ * with HEAD holding the base's commit, earns one.
  */
 export function recordOf({ before, after, status, scope, at = new Date() }) {
   if (status !== 0 || !before || !after) return null;
+  if (!before.upToDate) return null;
   if (!before.clean || !after.clean) return null;
   if (before.head !== after.head || before.tree !== after.tree) return null;
   if (before.base.ref !== after.base.ref || before.base.commit !== after.base.commit) return null;

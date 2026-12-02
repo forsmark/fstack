@@ -11,4 +11,4 @@ a project's scripts folder, and the project owns them:
 - The scope rules, and a guard test that fails when a test reads a file in
   another package with no entry that runs it.
 - A machine-wide lock, so only one heavy job runs at a time.
-- A record of a pass on a clean tree, so a merge step skips a second run.
+- A record of a pass on a clean tree that holds the base, so a merge step skips a second run.
