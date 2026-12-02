@@ -112,6 +112,12 @@ describe('the heavy-lock command', { skip: spawnSync('flock', ['--version']).err
     assert.equal(result.stdout.trim(), '1');
   });
 
+  it('keeps the lock file out of the job, so the lock ends with this process', () => {
+    const result = heavyLock(['sh', '-c', `ls -l /proc/$$/fd | grep -c ${lock}; true`]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), '0');
+  });
+
   it('sees its own holder above a job that lost the variable', () => {
     const probe = `import { heldAbove } from ${JSON.stringify(MODULE)};
       process.stdout.write(String(heldAbove({}, ${JSON.stringify(lock)})));`;
