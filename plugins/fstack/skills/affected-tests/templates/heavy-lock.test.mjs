@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, describe, it } from 'node:test';
@@ -112,19 +112,50 @@ describe('the heavy-lock command', { skip: spawnSync('flock', ['--version']).err
     assert.equal(result.stdout.trim(), '1');
   });
 
-  it('gives up when another job holds the lock past the wait, and runs nothing', async () => {
-    const holder = spawn('flock', [lock, 'sleep', '30'], { stdio: 'ignore' });
-    try {
-      while (spawnSync('flock', ['--nonblock', lock, 'true']).status === 0) {
-        await new Promise((done) => setTimeout(done, 20));
-      }
-      const marker = join(dir, 'ran');
-      const result = heavyLock(['sh', '-c', `touch ${marker}`], { HEAVY_LOCK_WAIT_SECONDS: '1' });
-      assert.equal(result.status, 75, result.stderr);
-      assert.match(result.stderr, /gave up after 1 second\. Nothing ran\./);
-      assert.equal(existsSync(marker), false);
-    } finally {
-      holder.kill();
-    }
+  it('sees its own holder above a job that lost the variable', () => {
+    const probe = `import { heldAbove } from ${JSON.stringify(MODULE)};
+      process.stdout.write(String(heldAbove({}, ${JSON.stringify(lock)})));`;
+    const result = heavyLock(['node', '--input-type=module', '-e', probe]);
+    assert.equal(result.stdout, 'true', result.stderr);
   });
+
+  it('runs on a lock file it may only read', () => {
+    const readOnly = join(dir, 'read-only.lock');
+    writeFileSync(readOnly, '');
+    chmodSync(readOnly, 0o444);
+    const result = heavyLock(['true'], { HEAVY_LOCK_FILE: readOnly });
+    assert.equal(result.status, 0, result.stderr);
+  });
+
+  /** Another job that holds the lock, in a process group of its own, so the test can stop all of it. */
+  async function holdLock() {
+    const holder = spawn('flock', [lock, 'sleep', '30'], { stdio: 'ignore', detached: true });
+    const deadline = Date.now() + 5000;
+    while (spawnSync('flock', ['--nonblock', lock, 'true']).status === 0) {
+      if (Date.now() > deadline) {
+        process.kill(-holder.pid);
+        throw new Error('the holder did not take the lock within 5 s');
+      }
+      await new Promise((done) => setTimeout(done, 20));
+    }
+    return () => process.kill(-holder.pid);
+  }
+
+  for (const [wait, words] of [
+    ['1', '1 second'],
+    ['0', '0 seconds'],
+  ]) {
+    it(`gives up after a wait of ${words} when another job holds the lock, and runs nothing`, async () => {
+      const release = await holdLock();
+      try {
+        const marker = join(dir, 'ran');
+        const result = heavyLock(['sh', '-c', `touch ${marker}`], { HEAVY_LOCK_WAIT_SECONDS: wait });
+        assert.equal(result.status, 75, result.stderr);
+        assert.ok(result.stderr.includes(`gave up after ${words}. Nothing ran.`), result.stderr);
+        assert.equal(existsSync(marker), false);
+      } finally {
+        release();
+      }
+    });
+  }
 });

@@ -72,8 +72,13 @@ const CONFIG = {
 const args = process.argv.slice(2);
 const affected = args.includes('--affected');
 const isListOnly = args.includes('--list');
-const baseValue = args.includes('--base') ? args[args.indexOf('--base') + 1] : CONFIG.base;
-if (baseValue === undefined || baseValue.startsWith('--')) {
+const baseJoined = args.find((arg) => arg.startsWith('--base='));
+const baseValue = baseJoined
+  ? baseJoined.slice('--base='.length)
+  : args.includes('--base')
+    ? args[args.indexOf('--base') + 1]
+    : CONFIG.base;
+if (!baseValue || baseValue.startsWith('--')) {
   console.error('verify: --base needs a ref, such as --base origin/main.');
   process.exit(1);
 }
@@ -85,7 +90,7 @@ const base = baseValue;
  * matches the same files.
  */
 const TOP =
-  spawnSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).stdout.trim() ||
+  spawnSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).stdout?.trim() ||
   process.cwd();
 
 const run = ([cmd, ...args]) => spawnSync(cmd, args, { cwd: TOP, stdio: 'inherit' }).status ?? 1;
@@ -283,7 +288,8 @@ function verifyAll() {
     }
   } else if (status === 0 && before && !before.upToDate) {
     const why = `the branch lacks the newest commit of ${base}, so the merge would hold code that this run did not test`;
-    console.log(`verify: recorded nothing, as ${why}. Merge ${base} in, then run verify again.`);
+    const again = affected ? `run \`${LIST_COMMAND}\` and then verify again` : 'run verify again';
+    console.log(`verify: recorded nothing, as ${why}. Merge ${base} in, then ${again}.`);
   } else if (status === 0) {
     console.log('verify: recorded nothing, as the tree was not clean or moved during the run');
   }

@@ -24,7 +24,15 @@
  * Without `flock` it warns and runs the job with no lock.
  */
 import { spawnSync } from 'node:child_process';
-import { closeSync, mkdirSync, openSync, readFileSync, statSync } from 'node:fs';
+import {
+  closeSync,
+  constants,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -53,7 +61,16 @@ export const LOCK_FILE = process.env.HEAVY_LOCK_FILE ?? `${CACHE_DIR}/heavy.lock
 /** Set on a job that runs under the lock, so the jobs it starts know. */
 export const HELD = 'HEAVY_LOCK_HELD';
 
-const WAIT_SECONDS = Number(process.env.HEAVY_LOCK_WAIT_SECONDS) || 2 * 60 * 60;
+/** The wait for the lock. HEAVY_LOCK_WAIT_SECONDS sets it, and 0 means no wait. */
+function waitSeconds(text = process.env.HEAVY_LOCK_WAIT_SECONDS) {
+  const twoHours = 2 * 60 * 60;
+  if (text === undefined || text === '') return twoHours;
+  const seconds = Number(text);
+  if (Number.isFinite(seconds) && seconds >= 0) return seconds;
+  console.error(`heavy-lock: HEAVY_LOCK_WAIT_SECONDS is not a number of seconds: ${text}. Waiting two hours.`);
+  return twoHours;
+}
+const WAIT_SECONDS = waitSeconds();
 /** flock's exit status when the wait runs out. The job's own status never reaches it. */
 const TIMED_OUT = 75;
 
@@ -88,12 +105,35 @@ function ancestors(pid) {
   return found;
 }
 
-/** Whether this process runs under a holder of the lock. */
+/** Whether process `pid` has a file with inode `inode` open. */
+function hasOpen(pid, inode) {
+  try {
+    return readdirSync(`/proc/${pid}/fd`).some((fd) => {
+      try {
+        return statSync(`/proc/${pid}/fd/${fd}`).ino === inode;
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether this process runs under a holder of the lock. A holder is an
+ * ancestor that /proc/locks names, such as `flock` run by hand. underLock takes
+ * the lock in a `flock` child that exits, so /proc/locks names a process that
+ * is gone. There the holder is the ancestor that keeps the lock file open while
+ * the lock is held.
+ */
 export function heldAbove(env = process.env, lockFile = LOCK_FILE) {
   if (env[HELD] === lockFile) return true;
   try {
-    const holders = lockHolders(readFileSync('/proc/locks', 'utf8'), statSync(lockFile).ino);
-    return ancestors(process.pid).some((pid) => holders.includes(pid));
+    const inode = statSync(lockFile).ino;
+    const holders = lockHolders(readFileSync('/proc/locks', 'utf8'), inode);
+    if (holders.length === 0) return false;
+    return ancestors(process.pid).some((pid) => holders.includes(pid) || hasOpen(pid, inode));
   } catch {
     return false;
   }
@@ -120,8 +160,15 @@ export function underLock(command, args) {
     say('flock was not found, so this job runs without the lock.');
     return runJob();
   }
-  mkdirSync(dirname(LOCK_FILE), { recursive: true });
-  const fd = openSync(LOCK_FILE, 'a');
+  let fd;
+  try {
+    mkdirSync(dirname(LOCK_FILE), { recursive: true });
+    // Read access is enough for flock, so a lock file of another user works.
+    fd = openSync(LOCK_FILE, constants.O_RDONLY | constants.O_CREAT);
+  } catch (error) {
+    say(`could not open ${LOCK_FILE}: ${error.message}. Nothing ran.`);
+    return 1;
+  }
   try {
     const flock = (wait) =>
       spawnSync('flock', [...wait, '--conflict-exit-code', String(TIMED_OUT), '3'], {
@@ -130,7 +177,7 @@ export function underLock(command, args) {
     let taken = flock(['--nonblock']);
     if (taken.status === TIMED_OUT) {
       const hours = WAIT_SECONDS / 3600;
-      const limit = Number.isInteger(hours)
+      const limit = Number.isInteger(hours) && hours > 0
         ? `${hours} ${hours === 1 ? 'hour' : 'hours'}`
         : `${WAIT_SECONDS} ${WAIT_SECONDS === 1 ? 'second' : 'seconds'}`;
       say(`another heavy job holds ${LOCK_FILE}. Waiting for it, up to ${limit}.`);

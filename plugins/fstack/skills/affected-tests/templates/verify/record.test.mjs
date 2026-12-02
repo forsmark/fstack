@@ -489,6 +489,8 @@ describe('verify.mjs', () => {
       assert.equal(status, 0, out);
       assert.deepEqual(recorded(), []);
       assert.match(out, /recorded nothing, as the branch lacks the newest commit of base/);
+      // An affected run after a merge needs its list again, as the gate asks.
+      assert.ok(out.includes('then run `node scripts/verify.mjs --affected --list --base base`'), out);
     } finally {
       git('switch', '-q', 'main');
       git('branch', '-q', '-D', 'behind');
@@ -508,8 +510,19 @@ describe('verify.mjs', () => {
     assert.match(out, /^\S+ pass 1$/m);
   });
 
+  it('reads --base=<ref> as --base <ref>', () => {
+    const { status, out } = verify(['--affected', '--list', '--base=base']);
+    assert.equal(status, 0, out);
+    assert.match(out, /verify: affected since base:/);
+  });
+
   it('refuses --base without a ref, and runs nothing', () => {
-    for (const args of [['--affected', '--base'], ['--affected', '--base', '--list']]) {
+    for (const args of [
+      ['--affected', '--base'],
+      ['--affected', '--base', '--list'],
+      ['--affected', '--base', ''],
+      ['--affected', '--base='],
+    ]) {
       const { status, out } = verify(args);
       assert.equal(status, 1, out);
       assert.match(out, /verify: --base needs a ref/);
