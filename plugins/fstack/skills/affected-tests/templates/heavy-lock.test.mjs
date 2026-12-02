@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, describe, it } from 'node:test';
@@ -88,5 +88,43 @@ describe('heldAbove', () => {
   it('is false where nobody above holds it', () => {
     const result = spawnSync(node[0], node.slice(1), { encoding: 'utf8' });
     assert.equal(result.stdout, 'false', result.stderr);
+  });
+});
+
+describe('the heavy-lock command', { skip: spawnSync('flock', ['--version']).error && 'flock was not found' }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'heavy-lock-cli-'));
+  const lock = join(dir, 'heavy.lock');
+  after(() => rmSync(dir, { recursive: true, force: true }));
+  // No HELD from a verify that runs these tests, so the command takes its own lock.
+  const env = { ...process.env, [HELD]: '', HEAVY_LOCK_FILE: lock };
+  const heavyLock = (args, extra = {}) =>
+    spawnSync('node', [MODULE, ...args], { env: { ...env, ...extra }, encoding: 'utf8' });
+
+  it("returns the job's own status, also 75, and reports no timeout", () => {
+    const result = heavyLock(['sh', '-c', 'exit 75']);
+    assert.equal(result.status, 75, result.stderr);
+    assert.doesNotMatch(result.stderr, /gave up/);
+  });
+
+  it('holds the lock while the job runs', () => {
+    const result = heavyLock(['sh', '-c', `flock --nonblock ${lock} true; echo $?`]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), '1');
+  });
+
+  it('gives up when another job holds the lock past the wait, and runs nothing', async () => {
+    const holder = spawn('flock', [lock, 'sleep', '30'], { stdio: 'ignore' });
+    try {
+      while (spawnSync('flock', ['--nonblock', lock, 'true']).status === 0) {
+        await new Promise((done) => setTimeout(done, 20));
+      }
+      const marker = join(dir, 'ran');
+      const result = heavyLock(['sh', '-c', `touch ${marker}`], { HEAVY_LOCK_WAIT_SECONDS: '1' });
+      assert.equal(result.status, 75, result.stderr);
+      assert.match(result.stderr, /gave up after 1 second\. Nothing ran\./);
+      assert.equal(existsSync(marker), false);
+    } finally {
+      holder.kill();
+    }
   });
 });

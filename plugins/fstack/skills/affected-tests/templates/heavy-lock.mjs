@@ -9,7 +9,8 @@
  * starts a command. Before that call it only reads git and checks its gate, so
  * a refused run does not wait. Give other heavy scripts, such as an e2e run or
  * a build, a call to holdHeavyLock() before their first heavy step.
- * A job waits up to two hours for the lock.
+ * A job waits up to two hours for the lock. HEAVY_LOCK_WAIT_SECONDS sets another
+ * limit.
  *
  * A job that runs inside a job that holds the lock does not wait for it. So
  * nesting cannot deadlock: verify can start a heavy script, and a person can
@@ -23,7 +24,7 @@
  * Without `flock` it warns and runs the job with no lock.
  */
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, statSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -52,8 +53,8 @@ export const LOCK_FILE = process.env.HEAVY_LOCK_FILE ?? `${CACHE_DIR}/heavy.lock
 /** Set on a job that runs under the lock, so the jobs it starts know. */
 export const HELD = 'HEAVY_LOCK_HELD';
 
-const WAIT_SECONDS = 2 * 60 * 60;
-/** flock's exit status when the wait runs out. It differs from the job's own codes. */
+const WAIT_SECONDS = Number(process.env.HEAVY_LOCK_WAIT_SECONDS) || 2 * 60 * 60;
+/** flock's exit status when the wait runs out. The job's own status never reaches it. */
 const TIMED_OUT = 75;
 
 /**
@@ -104,33 +105,50 @@ function say(message) {
 
 const hasFlock = () => !spawnSync('flock', ['--version']).error;
 
-/** Run `command` with `args` under the lock, and return its exit status. */
+/**
+ * Run `command` with `args` under the lock, and return its exit status.
+ *
+ * This process opens the lock file, and flock takes the lock on that open file
+ * and exits. The lock stays while this process keeps the file open, so the
+ * job's exit status never mixes with flock's own. The job does not inherit the
+ * file, and the lock ends when this process ends.
+ */
 export function underLock(command, args) {
   const env = { ...process.env, [HELD]: LOCK_FILE };
+  const runJob = () => spawnSync(command, args, { stdio: 'inherit', env }).status ?? 1;
   if (!hasFlock()) {
     say('flock was not found, so this job runs without the lock.');
-    return spawnSync(command, args, { stdio: 'inherit', env }).status ?? 1;
+    return runJob();
   }
   mkdirSync(dirname(LOCK_FILE), { recursive: true });
-  if (spawnSync('flock', ['--nonblock', LOCK_FILE, 'true']).status !== 0) {
-    say(`another heavy job holds ${LOCK_FILE}. Waiting for it, up to two hours.`);
+  const fd = openSync(LOCK_FILE, 'a');
+  try {
+    const flock = (wait) =>
+      spawnSync('flock', [...wait, '--conflict-exit-code', String(TIMED_OUT), '3'], {
+        stdio: ['ignore', 'inherit', 'inherit', fd],
+      });
+    let taken = flock(['--nonblock']);
+    if (taken.status === TIMED_OUT) {
+      const hours = WAIT_SECONDS / 3600;
+      const limit = Number.isInteger(hours)
+        ? `${hours} ${hours === 1 ? 'hour' : 'hours'}`
+        : `${WAIT_SECONDS} ${WAIT_SECONDS === 1 ? 'second' : 'seconds'}`;
+      say(`another heavy job holds ${LOCK_FILE}. Waiting for it, up to ${limit}.`);
+      taken = flock(['--wait', String(WAIT_SECONDS)]);
+      if (taken.status === TIMED_OUT) {
+        say(`gave up after ${limit}. Nothing ran.`);
+        return TIMED_OUT;
+      }
+    }
+    if (taken.error) throw taken.error;
+    if (taken.status !== 0) {
+      say(`flock could not take ${LOCK_FILE}. Nothing ran.`);
+      return taken.status ?? 1;
+    }
+    return runJob();
+  } finally {
+    closeSync(fd);
   }
-  const result = spawnSync(
-    'flock',
-    [
-      '--wait',
-      String(WAIT_SECONDS),
-      '--conflict-exit-code',
-      String(TIMED_OUT),
-      LOCK_FILE,
-      command,
-      ...args,
-    ],
-    { stdio: 'inherit', env },
-  );
-  if (result.error) throw result.error;
-  if (result.status === TIMED_OUT) say('gave up after two hours. Nothing ran.');
-  return result.status ?? 1;
 }
 
 /**

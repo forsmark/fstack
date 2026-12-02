@@ -31,6 +31,7 @@ const clean = {
   head: 'h1',
   tree: 't1',
   base: { ref: 'origin/main', commit: 'b1' },
+  upToDate: true,
   clean: true,
 };
 
@@ -45,6 +46,11 @@ describe('recordOf', () => {
       scope: 'affected',
       at: '2026-11-16T10:00:00.000Z',
     });
+  });
+
+  it('records nothing when HEAD lacks the base commit, as the merge would hold untested code', () => {
+    const behind = { ...clean, upToDate: false };
+    assert.equal(recordOf({ before: behind, after: behind, status: 0, scope: 'full', at }), null);
   });
 
   it('records nothing for a failed run', () => {
@@ -156,8 +162,24 @@ describe('snapshot', () => {
       head: git('rev-parse', 'HEAD'),
       tree: git('rev-parse', 'HEAD^{tree}'),
       base: { ref: 'main', commit: git('rev-parse', 'main') },
+      upToDate: true,
       clean: true,
     });
+  });
+
+  it('is not up to date on a branch that lacks the newest commit of its base', () => {
+    git('switch', '-q', '-c', 'behind');
+    git('switch', '-q', 'main');
+    git('commit', '-q', '--allow-empty', '-m', 'Base moves on');
+    git('switch', '-q', 'behind');
+    try {
+      assert.equal(snapshot(repo, 'main').upToDate, false);
+      git('merge', '-q', 'main');
+      assert.equal(snapshot(repo, 'main').upToDate, true);
+    } finally {
+      git('switch', '-q', 'main');
+      git('branch', '-q', '-D', 'behind');
+    }
   });
 
   it('counts an ignored file as clean', () => {
@@ -454,6 +476,45 @@ describe('verify.mjs', () => {
     rmSync(join(work, 'late.txt'));
     assert.equal(status, 0, out);
     assert.deepEqual(recorded(), []);
+  });
+
+  it('records nothing on a branch behind its base, and says so', () => {
+    const start = git('rev-parse', 'base');
+    git('switch', '-q', '-c', 'behind');
+    git('switch', '-q', 'base');
+    git('commit', '-q', '--allow-empty', '-m', 'Base moves on');
+    git('switch', '-q', 'behind');
+    try {
+      const { status, out } = listThenVerify(['--affected', '--base', 'base']);
+      assert.equal(status, 0, out);
+      assert.deepEqual(recorded(), []);
+      assert.match(out, /recorded nothing, as the branch lacks the newest commit of base/);
+    } finally {
+      git('switch', '-q', 'main');
+      git('branch', '-q', '-D', 'behind');
+      git('branch', '-q', '-f', 'base', start);
+    }
+  });
+
+  it('runs every command from the root, also from a subfolder', { skip: SCRIPTS_DIR === null }, () => {
+    const result = spawnSync('node', ['../scripts/verify.mjs', '--base', 'base'], {
+      cwd: join(work, 'packages'),
+      env,
+      encoding: 'utf8',
+    });
+    const out = result.stdout + result.stderr;
+    assert.equal(result.status, 0, out);
+    // The script tests' glob found ok.test.mjs, which it misses from the subfolder.
+    assert.match(out, /^\S+ pass 1$/m);
+  });
+
+  it('refuses --base without a ref, and runs nothing', () => {
+    for (const args of [['--affected', '--base'], ['--affected', '--base', '--list']]) {
+      const { status, out } = verify(args);
+      assert.equal(status, 1, out);
+      assert.match(out, /verify: --base needs a ref/);
+      assert.doesNotMatch(out, /^ran /m);
+    }
   });
 
   it('records nothing against a base that does not resolve', () => {
