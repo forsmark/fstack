@@ -70,7 +70,6 @@ function waitSeconds(text = process.env.HEAVY_LOCK_WAIT_SECONDS) {
   console.error(`heavy-lock: HEAVY_LOCK_WAIT_SECONDS is not a number of seconds: ${text}. Waiting two hours.`);
   return twoHours;
 }
-const WAIT_SECONDS = waitSeconds();
 /** flock's exit status when the wait runs out. The job's own status never reaches it. */
 const TIMED_OUT = 75;
 
@@ -105,12 +104,17 @@ function ancestors(pid) {
   return found;
 }
 
-/** Whether process `pid` has a file with inode `inode` open. */
-function hasOpen(pid, inode) {
+/**
+ * Whether process `pid` holds a flock on the file with inode `inode` through a
+ * file it has open. /proc/<pid>/fdinfo/<fd> shows a `lock:` line only for the
+ * open file that holds the lock, not for another open file of the same inode.
+ */
+function holdsThroughOpenFile(pid, inode) {
   try {
     return readdirSync(`/proc/${pid}/fd`).some((fd) => {
       try {
-        return statSync(`/proc/${pid}/fd/${fd}`).ino === inode;
+        if (statSync(`/proc/${pid}/fd/${fd}`).ino !== inode) return false;
+        return /^lock:\s.*\bFLOCK\b/m.test(readFileSync(`/proc/${pid}/fdinfo/${fd}`, 'utf8'));
       } catch {
         return false;
       }
@@ -124,8 +128,7 @@ function hasOpen(pid, inode) {
  * Whether this process runs under a holder of the lock. A holder is an
  * ancestor that /proc/locks names, such as `flock` run by hand. underLock takes
  * the lock in a `flock` child that exits, so /proc/locks names a process that
- * is gone. There the holder is the ancestor that keeps the lock file open while
- * the lock is held.
+ * is gone. There the holder is the ancestor whose open lock file holds the lock.
  */
 export function heldAbove(env = process.env, lockFile = LOCK_FILE) {
   if (env[HELD] === lockFile) return true;
@@ -133,7 +136,9 @@ export function heldAbove(env = process.env, lockFile = LOCK_FILE) {
     const inode = statSync(lockFile).ino;
     const holders = lockHolders(readFileSync('/proc/locks', 'utf8'), inode);
     if (holders.length === 0) return false;
-    return ancestors(process.pid).some((pid) => holders.includes(pid) || hasOpen(pid, inode));
+    return ancestors(process.pid).some(
+      (pid) => holders.includes(pid) || holdsThroughOpenFile(pid, inode),
+    );
   } catch {
     return false;
   }
@@ -155,6 +160,7 @@ const hasFlock = () => !spawnSync('flock', ['--version']).error;
  */
 export function underLock(command, args) {
   const env = { ...process.env, [HELD]: LOCK_FILE };
+  const waitFor = waitSeconds();
   const runJob = () => spawnSync(command, args, { stdio: 'inherit', env }).status ?? 1;
   if (!hasFlock()) {
     say('flock was not found, so this job runs without the lock.');
@@ -176,12 +182,14 @@ export function underLock(command, args) {
       });
     let taken = flock(['--nonblock']);
     if (taken.status === TIMED_OUT) {
-      const hours = WAIT_SECONDS / 3600;
+      const hours = waitFor / 3600;
       const limit = Number.isInteger(hours) && hours > 0
         ? `${hours} ${hours === 1 ? 'hour' : 'hours'}`
-        : `${WAIT_SECONDS} ${WAIT_SECONDS === 1 ? 'second' : 'seconds'}`;
-      say(`another heavy job holds ${LOCK_FILE}. Waiting for it, up to ${limit}.`);
-      taken = flock(['--wait', String(WAIT_SECONDS)]);
+        : `${waitFor} ${waitFor === 1 ? 'second' : 'seconds'}`;
+      if (waitFor > 0) {
+        say(`another heavy job holds ${LOCK_FILE}. Waiting for it, up to ${limit}.`);
+      }
+      taken = flock(['--wait', String(waitFor)]);
       if (taken.status === TIMED_OUT) {
         say(`gave up after ${limit}. Nothing ran.`);
         return TIMED_OUT;

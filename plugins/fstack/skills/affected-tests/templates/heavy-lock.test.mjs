@@ -139,13 +139,36 @@ describe('the heavy-lock command', { skip: spawnSync('flock', ['--version']).err
     const deadline = Date.now() + 5000;
     while (spawnSync('flock', ['--nonblock', lock, 'true']).status === 0) {
       if (Date.now() > deadline) {
-        process.kill(-holder.pid);
+        release(holder);
         throw new Error('the holder did not take the lock within 5 s');
       }
       await new Promise((done) => setTimeout(done, 20));
     }
-    return () => process.kill(-holder.pid);
+    return () => release(holder);
   }
+
+  /** Stops the holder's group. A holder that already ended is no error, so a failed assertion shows. */
+  function release(holder) {
+    try {
+      process.kill(-holder.pid);
+    } catch {
+      // It ended already.
+    }
+  }
+
+  it('sees no holder above a process that only has the lock file open', async () => {
+    const stop = await holdLock();
+    try {
+      const probe = `import { heldAbove } from ${JSON.stringify(MODULE)};
+        process.stdout.write(String(heldAbove({}, ${JSON.stringify(lock)})));`;
+      // The shell stays as the parent, with the lock file open and no lock.
+      const script = `exec 3<${lock}; node --input-type=module -e "$0"; :`;
+      const result = spawnSync('sh', ['-c', script, probe], { encoding: 'utf8' });
+      assert.equal(result.stdout, 'false', result.stderr);
+    } finally {
+      stop();
+    }
+  });
 
   for (const [wait, words] of [
     ['1', '1 second'],
