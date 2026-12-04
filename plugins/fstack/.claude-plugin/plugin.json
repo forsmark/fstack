@@ -1,6 +1,6 @@
 {
   "name": "fstack",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "The fstack skills, run as /fstack:<skill>, and the reader, worker, verifier and researcher agents",
   "author": {
     "name": "Marc Forsmark Nielsen"
