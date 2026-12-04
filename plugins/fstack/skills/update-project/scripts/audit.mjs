@@ -17,6 +17,7 @@
  * It exits 1 when the folder is no git repo.
  */
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -336,19 +337,52 @@ export function withoutFormatting(text) {
     .trim();
 }
 
+/**
+ * The line that names the version of a template that a project edits for its
+ * layout, such as the end-to-end test in verify/record.test.mjs. A copy keeps
+ * the line when it changes the layout, and takes the template's line when it
+ * merges a newer template.
+ */
+const FINGERPRINT = /fstack template ([0-9a-f]{12})/;
+
+/** The fingerprint that a file's line names, or null when it has no such line. */
+export function fingerprintIn(text) {
+  return FINGERPRINT.exec(text)?.[1] ?? null;
+}
+
+/**
+ * The fingerprint that a template's line should name: a hash of its code
+ * without formatting, with the fingerprint left out. Any change to the code
+ * of the template changes it.
+ */
+export function fingerprint(text) {
+  const code = withoutFormatting(text.replace(FINGERPRINT, 'fstack template'));
+  return createHash('sha256').update(code).digest('hex').slice(0, 12);
+}
+
+/** The state of the repo's copy of one affected-tests template. */
+function templateCheck(file, theirs, template) {
+  const id = `file-${file}`;
+  if (theirs == null) return check(id, 'missing', `scripts/${file}`);
+  if (theirs === template) return check(id, 'ok', `scripts/${file} is the template`);
+  if (withoutFormatting(theirs) === withoutFormatting(template)) return check(id, 'ok', `scripts/${file} is the template, formatted`);
+  const version = fingerprintIn(template);
+  if (version) {
+    const named = fingerprintIn(theirs);
+    if (named === version) return check(id, 'ok', `scripts/${file} follows template ${version}, with the project's layout`);
+    const from = named ? `follows template ${named}` : 'has no fstack template line';
+    return check(id, 'old', `scripts/${file} is an older copy: it ${from}, and the template is ${version}.`);
+  }
+  if (EDITED_BY_DESIGN.has(file)) return check(id, 'differs', `scripts/${file} differs from the template. The project edits CONFIG or the layout there. Compare the rest by hand.`);
+  return check(id, 'old', `scripts/${file} differs from the template. It is an older or an edited copy.`);
+}
+
 function affectedTestsPart(repo) {
   const scripts = join(repo, 'scripts');
   const files = listFiles(AFFECTED_TEMPLATES);
   if (!existsSync(join(scripts, 'verify.mjs'))) return [check('verify', 'missing', 'scripts/verify.mjs and the other affected-tests scripts')];
   const checks = [];
-  for (const file of files) {
-    const theirs = read(join(scripts, file));
-    if (theirs == null) checks.push(check(`file-${file}`, 'missing', `scripts/${file}`));
-    else if (theirs === read(join(AFFECTED_TEMPLATES, file))) checks.push(check(`file-${file}`, 'ok', `scripts/${file} is the template`));
-    else if (withoutFormatting(theirs) === withoutFormatting(read(join(AFFECTED_TEMPLATES, file)))) checks.push(check(`file-${file}`, 'ok', `scripts/${file} is the template, formatted`));
-    else if (EDITED_BY_DESIGN.has(file)) checks.push(check(`file-${file}`, 'differs', `scripts/${file} differs from the template. The project edits CONFIG or the layout there. Compare the rest by hand.`));
-    else checks.push(check(`file-${file}`, 'old', `scripts/${file} differs from the template. It is an older or an edited copy.`));
-  }
+  for (const file of files) checks.push(templateCheck(file, read(join(scripts, file)), read(join(AFFECTED_TEMPLATES, file))));
   const verify = read(join(scripts, 'verify.mjs'));
   checks.push(verify.includes('--list') ? check('list', 'ok', 'verify.mjs has --list') : check('list', 'old', 'verify.mjs has no --list, so the affected verify has no gate'));
   const base = /^\s*base:\s*['"]([^'"]+)['"]/m.exec(verify);
