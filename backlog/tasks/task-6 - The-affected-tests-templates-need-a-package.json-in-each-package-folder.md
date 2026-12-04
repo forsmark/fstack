@@ -1,10 +1,11 @@
 ---
 id: TASK-6
 title: The affected-tests templates need a package.json in each package folder
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@worker-6'
 created_date: '2026-12-04T17:58:11Z'
-updated_date: '2026-12-04T19:29:06Z'
+updated_date: '2026-12-04T19:32:51Z'
 labels:
   - affected-tests
 dependencies: []
