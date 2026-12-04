@@ -29,6 +29,26 @@ export const SCRIPTS_DIR = 'scripts';
 export const TESTS_RUN_FROM = 'package';
 
 /**
+ * The test projects of a repository whose projects have no package.json of
+ * their own, such as the Vitest projects of one package under src/client and
+ * src/server. Each entry names a folder, and the projects that a change in it
+ * runs, by the names that the test runner selects them by: the project whose
+ * tests sit there, and each project whose tests load its code. The deepest
+ * folder that holds a file decides. With PROJECTS set, it takes the place of
+ * PACKAGE, and verify passes the project names to CONFIG.testFiltered.
+ *
+ * Null in a workspace with a package.json in each package, as under turbo:
+ * PACKAGE finds the packages, and the runner's filter follows their dependencies.
+ */
+export const PROJECTS = null;
+// export const PROJECTS = [
+//   { folder: 'src/client', runs: ['client'] },
+//   { folder: 'src/server', runs: ['server'] },
+//   // Both projects load the shared code, and the server project holds its tests.
+//   { folder: 'src/shared', runs: ['client', 'server'] },
+// ];
+
+/**
  * A change that matches one of these alone runs no tests, unless EXTRA_TESTS
  * names it. A string matches a path that starts with it. Leave out a folder
  * that a test reads, or give that read an entry in EXTRA_TESTS.
@@ -64,17 +84,38 @@ export const EXTRA_TESTS = [
  */
 export const READS_THE_WHOLE_REPO = [];
 
+/**
+ * The folder of the package or the project that holds `file`, or undefined.
+ * With `projects` set, the deepest folder of PROJECTS that holds the file.
+ * Otherwise the folder that PACKAGE finds.
+ */
+export function packageOf(file, projects = PROJECTS) {
+  if (!projects) return PACKAGE.exec(file)?.[0];
+  const holders = projects
+    .map(({ folder }) => folder)
+    .filter((folder) => file.startsWith(`${folder}/`));
+  return holders.sort((a, b) => b.length - a.length)[0];
+}
+
+/** The project names that a change in `folder`, a folder of PROJECTS, runs. */
+export function runsOf(folder, projects = PROJECTS) {
+  const entries = projects.filter((project) => project.folder === folder);
+  return [...new Set(entries.flatMap(({ runs }) => runs))].sort();
+}
+
 const matches = (file, rule) => (typeof rule === 'string' ? file.startsWith(rule) : rule.test(file));
 
 /**
  * What a change to one file runs, as `{ rule, package, extra, scripts }`.
- * `rule` names the rule that matched: `scripts`, `package`, `no-tests` or
- * `root`. `package` is the package folder, for the rule `package` only.
- * `extra` names the packages that EXTRA_TESTS adds. `scripts` says whether the
- * tests of SCRIPTS_DIR run. verify prints this for each file, so an agent sees
- * what runs before it runs.
+ * `rule` names the rule that matched: `scripts`, `package`, `project`,
+ * `no-tests` or `root`. `package` is the package folder, for the rule
+ * `package` only. The rule `project` matches with PROJECTS set, in place of
+ * `package`: it has `folder`, the folder of PROJECTS, and `projects`, the names
+ * that its entry runs. `extra` names the packages or projects that EXTRA_TESTS
+ * adds. `scripts` says whether the tests of SCRIPTS_DIR run. verify prints this
+ * for each file, so an agent sees what runs before it runs.
  */
-export function ruleOf(file, extraTests = EXTRA_TESTS) {
+export function ruleOf(file, extraTests = EXTRA_TESTS, projects = PROJECTS) {
   let scripts = false;
   const extra = new Set();
   for (const { path, tests } of extraTests) {
@@ -89,7 +130,10 @@ export function ruleOf(file, extraTests = EXTRA_TESTS) {
   if (SCRIPTS_DIR && file.startsWith(`${SCRIPTS_DIR}/`)) {
     return found('scripts', { scripts: true });
   }
-  const folder = PACKAGE.exec(file)?.[0];
+  const folder = packageOf(file, projects);
+  if (folder && projects) {
+    return found('project', { folder, projects: runsOf(folder, projects) });
+  }
   if (folder) return found('package', { package: folder });
   if (NO_TESTS.some((rule) => matches(file, rule))) return found('no-tests');
   // A root file, such as the lockfile or a shared config, can change any
@@ -102,15 +146,16 @@ export function ruleOf(file, extraTests = EXTRA_TESTS) {
  * `packages` is `all`, `changed` or `none`. `changed` means the changed
  * packages and their dependents, which the test runner's filter selects.
  * `extra` names more packages to test. `scripts` says whether the tests of
- * SCRIPTS_DIR run.
+ * SCRIPTS_DIR run. With PROJECTS set, `packages` is `all` or `none`, and
+ * `extra` names each project to test.
  */
-export function scopeOf(files, extraTests = EXTRA_TESTS) {
+export function scopeOf(files, extraTests = EXTRA_TESTS, projects = PROJECTS) {
   let packages = 'none';
   let scripts = false;
   const extra = new Set();
   for (const file of files) {
-    const found = ruleOf(file, extraTests);
-    for (const name of found.extra) extra.add(name);
+    const found = ruleOf(file, extraTests, projects);
+    for (const name of [...found.extra, ...(found.projects ?? [])]) extra.add(name);
     if (found.scripts) scripts = true;
     if (found.rule === 'root') packages = 'all';
     else if (found.rule === 'package' && packages === 'none') packages = 'changed';

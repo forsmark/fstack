@@ -404,6 +404,7 @@ function affectedTestsPart(repo) {
   const verify = read(join(scripts, 'verify.mjs'));
   checks.push(verify.includes('--list') ? check('list', 'ok', 'verify.mjs has --list') : check('list', 'old', 'verify.mjs has no --list, so the affected verify has no gate'));
   const layout = read(join(scripts, 'verify', 'affected.mjs'));
+  if (layout != null) checks.push(/^export const PROJECTS\b/m.test(layout) ? check('projects', 'ok', 'verify/affected.mjs has PROJECTS, for test projects without a package.json') : check('projects', 'old', 'verify/affected.mjs has no PROJECTS, which the new verify.mjs and verify/reads-across.mjs import'));
   if (layout != null) checks.push(/\bTESTS_RUN_FROM\b/.test(layout) ? check('runs-from', 'ok', 'verify/affected.mjs says where the test runner runs') : check('runs-from', 'old', 'verify/affected.mjs has no TESTS_RUN_FROM, so the guard cannot see a bare read from the repository root'));
   const base = /^\s*base:\s*['"]([^'"]+)['"]/m.exec(verify);
   checks.push(baseCheck('scripts/verify.mjs', base ? base[1] : null, mergeStyle(agentText(repo))));

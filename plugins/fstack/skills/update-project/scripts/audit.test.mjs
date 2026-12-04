@@ -197,6 +197,19 @@ test('a layout without TESTS_RUN_FROM is old', () => {
   assert.equal(affected['file-verify/affected.mjs'], 'differs');
 });
 
+test('a layout without PROJECTS is old', () => {
+  const dir = fullRepo();
+  const file = join(dir, 'scripts/verify/affected.mjs');
+  const text = readFileSync(file, 'utf8');
+  const older = text.replace(/\/\*\*\n \* The test projects of a repository[^]*?\n\/\/ \];\n/, '');
+  assert.ok(!/^export const PROJECTS\b/m.test(older), 'the copy lacks PROJECTS');
+  writeFileSync(file, older);
+  const affected = states(audit(dir, env()), 'affected-tests');
+  assert.equal(affected.projects, 'old');
+  assert.equal(affected['runs-from'], 'ok');
+  assert.equal(affected['file-verify/affected.mjs'], 'differs');
+});
+
 test('each template with an fstack template line names its own fingerprint', () => {
   const files = readdirSync(AFFECTED_TEMPLATES, { recursive: true }).filter((file) => file.endsWith('.mjs'));
   const marked = files.filter((file) => fingerprintIn(readFileSync(join(AFFECTED_TEMPLATES, file), 'utf8')));

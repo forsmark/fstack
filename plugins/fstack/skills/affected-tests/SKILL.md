@@ -47,6 +47,7 @@ A job inside a job that holds the lock does not wait, so nesting cannot deadlock
 `scopeOf` in `scripts/verify/affected.mjs` maps each changed file to tests:
 
 - A file in a workspace package runs that package and every package that depends on it.
+- With PROJECTS set, a file in a folder of PROJECTS runs the projects that its entry names. See [Test projects without a package.json](#test-projects-without-a-packagejson).
 - A file in the scripts folder runs the script tests. That folder is no workspace package, so the workspace's runner never sees its tests.
 - A file that NO_TESTS matches runs nothing. The defaults are docs, e2e and Markdown at the root.
 - Any other file, such as the lockfile or a shared config, runs everything.
@@ -62,6 +63,28 @@ A bare call, such as `resolve('src/client/public/icon.png')`, `readFileSync('doc
 Repair a guard failure with an EXTRA_TESTS entry, and give the entry a comment that names the test and what it reads.
 
 A file that climbs to the repository root can read anything, and the guard cannot see what. A person reads that file, gives its reads entries, and lists it in READS_THE_WHOLE_REPO.
+
+### Test projects without a package.json
+
+In a workspace, each package has a `package.json`. The guard reads each package's name and dependencies from it, and the runner's filter, such as turbo's `...[<commit>]`, selects the changed packages and their dependents. Leave PROJECTS in `verify/affected.mjs` at `null` there.
+
+A repo of one package can split its tests into projects with no `package.json` of their own, such as Vitest projects under `src/client` and `src/server` in one root config. Name those projects in PROJECTS. Each entry names a folder and the projects that a change in that folder runs:
+
+```js
+export const PROJECTS = [
+  { folder: 'src/client', runs: ['client'] },
+  { folder: 'src/server', runs: ['server'] },
+  // Both projects load the shared code, and the server project holds its tests.
+  { folder: 'src/shared', runs: ['client', 'server'] },
+];
+```
+
+- `runs` holds the names that the runner selects projects by, such as Vitest's `--project <name>`. List the project whose tests sit in the folder, and each project whose tests load its code.
+- The deepest folder that holds a file decides.
+- A file in no folder of PROJECTS, such as the root config, runs every project. NO_TESTS and SCRIPTS_DIR still apply.
+- PROJECTS takes the place of PACKAGE, and EXTRA_TESTS names projects in place of packages.
+- verify passes the names of the projects to run to `CONFIG.testFiltered`. Write `testFiltered` so that it selects projects by name. [references/vitest.md](references/vitest.md) shows it for Vitest.
+- The guard asks that a change to what a file reads runs each project that a change to the file runs.
 
 ## Set up a project
 
@@ -87,7 +110,7 @@ A file that climbs to the repository root can read anything, and the guard canno
    | `*.test.mjs` | The tests of the files above. |
 
 3. Edit CONFIG at the top of `verify.mjs`: the base, the test commands, and the lint and typecheck steps at the lines marked `PROJECT:`. The template sets the base to `main`, for local merges.
-4. Edit the layout at the top of `verify/affected.mjs`: PACKAGE, SCRIPTS_DIR, TESTS_RUN_FROM and NO_TESTS. Set TESTS_RUN_FROM to `'root'` when the test command in CONFIG starts one runner at the root, as the reference for the runner says. When you change the layout, change the sample tests in `affected.test.mjs` to match. The end-to-end test in `verify/record.test.mjs` changes a file in `packages/core` and checks turbo's `--filter`. Change it where the layout and `testFiltered` differ. Keep each test and the `fstack template` line. The update-project audit reads that line to tell an edited copy from an older one.
+4. Edit the layout at the top of `verify/affected.mjs`: PACKAGE, SCRIPTS_DIR, TESTS_RUN_FROM, PROJECTS and NO_TESTS. Set TESTS_RUN_FROM to `'root'` when the test command in CONFIG starts one runner at the root, as the reference for the runner says. Set PROJECTS when the test projects have no `package.json` of their own, as [Test projects without a package.json](#test-projects-without-a-packagejson) says. With PROJECTS set, the tests of the sample workspace in `affected.test.mjs` skip, and the tests of the sample projects run. When you change the layout in another way, change the sample tests in `affected.test.mjs` to match. The end-to-end test in `verify/record.test.mjs` changes a file in `packages/core` and checks turbo's `--filter`. Change it where the layout and `testFiltered` differ. Keep each test and the `fstack template` line. The update-project audit reads that line to tell an edited copy from an older one.
 5. Run the tests:
 
    ```sh

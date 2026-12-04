@@ -8,7 +8,7 @@
  * differ, keep each test, and keep the next line: the fstack audit reads it to
  * tell this copy from an older one. The line is a hash of the template's code,
  * without its comments. When you merge in a newer template, take its line too.
- * fstack template b135865eb9aa
+ * fstack template ece158108c0b
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -310,7 +310,7 @@ describe('verify.mjs', () => {
   it('records an affected run that passed on a clean tree', () => {
     const { status, out } = listThenVerify(['--affected', '--base', 'base']);
     assert.equal(status, 0, out);
-    assert.match(out, /verify: affected since base: no package\. Script tests: no\./);
+    assert.match(out, /verify: affected since base: no (package|project)\. Script tests: no\./);
     const [record, ...more] = recorded();
     assert.equal(more.length, 0);
     assert.deepEqual(
@@ -399,6 +399,53 @@ describe('verify.mjs', () => {
     } finally {
       rmSync(join(work, 'packages/core/src/new.js'));
       rmSync(join(work, name));
+    }
+  });
+
+  it('tests the projects a change reaches, by name, when they have no package.json', (t) => {
+    const layout = join(work, 'scripts/verify/affected.mjs');
+    const unset = /^export const PROJECTS = null;$/m;
+    if (!unset.test(readFileSync(layout, 'utf8'))) {
+      t.skip('PROJECTS is set, so the tests above cover the projects');
+      return;
+    }
+    git('checkout', '-q', '-b', 'projects');
+    try {
+      const projects = `export const PROJECTS = [
+  { folder: 'src/client', runs: ['client'] },
+  { folder: 'src/server', runs: ['server'] },
+  { folder: 'src/shared', runs: ['client', 'server'] },
+];`;
+      writeFileSync(layout, readFileSync(layout, 'utf8').replace(unset, projects));
+      for (const folder of ['client', 'server', 'shared']) {
+        mkdirSync(join(work, 'src', folder), { recursive: true });
+        writeFileSync(join(work, 'src', folder, 'a.js'), 'export const one = 1;\n');
+      }
+      git('add', '.');
+      git('commit', '-q', '-m', 'Name the projects');
+      git('branch', 'projects-base');
+      writeFileSync(join(work, 'src/client/a.js'), 'export const one = 2;\n');
+      git('commit', '-q', '-am', 'Change the client');
+
+      const { status, out } = listThenVerify(['--affected', '--base', 'projects-base']);
+      assert.equal(status, 0, out);
+      assert.match(out, /affected since projects-base: the projects client\. Script tests: no\./);
+      assert.match(out, /^ {2}src\/client\/a\.js: the tests of the projects client$/m);
+      // The command that ran names the project, whatever CONFIG.testFiltered makes of the name.
+      const ran = out.split('\n').filter((line) => line.startsWith('ran '));
+      assert.equal(ran.length, 1, out);
+      assert.match(ran[0], /\bclient\b/);
+      assert.doesNotMatch(ran[0], /\bserver\b|\.\.\.\[/);
+
+      writeFileSync(join(work, 'src/shared/a.js'), 'export const one = 3;\n');
+      const shared = verify(['--affected', '--list', '--base', 'projects-base']);
+      assert.equal(shared.status, 0, shared.out);
+      assert.match(shared.out, /affected since projects-base: the projects client, server\./);
+      assert.match(shared.out, /^ {2}src\/shared\/a\.js: the tests of the projects client, server$/m);
+    } finally {
+      git('checkout', '-q', '-f', 'main');
+      git('clean', '-q', '-fd', 'src');
+      git('branch', '-q', '-D', 'projects', 'projects-base');
     }
   });
 

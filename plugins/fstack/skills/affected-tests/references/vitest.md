@@ -46,6 +46,20 @@ Vitest keeps the working directory it starts in. A bare `resolve('src/a.png')` o
 - Started per package, as `turbo run test` starts each package's `vitest run`, it runs in the package's folder. Leave TESTS_RUN_FROM in affected.mjs at `'package'`.
 - Started once at the root, with `projects` in a root config, every project runs from the root. Set TESTS_RUN_FROM to `'root'`, so the guard starts a bare read there and sees a read of another project's file.
 
+## Projects without a package.json
+
+A repo of one package can hold its Vitest projects in folders with no `package.json` of their own, such as `src/client` and `src/server`. No workspace filter knows those projects. Name them in PROJECTS in affected.mjs, as the skill's section "Test projects without a package.json" says, and select them by name in CONFIG of verify.mjs:
+
+```js
+testAll: ['pnpm', 'vitest', 'run'],
+testFiltered: (names) => ['pnpm', 'vitest', 'run', ...names.map((name) => `--project=${name}`)],
+```
+
+- Vitest takes `--project` more than once, and runs each project it names.
+- A project's name is `test.name` in its config. Without one, Vitest 5.1.0 takes the `name` of a `package.json` in the project's folder, then the folder's own name. The function `resolveProjectName` in its built code shows this.
+- Vitest stops with "No projects matched the filter" when no project has a name it was given. A name in PROJECTS that no project has fails the run only when it is the only name.
+- A project can take its tests from more than one folder, such as a server project whose `include` also holds `src/shared/**/*.test.ts`. Name that project in the entry of each such folder.
+
 ## `--since-last-run`
 
 Vitest 5.1.0 added `--since-last-run`. It records the files each test loaded and reruns a test when one of those files is newer than the test's last run. Git takes no part. It fits a loop of edits inside one session. It does not fit verify, because its baseline is the last run on this machine, not the base ref. A fresh worktree has no records, so its first run is a full run.

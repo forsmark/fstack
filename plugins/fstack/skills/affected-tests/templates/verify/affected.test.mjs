@@ -2,9 +2,10 @@
  * The scope rules of `verify --affected`, and the guard that holds EXTRA_TESTS
  * to what the tests of this repository read.
  *
- * The first two groups use a sample workspace, so they pass in any repository
- * with the template's layout. Change them when you change the layout in
- * affected.mjs. The guard reads this repository.
+ * The groups of the sample workspace pass in any repository with the
+ * template's layout, and skip when PROJECTS is set. The groups of the sample
+ * projects pass in either. Change them when you change the layout in
+ * affected.mjs in another way. The last group reads this repository.
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -14,6 +15,8 @@ import { describe, it } from 'node:test';
 import {
   EXTRA_TESTS,
   PACKAGE,
+  packageOf,
+  PROJECTS,
   READS_THE_WHOLE_REPO,
   ruleOf,
   SCRIPT_TESTS,
@@ -35,7 +38,25 @@ const SAMPLE = [
 /** A sample map: the API's tests read the web app's fonts. */
 const SAMPLE_EXTRA = [{ path: /^apps\/web\/public\/fonts\//, tests: ['@acme/api'] }];
 
-describe('what an affected verify tests', () => {
+/** With PROJECTS set, PACKAGE no longer finds the sample workspace's packages. */
+const WORKSPACE = { skip: PROJECTS !== null && 'PROJECTS is set, so the sample workspace does not apply' };
+
+/**
+ * A sample of test projects with no package.json of their own: the Vitest
+ * projects of one package, run from the root. Both load the shared code, and
+ * the server project holds the tests of src/shared.
+ */
+const SAMPLE_PROJECTS = [
+  { folder: 'src/client', runs: ['client'] },
+  { folder: 'src/server', runs: ['server'] },
+  { folder: 'src/shared', runs: ['client', 'server'] },
+  { folder: 'src/client/legacy', runs: ['legacy'] },
+];
+
+/** A sample map for the projects: the server's tests read the client's icons. */
+const SAMPLE_PROJECT_EXTRA = [{ path: /^src\/client\/public\//, tests: ['server'] }];
+
+describe('what an affected verify tests', WORKSPACE, () => {
   it('runs the changed packages and their dependents for a change in one', () => {
     assert.deepEqual(scopeOf(['packages/core/src/index.ts']), {
       packages: 'changed',
@@ -86,7 +107,7 @@ describe('what an affected verify tests', () => {
   });
 });
 
-describe('the rule that each changed file matches', () => {
+describe('the rule that each changed file matches', WORKSPACE, () => {
   it('names the package of a file in one', () => {
     assert.deepEqual(ruleOf('packages/core/src/index.ts'), {
       rule: 'package',
@@ -124,7 +145,7 @@ describe('the rule that each changed file matches', () => {
   });
 });
 
-describe('the guard on reads across packages', () => {
+describe('the guard on reads across packages', WORKSPACE, () => {
   it('fails when a test reads another package with no entry', () => {
     const file = 'apps/web/src/test/new.test.ts';
     const text = `readFileSync(join(__dirname, '../../../api/src/schema.sql'))`;
@@ -278,6 +299,18 @@ describe('the guard on reads across packages', () => {
     assert.deepEqual(readsIn(file, `resolve('README.md')`, 'root').reads, ['README.md']);
   });
 
+  it('names a package folder that has no package.json, as no filter can select it', () => {
+    const file = 'apps/docs/src/a.test.ts';
+    const text = `readFileSync(join(__dirname, '../../web/public/fonts/a.woff2'))`;
+    assert.deepEqual(missingEntries([{ file, text }], SAMPLE, SAMPLE_EXTRA, 'package'), [
+      `${file} reads apps/web/public/fonts/a.woff2, and apps/docs has no package.json, so no ` +
+        'filter selects its tests. Give it one, or name the test projects in PROJECTS.',
+    ]);
+    // A read of a root file runs every test, so it needs no name.
+    const root = `readFileSync(join(__dirname, '../../../tsconfig.base.json'))`;
+    assert.deepEqual(missingEntries([{ file, text: root }], SAMPLE, SAMPLE_EXTRA, 'package'), []);
+  });
+
   it('refuses a TESTS_RUN_FROM it does not know', () => {
     assert.throws(() => readsIn('apps/api/src/a.ts', '', 'cwd'), /TESTS_RUN_FROM/);
   });
@@ -286,6 +319,119 @@ describe('the guard on reads across packages', () => {
     const file = 'apps/web/src/test/new.test.ts';
     assert.deepEqual(readsIn(file, `join(__dirname, '../../index.html')`, 'package').reads, []);
     assert.deepEqual(readsIn(file, `join(__dirname, '../../../../.env')`, 'package').reads, []);
+  });
+});
+
+describe('what an affected verify tests, with test projects that have no package.json', () => {
+  const scope = (files, extra = []) => scopeOf(files, extra, SAMPLE_PROJECTS);
+
+  it('runs the projects that a change in a project folder runs, by name', () => {
+    assert.deepEqual(scope(['src/client/src/app.tsx']), {
+      packages: 'none',
+      extra: ['client'],
+      scripts: false,
+    });
+    assert.deepEqual(scope(['src/shared/date.ts']).extra, ['client', 'server']);
+    assert.deepEqual(scope(['src/client/a.ts', 'src/server/b.ts']).extra, ['client', 'server']);
+  });
+
+  it('takes the deepest folder that holds the file', () => {
+    assert.deepEqual(scope(['src/client/legacy/a.ts']).extra, ['legacy']);
+    assert.deepEqual(scope(['src/client/legacy.ts']).extra, ['client']);
+  });
+
+  it('adds the projects that EXTRA_TESTS names', () => {
+    assert.deepEqual(scope(['src/client/public/icon.png'], SAMPLE_PROJECT_EXTRA).extra, [
+      'client',
+      'server',
+    ]);
+  });
+
+  it('runs every project for a file in no project folder, such as the config', () => {
+    for (const file of ['vitest.config.ts', 'package.json', 'src/main.ts']) {
+      assert.deepEqual(scope([file]), { packages: 'all', extra: [], scripts: SCRIPTS_DIR !== null }, file);
+    }
+  });
+
+  it('runs no project for docs, and the script tests for scripts', () => {
+    assert.deepEqual(scope(['docs/guide.md', 'README.md']), {
+      packages: 'none',
+      extra: [],
+      scripts: false,
+    });
+    if (SCRIPTS_DIR !== null) {
+      assert.deepEqual(scope([`${SCRIPTS_DIR}/release.mjs`]), {
+        packages: 'none',
+        extra: [],
+        scripts: true,
+      });
+    }
+  });
+
+  it('names the folder and its projects in the rule of a file', () => {
+    assert.deepEqual(ruleOf('src/shared/date.ts', SAMPLE_PROJECT_EXTRA, SAMPLE_PROJECTS), {
+      rule: 'project',
+      folder: 'src/shared',
+      projects: ['client', 'server'],
+      extra: [],
+      scripts: false,
+    });
+    assert.deepEqual(ruleOf('src/client/public/a.png', SAMPLE_PROJECT_EXTRA, SAMPLE_PROJECTS), {
+      rule: 'project',
+      folder: 'src/client',
+      projects: ['client'],
+      extra: ['server'],
+      scripts: false,
+    });
+    assert.equal(packageOf('src/client/legacy/a.ts', SAMPLE_PROJECTS), 'src/client/legacy');
+    assert.equal(packageOf('src/main.ts', SAMPLE_PROJECTS), undefined);
+  });
+});
+
+describe('the guard on reads across test projects that have no package.json', () => {
+  // No manifests: the guard reads the projects from PROJECTS alone.
+  const missing = (file, text, testsRunFrom = 'root') =>
+    missingEntries([{ file, text }], null, SAMPLE_PROJECT_EXTRA, testsRunFrom, SAMPLE_PROJECTS);
+
+  it('fails when a test reads another project with no entry', () => {
+    const file = 'src/client/src/schema.test.ts';
+    assert.deepEqual(missing(file, `readFileSync('src/server/schema.sql')`), [
+      `${file} reads src/server/schema.sql, and no entry in EXTRA_TESTS runs it`,
+    ]);
+    assert.deepEqual(missing(file, `readFileSync(join(__dirname, '../../server/schema.sql'))`), [
+      `${file} reads src/server/schema.sql, and no entry in EXTRA_TESTS runs it`,
+    ]);
+  });
+
+  it('passes when an entry runs the reader', () => {
+    const file = 'src/server/og.test.ts';
+    assert.deepEqual(missing(file, `readFileSync('src/client/public/icon.png')`), []);
+  });
+
+  it('passes a read of a folder whose change runs the reader', () => {
+    const file = 'src/client/src/date.test.ts';
+    assert.deepEqual(missing(file, `readFileSync('src/shared/fixtures/dates.json')`), []);
+  });
+
+  it('asks that a change to the read runs every project that runs the reader', () => {
+    // A change to src/shared runs client and server, so both must run on a change to what it reads.
+    const file = 'src/shared/load.ts';
+    assert.deepEqual(missing(file, `readFileSync('src/client/public/icon.png')`), []);
+    assert.deepEqual(missing(file, `readFileSync('src/server/schema.sql')`), [
+      `${file} reads src/server/schema.sql, and no entry in EXTRA_TESTS runs it`,
+    ]);
+  });
+
+  it('passes a read of a file in no project, which runs every project', () => {
+    assert.deepEqual(missing('src/client/src/a.test.ts', `readFileSync('vitest.config.ts')`), []);
+  });
+
+  it('keeps a bare read inside the project when the runner runs in its folder', () => {
+    const file = 'src/client/src/a.test.ts';
+    assert.deepEqual(readsIn(file, `readFileSync('public/icon.png')`, 'package', SAMPLE_PROJECTS).reads, []);
+    assert.deepEqual(readsIn(file, `readFileSync('public/icon.png')`, 'root', SAMPLE_PROJECTS).reads, [
+      'public/icon.png',
+    ]);
   });
 });
 
@@ -331,7 +477,7 @@ const THIS_FILE = relative(ROOT, import.meta.filename);
 function readers(files) {
   return files.filter(
     (file) =>
-      (PACKAGE.test(file) && CODE.test(file)) ||
+      (packageOf(file) !== undefined && CODE.test(file)) ||
       // This file's own examples of a read are no reads.
       (SCRIPTS_DIR !== null &&
         file.startsWith(`${SCRIPTS_DIR}/`) &&
@@ -342,7 +488,8 @@ function readers(files) {
 
 describe('a test in this repository that reads across packages', () => {
   const files = checkoutFiles();
-  const workspace = manifests(files);
+  // With PROJECTS set, the guard reads the projects from it, and needs no manifests.
+  const workspace = PROJECTS ? null : manifests(files);
 
   it('has an entry that runs it, for every read', () => {
     const texts = readers(files).map((file) => ({
@@ -363,8 +510,15 @@ describe('a test in this repository that reads across packages', () => {
     assert.ok(['package', 'root'].includes(TESTS_RUN_FROM), `TESTS_RUN_FROM is ${TESTS_RUN_FROM}`);
   });
 
+  it('has a folder in the checkout for each entry of PROJECTS', () => {
+    for (const { folder } of PROJECTS ?? []) {
+      assert.ok(files.some((file) => file.startsWith(`${folder}/`)), folder);
+    }
+  });
+
   it('is named in EXTRA_TESTS only by a package that exists', () => {
-    const names = new Set([...workspace.map(({ name }) => name), SCRIPT_TESTS]);
+    const named = PROJECTS ? PROJECTS.flatMap(({ runs }) => runs) : workspace.map(({ name }) => name);
+    const names = new Set([...named, SCRIPT_TESTS]);
     for (const { tests } of EXTRA_TESTS) {
       for (const test of tests) assert.ok(names.has(test), test);
     }
