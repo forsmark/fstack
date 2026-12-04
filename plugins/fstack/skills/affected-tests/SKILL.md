@@ -52,7 +52,12 @@ A job inside a job that holds the lock does not wait, so nesting cannot deadlock
 - Any other file, such as the lockfile or a shared config, runs everything.
 - An entry in EXTRA_TESTS adds the tests that read a file outside their own package.
 
-The **guard** is `scripts/verify/affected.test.mjs`. It reads the code of each package and each script test for paths that climb out of their folder. It fails when a read has no entry that runs the reader. Repair a guard failure with an EXTRA_TESTS entry, and give the entry a comment that names the test and what it reads.
+The **guard** is `scripts/verify/affected.test.mjs`. It reads the code of each package and each script test for paths that climb out of their folder. It fails when a read has no entry that runs the reader.
+
+A bare call, such as `resolve('src/client/public/icon.png')` or `readFileSync('docs/a.md')`, reads from the folder that the test runner runs in. TESTS_RUN_FROM in `verify/affected.mjs` tells the guard which folder that is:
+
+- `'package'`, the default, when each package's tests run in the package's folder, as `turbo run test` and `pnpm -r test` run them. A bare path then stays inside the package, unless it climbs with `..`.
+- `'root'` when one runner runs from the repository root, such as Vitest with `projects` in a root config. A bare path then starts at the root, and the guard reports a read of another package's file. Repair a guard failure with an EXTRA_TESTS entry, and give the entry a comment that names the test and what it reads.
 
 A file that climbs to the repository root can read anything, and the guard cannot see what. A person reads that file, gives its reads entries, and lists it in READS_THE_WHOLE_REPO.
 
@@ -80,7 +85,7 @@ A file that climbs to the repository root can read anything, and the guard canno
    | `*.test.mjs` | The tests of the files above. |
 
 3. Edit CONFIG at the top of `verify.mjs`: the base, the test commands, and the lint and typecheck steps at the lines marked `PROJECT:`. The template sets the base to `main`, for local merges.
-4. Edit the layout at the top of `verify/affected.mjs`: PACKAGE, SCRIPTS_DIR and NO_TESTS. When you change the layout, change the sample tests in `affected.test.mjs` to match.
+4. Edit the layout at the top of `verify/affected.mjs`: PACKAGE, SCRIPTS_DIR, TESTS_RUN_FROM and NO_TESTS. Set TESTS_RUN_FROM to `'root'` when the test command in CONFIG starts one runner at the root, as the reference for the runner says. When you change the layout, change the sample tests in `affected.test.mjs` to match.
 5. Run the tests:
 
    ```sh
