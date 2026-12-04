@@ -1,10 +1,11 @@
 ---
 id: TASK-5
 title: The update-project audit counts verify.mjs edited for the layout as a gap
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@worker-5'
 created_date: '2026-12-04T17:58:11Z'
-updated_date: '2026-12-04T19:29:06Z'
+updated_date: '2026-12-04T19:54:24Z'
 labels:
   - update-project
   - affected-tests
