@@ -29,7 +29,7 @@ The skill adds three things that they leave open:
   progress.
 - **How a task reads.** The rules follow the
   [Linear Method](https://linear.app/method): a plain title, a short why, one
-  to five observable criteria, one owner, one task per pull request. Ideas go in
+  to five observable criteria, one owner, one task per branch. Ideas go in
   drafts, and Done or abandoned tasks are archived at the end of each batch.
 
 ## The plan hook
@@ -93,7 +93,8 @@ in. A change that a worktree has not committed shows nowhere else. So:
   `git branch --list 'task-*'`.
 - A task shows Done on the board as soon as its branch commits Done, before
   the merge. It is in when `backlog task view` in the main checkout shows it
-  Done after a pull. That also holds after a squash merge.
+  Done. When the project merges through pull requests, pull first. That also
+  holds after a squash merge.
 - The board and the web view show a claimed task from its branch, but an edit
   made there, such as a status change, writes the main checkout's copy. That
   breaks the one-writer rule, and the merge of the task branch conflicts. Use

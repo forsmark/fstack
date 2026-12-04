@@ -4,3 +4,6 @@ plugins/*/.claude-plugin/types/
 plugins/*/tsconfig.json
 .mcpb-cache/
 node_modules/
+
+# git worktrees, one for each branch
+.claude/worktrees/

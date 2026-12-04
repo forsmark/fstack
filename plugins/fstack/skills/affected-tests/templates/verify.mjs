@@ -31,8 +31,11 @@ import { PACKAGE, ruleOf, SCRIPTS_DIR, scopeOf } from './verify/affected.mjs';
 import { recordOf, snapshot, writeRecord } from './verify/record.mjs';
 
 const CONFIG = {
-  /** The ref that work merges into. `--base` overrides it. */
-  base: 'origin/main',
+  /**
+   * The ref that work merges into: 'main' when branches merge locally,
+   * 'origin/main' when they merge through pull requests. `--base` overrides it.
+   */
+  base: 'main',
   /**
    * The checks that run before the tests, in order, on the whole repository.
    * The first that fails stops the run.
@@ -79,7 +82,7 @@ const baseValue = baseJoined
     ? args[args.indexOf('--base') + 1]
     : CONFIG.base;
 if (!baseValue || baseValue.startsWith('--')) {
-  console.error('verify: --base needs a ref, such as --base origin/main.');
+  console.error('verify: --base needs a ref, such as --base main.');
   process.exit(1);
 }
 const base = baseValue;

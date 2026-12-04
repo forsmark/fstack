@@ -4,7 +4,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writ
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { AFFECTED_TEMPLATES, NEW_PROJECT_TEMPLATES, audit, compareVersions, definitionOfDone, format, pluginEnabled, withoutFormatting } from './audit.mjs';
+import { AFFECTED_TEMPLATES, NEW_PROJECT_TEMPLATES, audit, compareVersions, definitionOfDone, format, mergeStyle, pluginEnabled, withoutFormatting } from './audit.mjs';
 
 const scratch = mkdtempSync(join(tmpdir(), 'update-project-'));
 after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -44,7 +44,7 @@ function fullRepo(vendored = '0.3.0') {
   write(dir, '.agents/skills/openspec-propose/SKILL.md', '---\nname: openspec-propose\n---\n');
   mkdirSync(join(dir, '.claude/skills'), { recursive: true });
   symlinkSync('../../.agents/skills/openspec-propose', join(dir, '.claude/skills/openspec-propose'));
-  write(dir, 'openspec/checks.json', JSON.stringify({ baselines: { coverage: 'e2e/coverage/not-yet.txt' } }));
+  write(dir, 'openspec/checks.json', JSON.stringify({ baseRefs: ['main'], baselines: { coverage: 'e2e/coverage/not-yet.txt' } }));
   write(dir, 'e2e/coverage/not-yet.txt', '# header\n');
   write(dir, 'tools/spec-checks/VERSION', `${vendored}\n`);
   cpSync(AFFECTED_TEMPLATES, join(dir, 'scripts'), { recursive: true });
@@ -85,6 +85,50 @@ test('a script that differs only in formatting is the template', () => {
   const file = join(dir, 'scripts/heavy-lock.mjs');
   writeFileSync(file, readFileSync(file, 'utf8').replace(/\n/g, '\n\n'));
   assert.equal(states(audit(dir, env()), 'affected-tests')['file-heavy-lock.mjs'], 'ok');
+});
+
+test('the merge style is read from the agent files', () => {
+  assert.equal(mergeStyle(readFileSync(join(NEW_PROJECT_TEMPLATES, 'AGENTS.md'), 'utf8')), 'local');
+  assert.equal(mergeStyle('Task branches merge through pull requests.'), 'pr');
+  assert.equal(mergeStyle('One change goes in one pull request.'), null);
+  assert.equal(mergeStyle('Task branches are merged locally into main.'), 'local');
+  assert.equal(mergeStyle('Branches merge through pull requests. Never merge locally.'), 'pr');
+  assert.equal(mergeStyle('Work is merged via PRs.'), 'pr');
+  assert.equal(mergeStyle('Branches merge locally. Branches merge through pull requests.'), null);
+  for (const text of ['Never merge locally. Merge through pull requests.', 'Do not merge locally; merge through pull requests instead.', 'Branches merge through GitHub pull requests.', 'Nobody merges locally. Merge through PRs.']) {
+    assert.equal(mergeStyle(text), 'pr', text);
+  }
+  for (const text of ["Don't merge via PRs. Merge locally into main.", 'Never merge via PRs; we merge locally.', 'Merge locally, not through pull requests.', 'Merge it locally, never via PRs.', 'Merge locally. No merge through pull requests.']) {
+    assert.equal(mergeStyle(text), 'local', text);
+  }
+});
+
+test('each base ref fits how branches merge', () => {
+  const dir = fullRepo();
+  const base = (result) => [states(result, 'spec-checks')['base-ref'], states(result, 'affected-tests')['base-ref']];
+  assert.deepEqual(base(audit(dir, env())), ['ok', 'ok']);
+
+  // A release branch that comes first.
+  write(dir, 'openspec/checks.json', JSON.stringify({ baseRefs: ['release/2', 'main'], baselines: {} }));
+  assert.equal(states(audit(dir, env()), 'spec-checks')['base-ref'], 'ok');
+
+  // Local merges, with the bases of a pull-request project.
+  write(dir, 'openspec/checks.json', JSON.stringify({ baselines: {} }));
+  const verify = join(dir, 'scripts/verify.mjs');
+  writeFileSync(verify, readFileSync(verify, 'utf8').replace("base: 'main'", "base: 'origin/main'"));
+  const local = audit(dir, env());
+  assert.deepEqual(base(local), ['differs', 'differs']);
+  assert.match(local.parts.find((p) => p.name === 'affected-tests').checks.find((c) => c.id === 'base-ref').detail, /merge locally, so it should compare with main/);
+
+  // A project that merges through pull requests compares with origin/main.
+  writeFileSync(join(dir, 'AGENTS.md'), 'Branches merge through pull requests.\n');
+  assert.deepEqual(base(audit(dir, env())), ['ok', 'ok']);
+
+  // Agent files that do not say how branches merge.
+  writeFileSync(join(dir, 'AGENTS.md'), 'One change goes in one pull request.\n');
+  const silent = audit(dir, env());
+  assert.deepEqual(base(silent), ['info', 'info']);
+  assert.equal(states(silent, 'agent-files')['rule-merges'], 'missing');
 });
 
 test('an OpenSpec rule without the practice name is one gap, not two', () => {

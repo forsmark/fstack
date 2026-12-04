@@ -99,7 +99,7 @@ Done when the person has confirmed or overruled every verdict.
 ### 5. Record the outcome
 
 - Each real finding becomes an issue, or joins one, as the project's issue tracker says. A finding that an open issue already holds is not filed again.
-- Each dismissed pair goes into the dismissed file, in a pull request against the project's base branch.
+- Each dismissed pair goes into the dismissed file, on a branch that merges into the project's base branch as the project's AGENTS.md says.
 
 Done when each real finding has its issue and each dismissed pair has its line.
 

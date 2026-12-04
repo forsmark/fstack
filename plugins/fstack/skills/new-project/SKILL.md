@@ -15,7 +15,7 @@ The result:
 <project>/
   .git/                     branch main, one commit
   .gitignore
-  AGENTS.md                 what the project is, commands, the OpenSpec rule, words
+  AGENTS.md                 what the project is, commands, the OpenSpec rule, merges, words
   CLAUDE.md                 @AGENTS.md
   GLOSSARY.md               the domain words, empty at the start
   backlog/config.yml        the Backlog.md config; the tasks come later
@@ -115,7 +115,8 @@ The spec-checks templates are in `$(dirname "$(dirname "$(command -v spec-checks
 1. Copy `templates/openspec/.` into `openspec/`. This adds `checks.json`, the four baselines and the dismissed file. Each one starts with a header and no lines. Keep them empty: a new project has no gaps to list.
 2. Copy `templates/e2e/coverage/not-yet.txt` to `e2e/coverage/not-yet.txt`.
 3. In `openspec/checks.json`, set `coverage.adapters` to `[]`. The project has no test runner yet. The first change adds one.
-4. Run `spec-checks vendor`. It copies the CLI to `tools/spec-checks/`, so verify and CI run it without the plugin.
+4. In `openspec/checks.json`, set `baseRefs` to `["main"]`. Branches merge locally into `main`, as `AGENTS.md` says, so `origin/main` can lag behind.
+5. Run `spec-checks vendor`. It copies the CLI to `tools/spec-checks/`, so verify and CI run it without the plugin.
 
 ### 8. Add affected tests
 
@@ -124,7 +125,7 @@ mkdir -p scripts
 cp -r ${CLAUDE_PLUGIN_ROOT}/skills/affected-tests/templates/. scripts/
 ```
 
-Leave CONFIG in `scripts/verify.mjs` as it is. Do not add the spec checks to `CONFIG.checks`: the template's own end-to-end test runs verify in a copy without `tools/`, and fails on that command. AGENTS.md lists the spec checks as their own command. The first OpenSpec change fills in the lint, typecheck and test commands, because the stack does not exist yet. Until then the full `verify.mjs` stops at the test step.
+Leave CONFIG in `scripts/verify.mjs` as it is. Its base is `main`, for local merges. Do not add the spec checks to `CONFIG.checks`: the template's own end-to-end test runs verify in a copy without `tools/`, and fails on that command. AGENTS.md lists the spec checks as their own command. The first OpenSpec change fills in the lint, typecheck and test commands, because the stack does not exist yet. Until then the full `verify.mjs` stops at the test step.
 
 ### 9. Check
 
@@ -137,7 +138,7 @@ openspec validate --specs --strict
 backlog doctor
 ```
 
-The spec checks say "no base" until `origin/main` exists. That is expected.
+The spec checks say "no base" until `main` has a commit. Step 10 makes the first one, so that is expected.
 
 ### 10. Commit
 
@@ -159,7 +160,7 @@ Ask the owner whether to create a private GitHub repository. Only when the owner
 gh repo create <name> --private --source . --push
 ```
 
-Without a remote, the checks compare nothing until one exists.
+The remote changes nothing in how branches merge. They still merge locally into `main`, and `main` goes to GitHub when the owner pushes it. When the project later gets a CI pipeline that must pass before a merge, `AGENTS.md` says how to move to pull requests.
 
 ### 12. Point to the first change
 

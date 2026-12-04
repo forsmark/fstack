@@ -12,7 +12,7 @@ Sources:
 ## `--changed <ref>`
 
 ```sh
-vitest run --changed origin/main
+vitest run --changed main
 ```
 
 - Vitest runs `git diff <ref>...HEAD`, so it compares with the merge base. It adds staged files, modified files and untracked files.
@@ -25,7 +25,7 @@ vitest run --changed origin/main
 Use `--changed` while you work in one package, for quick feedback:
 
 ```sh
-pnpm --filter <package> exec vitest run --changed origin/main
+pnpm --filter <package> exec vitest run --changed main
 ```
 
 Keep it out of verify.mjs. There, each selected package runs all its tests. A package that EXTRA_TESTS adds is there because one of its tests reads a file of another package. Vitest cannot see that read, so `--changed` would select none of that package's tests.

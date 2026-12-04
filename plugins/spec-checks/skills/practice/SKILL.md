@@ -11,7 +11,7 @@ The specs in `openspec/specs/` say what the system does. This practice keeps the
 
 ## When a change goes through OpenSpec
 
-Before you build an issue, decide whether it changes what a spec says, or adds behavior that no spec describes. If it does, the work carries an OpenSpec change: it is proposed, applied and archived. Whether all three happen in one pull request is the project's choice. The project's AGENTS.md says.
+Before you build an issue, decide whether it changes what a spec says, or adds behavior that no spec describes. If it does, the work carries an OpenSpec change: it is proposed, applied and archived. Whether all three happen on one branch is the project's choice. The project's AGENTS.md says. It also says how branches merge: locally into the base branch, or through pull requests.
 
 These need no change:
 
