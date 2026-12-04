@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@worker-1'
 created_date: '2026-12-04T17:42:54Z'
-updated_date: '2026-12-04T17:49:00Z'
+updated_date: '2026-12-04T17:53:57Z'
 labels:
   - update-project
   - affected-tests
@@ -43,6 +43,8 @@ AC1: audit.test.mjs 'a record.test.mjs changed only for the layout is not old' e
 AC2: test 'an older record.test.mjs is old, also when it is changed for the layout': a layout-edited copy that names another template line (0123456789ab) and lacks a newer test is old; a copy without the line and with older test text is old, and the format shows 'Parts with gaps: affected-tests'. The test 'each template with an fstack template line names its own fingerprint' fails when the template changes without a new line: checked by changing one test name in the template, which failed with actual 0cb4063efc34, expected 285227fca1fc.
 
 AC3: both cases are tests in plugins/fstack/skills/update-project/scripts/audit.test.mjs (20 pass). The template's own tests still pass in a scratch project copy: node --test 'scripts/**/*.test.mjs', 75 pass, 0 fail.
+
+Review fixes (commit c21293e): (1) a copy that names the template's line is old when it lacks one of the template's describe/it/test titles, and the detail names them; test 'a record.test.mjs with the template line but without one of its tests is old'. (2) the audit compares the copy's line with fingerprint(template), not the template's written line. (3) fingerprint leaves out whole-line comments (withoutComments), so a comment fix keeps it; tested with two comment edits and an edit of the line itself; template line is now b135865eb9aa. (4) FINGERPRINT reads only a comment line, with a word boundary; test 'the fstack template line is a comment line of its own'. (5) the older-copy test asserts each edit changed the text. node --test audit.test.mjs: 22 pass, 0 fail; template suite in a scratch copy: 75 pass, 0 fail.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
