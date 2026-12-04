@@ -25,17 +25,36 @@ const joinArguments = (text) => {
   return joined;
 };
 
-// A climb opens a string, or follows `${__dirname}/`. A bare call starts from
+// The calls that take a path from the working directory, sync or async, also
+// as `fs.promises.readFile` or `fsp.stat`. `require.resolve` and
+// `import.meta.resolve` find a module from the file, so they are no such call.
+const CALL =
+  '(?<![\\w$]|require\\.|meta\\.)(resolve|read\\w*Sync|readFile|readdir|readlink|existsSync|l?stat(?:Sync)?|access(?:Sync)?|open(?:Sync)?|opendir(?:Sync)?|createReadStream)\\(\\s*';
+
+// A climb is a path with a `..` in it, such as `'../a'` or `'./src/../../web'`.
+// It opens a string, or follows `${__dirname}/`. In a bare call it starts from
 // the working directory: the package's folder or the repository root, as
 // TESTS_RUN_FROM says. Any other climb starts from the file's own folder.
-const CLIMB =
-  /(?:(resolve|read\w*Sync|existsSync|statSync)\(\s*)?(?:['"`]|\}\/)((?:\.\.\/)*\.\.)(\/[^'"`\s$]*)?/g;
+const CLIMB = new RegExp(
+  `(?:${CALL})?(?:['"\`]|\\}\\/)((?:[\\w.@+-]+\\/)*\\.\\.(?:\\/[^'"\`\\s$]*)?)`,
+  'g',
+);
 
 // A bare call with a path that does not climb, such as `resolve('src/a.png')`.
-// It reads from the working directory too. `require.resolve` and
-// `import.meta.resolve` find a module, so they read no path.
-const BARE_READ =
-  /(?<![\w$]|require\.|meta\.)(?:resolve|read\w*Sync|existsSync|statSync)\(\s*['"`](?![/'"`]|[\w+.-]+:)(?![^'"`]*\.\.)([^'"`\s$]+)['"`]/g;
+// It reads from the working directory too.
+const BARE_READ = new RegExp(
+  `${CALL}['"\`](?![/'"\`]|[\\w+.-]+:)(?![^'"\`]*\\.\\.)([^'"\`\\s$]+)['"\`]`,
+  'g',
+);
+
+/**
+ * Whether a bare call reads `path`. A promise's `resolve('e2e')` looks like
+ * `path.resolve('e2e')`, so `resolve` counts only a path with a `/` in it or a
+ * file extension.
+ */
+const isRead = (call, path) =>
+  call !== 'resolve' ||
+  (path !== '.' && path !== './' && (path.includes('/') || /\.[a-z]\w*$/i.test(path)));
 
 // A path joined to a constant for the root. Add the names the project uses.
 const FROM_THE_ROOT = /(?:join|resolve)\(\s*(?:ROOT|REPO|REPO_ROOT|repoRoot\(\))\s*,\s*['"`]([^'"`$]+)/g;
@@ -79,11 +98,13 @@ export function readsIn(file, text, testsRunFrom = TESTS_RUN_FROM) {
     else if (isOutside(target, home)) reads.add(target);
   };
 
-  for (const [, bareCall, climb, rest = ''] of joined.matchAll(CLIMB)) {
-    add(bareCall ? working : dirname(file), climb + rest);
+  for (const [, bareCall, climb] of joined.matchAll(CLIMB)) {
+    add(bareCall ? working : dirname(file), climb);
   }
   // From a package's folder, such a path stays inside the package.
-  for (const [, path] of joined.matchAll(BARE_READ)) add(working, path);
+  for (const [, call, path] of joined.matchAll(BARE_READ)) {
+    if (isRead(call, path)) add(working, path);
+  }
   for (const [, path] of joined.matchAll(FROM_THE_ROOT)) {
     const target = path.replace(/^(\.\.\/)+/, '').replace(/\/$/, '');
     if (isOutside(target, home)) reads.add(target);

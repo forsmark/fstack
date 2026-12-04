@@ -54,10 +54,12 @@ A job inside a job that holds the lock does not wait, so nesting cannot deadlock
 
 The **guard** is `scripts/verify/affected.test.mjs`. It reads the code of each package and each script test for paths that climb out of their folder. It fails when a read has no entry that runs the reader.
 
-A bare call, such as `resolve('src/client/public/icon.png')` or `readFileSync('docs/a.md')`, reads from the folder that the test runner runs in. TESTS_RUN_FROM in `verify/affected.mjs` tells the guard which folder that is:
+A bare call, such as `resolve('src/client/public/icon.png')`, `readFileSync('docs/a.md')` or `await readFile('docs/a.md')`, reads from the folder that the test runner runs in. TESTS_RUN_FROM in `verify/affected.mjs` tells the guard which folder that is:
 
 - `'package'`, the default, when each package's tests run in the package's folder, as `turbo run test` and `pnpm -r test` run them. A bare path then stays inside the package, unless it climbs with `..`.
-- `'root'` when one runner runs from the repository root, such as Vitest with `projects` in a root config. A bare path then starts at the root, and the guard reports a read of another package's file. Repair a guard failure with an EXTRA_TESTS entry, and give the entry a comment that names the test and what it reads.
+- `'root'` when one runner runs from the repository root, such as Vitest with `projects` in a root config. A bare path then starts at the root, and the guard reports a read of another package's file.
+
+Repair a guard failure with an EXTRA_TESTS entry, and give the entry a comment that names the test and what it reads.
 
 A file that climbs to the repository root can read anything, and the guard cannot see what. A person reads that file, gives its reads entries, and lists it in READS_THE_WHOLE_REPO.
 
@@ -112,6 +114,7 @@ Done when the tests pass. An affected list for a change in one package names tha
 ## Limits
 
 - The guard reads paths from the text. A path that code builds from variables stays unseen. Review a new test that reads files.
+- A promise's `resolve` looks the same as `path.resolve`. So a bare `resolve` counts only a path with a `/` in it or a file extension: `resolve('e2e')` and `resolve('.')` count as no read, and a promise's `resolve('a/b')` counts as one.
 - `heavy-lock.mjs` needs `flock` from util-linux and reads `/proc`. Without `flock` it warns and runs the job with no lock. That is the case on macOS.
 - The gate keeps a hash of the last affected list in the file `verify-list` in the git folder of the checkout. Each worktree has its own git folder, so each has its own list, and the tree stays clean.
 - The lock and the records live under `~/.cache/<name>/`, where `<name>` is the folder name of the main checkout. `HEAVY_LOCK_FILE` and `VERIFY_RECORDS` set other paths. `HEAVY_LOCK_WAIT_SECONDS` sets another limit than two hours for the wait.
