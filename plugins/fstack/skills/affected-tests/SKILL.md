@@ -28,7 +28,7 @@ A project can name these scripts in another way. Its `AGENTS.md` or `CLAUDE.md` 
 4. When it fails, repair the cause, commit, and run the affected verify again. When the repair changed the list, the gate refuses the run. Run the affected list again, read it, then run the affected verify.
 5. Report the affected list, each run of its own from step 2, and the last line of the affected verify. That line says whether verify recorded the pass.
 
-When the affected list runs tests instead of printing a list, the project's `verify.mjs` is older than `--list`. Count that run as the affected verify of step 3, and do not run it again. Tell the owner that the templates hold newer copies. The project owns its copies, so the owner merges the new code by hand into each file that differs from its template, and keeps CONFIG and the layout. `diff -r <the templates folder> scripts/` lists those files. Merge all of them together: the tests fail when only some change.
+When the affected list runs tests instead of printing a list, the project's `verify.mjs` is older than `--list`. Count that run as the affected verify of step 3, and do not run it again. Tell the owner that the templates hold newer copies. The project owns its copies, so the owner merges the new code by hand into each file that differs from its template, and keeps CONFIG and the layout. It also takes the template's `fstack template` line, so the update-project audit sees the new version. `diff -r <the templates folder> scripts/` lists those files. Merge all of them together: the tests fail when only some change.
 
 A pass on a clean tree leaves a record, when the branch holds the newest commit of the base. A branch behind its base gets no record, because the merge would hold code that the run did not test. A merge step that finds the record skips its own run on the same tree and base.
 
@@ -80,7 +80,7 @@ A file that climbs to the repository root can read anything, and the guard canno
    | `*.test.mjs` | The tests of the files above. |
 
 3. Edit CONFIG at the top of `verify.mjs`: the base, the test commands, and the lint and typecheck steps at the lines marked `PROJECT:`. The template sets the base to `main`, for local merges.
-4. Edit the layout at the top of `verify/affected.mjs`: PACKAGE, SCRIPTS_DIR and NO_TESTS. When you change the layout, change the sample tests in `affected.test.mjs` to match.
+4. Edit the layout at the top of `verify/affected.mjs`: PACKAGE, SCRIPTS_DIR and NO_TESTS. When you change the layout, change the sample tests in `affected.test.mjs` to match. The end-to-end test in `verify/record.test.mjs` changes a file in `packages/core` and checks turbo's `--filter`. Change it where the layout and `testFiltered` differ. Keep each test and the `fstack template` line. The update-project audit reads that line to tell an edited copy from an older one.
 5. Run the tests:
 
    ```sh
