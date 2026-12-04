@@ -60,6 +60,8 @@ A bare call, such as `resolve('src/client/public/icon.png')`, `readFileSync('doc
 - `'package'`, the default, when each package's tests run in the package's folder, as `turbo run test` and `pnpm -r test` run them. A bare path then stays inside the package, unless it climbs with `..`.
 - `'root'` when one runner runs from the repository root, such as Vitest with `projects` in a root config. A bare path then starts at the root, and the guard reports a read of another package's file.
 
+TESTS_RUN_FROM sets only the packages' runner. `node --test` runs the script tests from the root, so a bare call in a script test starts at the root in both settings.
+
 Repair a guard failure with an EXTRA_TESTS entry, and give the entry a comment that names the test and what it reads.
 
 A file that climbs to the repository root can read anything, and the guard cannot see what. A person reads that file, gives its reads entries, and lists it in READS_THE_WHOLE_REPO.
