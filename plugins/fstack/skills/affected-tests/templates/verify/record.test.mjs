@@ -2,6 +2,13 @@
  * The record that a passed verify leaves, and verify.mjs writing it. verify
  * runs in a scratch repository with stand-ins for the package managers, so no
  * real check or test runs.
+ *
+ * The end-to-end test follows the template's layout and the default
+ * CONFIG.testFiltered. Change it where the project's layout and testFiltered
+ * differ, keep each test, and keep the next line: the fstack audit reads it to
+ * tell this copy from an older one. The line is a hash of the template's code,
+ * without its comments. When you merge in a newer template, take its line too.
+ * fstack template b135865eb9aa
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';

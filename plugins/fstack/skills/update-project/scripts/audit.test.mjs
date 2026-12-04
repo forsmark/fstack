@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { AFFECTED_TEMPLATES, NEW_PROJECT_TEMPLATES, audit, compareVersions, definitionOfDone, format, mergeStyle, pluginEnabled, withoutFormatting } from './audit.mjs';
+import { AFFECTED_TEMPLATES, NEW_PROJECT_TEMPLATES, audit, compareVersions, definitionOfDone, fingerprint, fingerprintIn, format, mergeStyle, pluginEnabled, withoutFormatting } from './audit.mjs';
 
 const scratch = mkdtempSync(join(tmpdir(), 'update-project-'));
 after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -195,6 +195,95 @@ test('a layout without TESTS_RUN_FROM is old', () => {
   const affected = states(audit(dir, env()), 'affected-tests');
   assert.equal(affected['runs-from'], 'old');
   assert.equal(affected['file-verify/affected.mjs'], 'differs');
+});
+
+test('each template with an fstack template line names its own fingerprint', () => {
+  const files = readdirSync(AFFECTED_TEMPLATES, { recursive: true }).filter((file) => file.endsWith('.mjs'));
+  const marked = files.filter((file) => fingerprintIn(readFileSync(join(AFFECTED_TEMPLATES, file), 'utf8')));
+  assert.ok(marked.includes(join('verify', 'record.test.mjs')), marked.join(', '));
+  for (const file of marked) {
+    const text = readFileSync(join(AFFECTED_TEMPLATES, file), 'utf8');
+    // After a change to the template, write the fingerprint that this names in its line.
+    assert.equal(fingerprintIn(text), fingerprint(text), `the fstack template line of ${file}`);
+  }
+  const text = readFileSync(join(AFFECTED_TEMPLATES, 'verify/record.test.mjs'), 'utf8');
+  assert.notEqual(fingerprint(text.replace('records nothing', 'records none')), fingerprint(text));
+  assert.equal(fingerprint(text.replace(/\n/g, '\n\n')), fingerprint(text));
+  // A fix to a comment, or to the line itself, keeps the fingerprint.
+  for (const [from, to] of [['A braced escape', 'An escape in braces'], ['so no\n * real check', 'so not one\n * real check'], [`fstack template ${fingerprint(text)}`, 'fstack template 0123456789ab']]) {
+    assert.ok(text.includes(from), from);
+    assert.equal(fingerprint(text.replace(from, to)), fingerprint(text), from);
+  }
+});
+
+test('the fstack template line is a comment line of its own', () => {
+  assert.equal(fingerprintIn(' * fstack template 0123456789ab\n'), '0123456789ab');
+  assert.equal(fingerprintIn('// fstack template 0123456789ab\n'), '0123456789ab');
+  assert.equal(fingerprintIn("const line = 'fstack template 0123456789ab';\n"), null);
+  assert.equal(fingerprintIn(' * fstack template 0123456789abcdef\n'), null);
+  assert.equal(fingerprintIn('fstack template 0123456789ab\n'), null);
+  assert.equal(fingerprintIn('//\nfstack template 0123456789ab\n'), null);
+});
+
+/** A copy of the record.test.mjs template edited for a single-package repo whose testFiltered passes no filters. */
+function singlePackage(text) {
+  return text
+    .replaceAll('packages/core', 'src/core')
+    .replaceAll("'packages'", "'src'")
+    .replace("assert.ok(out.includes(`--filter=...[${mergeBase}]`), out);", "assert.match(out, /^ran pnpm vitest run --project core$/m);")
+    .replace("assert.ok(out.includes(`\\n  pnpm turbo run test '--filter=...[${mergeBase}]'\\n`), out);", "assert.ok(out.includes('\\n  pnpm vitest run --project core\\n'), out);");
+}
+
+test('a record.test.mjs changed only for the layout is not old', () => {
+  const dir = fullRepo();
+  const file = join(dir, 'scripts/verify/record.test.mjs');
+  const template = readFileSync(file, 'utf8');
+  const edited = singlePackage(template);
+  assert.notEqual(edited, template);
+  assert.ok(!edited.includes('--filter'), 'the edit reaches each filter check');
+  writeFileSync(file, edited);
+  const result = audit(dir, env());
+  const check = result.parts.find((p) => p.name === 'affected-tests').checks.find((c) => c.id === 'file-verify/record.test.mjs');
+  assert.equal(check.state, 'ok');
+  assert.match(check.detail, /with the project's layout/);
+  assert.match(format(result), /No gaps/);
+});
+
+test('an older record.test.mjs is old, also when it is changed for the layout', () => {
+  const dir = fullRepo();
+  const file = join(dir, 'scripts/verify/record.test.mjs');
+  const template = readFileSync(file, 'utf8');
+  const state = () => audit(dir, env()).parts.find((p) => p.name === 'affected-tests').checks.find((c) => c.id === 'file-verify/record.test.mjs');
+
+  // A copy of an earlier template, with that template's line.
+  const relined = singlePackage(template).replace(/fstack template [0-9a-f]{12}/, 'fstack template 0123456789ab');
+  const earlier = relined.replace(/\n {2}it\('reads --base=<ref> as --base <ref>'[\s\S]*?\n {2}\}\);\n/, '\n');
+  assert.ok(relined.includes('0123456789ab') && earlier.length < relined.length, 'the copy has another line and lacks a test');
+  writeFileSync(file, earlier);
+  assert.equal(state().state, 'old');
+  assert.match(state().detail, /follows template 0123456789ab, and the template is [0-9a-f]{12}\./);
+
+  // A copy from before the template had the line.
+  const unlined = template.replace(/^.*fstack template.*\n/m, '');
+  const before = unlined.replace("it('records nothing for a failed run'", "it('records nothing for a run that failed'");
+  assert.ok(unlined.length < template.length && before !== unlined, 'the copy lacks the line and has older code');
+  writeFileSync(file, before);
+  assert.equal(state().state, 'old');
+  assert.match(state().detail, /has no fstack template line/);
+  assert.match(format(audit(dir, env())), /Parts with gaps: affected-tests/);
+});
+
+test('a record.test.mjs with the template line but without one of its tests is old', () => {
+  const dir = fullRepo();
+  const file = join(dir, 'scripts/verify/record.test.mjs');
+  const template = readFileSync(file, 'utf8');
+  const merged = singlePackage(template).replace(/\n {2}it\('reads --base=<ref> as --base <ref>'[\s\S]*?\n {2}\}\);\n/, '\n');
+  assert.equal(fingerprintIn(merged), fingerprintIn(template));
+  assert.ok(!merged.includes("'reads --base=<ref> as --base <ref>'"), 'the copy lacks the test');
+  writeFileSync(file, merged);
+  const check = audit(dir, env()).parts.find((p) => p.name === 'affected-tests').checks.find((c) => c.id === 'file-verify/record.test.mjs');
+  assert.equal(check.state, 'old');
+  assert.match(check.detail, /lacks its tests 'reads --base=<ref> as --base <ref>'\./);
 });
 
 test('OpenSpec 1.x skills send the owner to openspec-migrate', () => {
