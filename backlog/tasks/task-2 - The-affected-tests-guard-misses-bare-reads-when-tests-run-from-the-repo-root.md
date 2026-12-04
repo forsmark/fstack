@@ -1,11 +1,11 @@
 ---
 id: TASK-2
 title: The affected-tests guard misses bare reads when tests run from the repo root
-status: In Progress
+status: Done
 assignee:
   - '@worker-2'
 created_date: '2026-12-04T17:42:54Z'
-updated_date: '2026-12-04T17:48:15Z'
+updated_date: '2026-12-04T17:49:08Z'
 labels:
   - affected-tests
 dependencies: []
@@ -22,7 +22,7 @@ ordinal: 2000
 <!-- AC:BEGIN -->
 - [x] #1 In a repo whose test runner runs from the repository root, the guard reports a bare read of another package's file that no EXTRA_TESTS entry covers
 - [x] #2 In a turbo workspace whose runners run in each package folder, the guard reports the same reads as today
-- [ ] #3 The affected-tests skill tells a project how to say where its runner runs, if the guard needs to know
+- [x] #3 The affected-tests skill tells a project how to say where its runner runs, if the guard needs to know
 - [x] #4 The template tests cover a bare read from the repository root
 <!-- AC:END -->
 
@@ -44,4 +44,14 @@ AC1: with TESTS_RUN_FROM = 'root', missingEntries on apps/api/src/icon.ts with r
 AC2: TESTS_RUN_FROM defaults to 'package'. In that mode a bare path that does not climb resolves inside the reader's own package, so it adds no report; every earlier guard test passes unchanged. readsIn before and after the change gave identical results on all 6 package and script-test files of the two local turbo workspaces that carry the templates (4 of them with reads).
 
 AC4: affected.test.mjs gains five tests for bare reads from the root (report, entry passes, the ways a read is written and what is no read, resolve('.') as a climb to the root, an unknown setting refused) and one guard test that TESTS_RUN_FROM holds a known value. node --test on the templates copied into a fresh repo: 81 tests, 81 pass.
+
+AC3: affected-tests SKILL.md (Scope rules and Set up step 4), references/vitest.md (new 'Where it runs') and references/turborepo.md say when to set TESTS_RUN_FROM to 'package' or 'root'. new-project step 12 names the setting; update-project says how to set it when the merge brings it, and its audit reports 'runs-from' old for a verify/affected.mjs without it (new audit test passes, audit.test.mjs 18/18). Commit f2cfc67. Templates copied into a fresh repo: node --test scripts/**/*.test.mjs, 81/81 pass.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+The guard in reads-across.mjs now starts a bare call such as resolve('src/client/public/icon.png') at the folder the test runner runs in, set by the new layout setting TESTS_RUN_FROM in affected.mjs: 'package' (default, turbo: same reports as before) or 'root' (one runner at the repository root, such as Vitest with projects: a bare read of another package's file is reported). The wrong comment is fixed. Tests cover both modes; the skill, its Vitest and Turborepo references, new-project and update-project tell a project how to set it, and the update-project audit reports a layout without it as old.
+
+Follow-up: in 'package' mode the guard still starts a bare call in a script test at SCRIPTS_DIR, though node --test runs from the root; the templates assume each PACKAGE folder holds a package.json, which a single-package repo with Vitest projects lacks; the fstack plugin version is not bumped; record.test.mjs cancels its verify.mjs group when run in place in the templates folder (also on main), but passes in a project copy.
+<!-- SECTION:FINAL_SUMMARY:END -->
