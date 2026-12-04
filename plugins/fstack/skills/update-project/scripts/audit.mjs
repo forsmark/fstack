@@ -343,7 +343,7 @@ export function withoutFormatting(text) {
  * the line when it changes the layout, and takes the template's line when it
  * merges a newer template.
  */
-const FINGERPRINT = /fstack template ([0-9a-f]{12})/;
+const FINGERPRINT = /^\s*(?:\*|\/\/)?\s*fstack template ([0-9a-f]{12})\b/m;
 
 /** The fingerprint that a file's line names, or null when it has no such line. */
 export function fingerprintIn(text) {
@@ -351,13 +351,25 @@ export function fingerprintIn(text) {
 }
 
 /**
- * The fingerprint that a template's line should name: a hash of its code
- * without formatting, with the fingerprint left out. Any change to the code
- * of the template changes it.
+ * A file without the comments that fill whole lines: each block that starts a
+ * line and each line that starts with //. A comment after code stays.
+ */
+export function withoutComments(text) {
+  return text.replace(/^[ \t]*\/\*[\s\S]*?\*\/[ \t]*$/gm, '').replace(/^[ \t]*\/\/.*$/gm, '');
+}
+
+/**
+ * The fingerprint of a template: a hash of its code without comments and
+ * formatting. A change to the code changes it. A change to a comment, the
+ * fingerprint line included, does not.
  */
 export function fingerprint(text) {
-  const code = withoutFormatting(text.replace(FINGERPRINT, 'fstack template'));
-  return createHash('sha256').update(code).digest('hex').slice(0, 12);
+  return createHash('sha256').update(withoutFormatting(withoutComments(text))).digest('hex').slice(0, 12);
+}
+
+/** The titles of the describe, it and test calls of a test file. */
+export function testTitles(text) {
+  return [...withoutComments(text).matchAll(/\b(?:describe|it|test)\(\s*(['"`])((?:\\.|(?!\1).)*)\1/g)].map((m) => m[2]);
 }
 
 /** The state of the repo's copy of one affected-tests template. */
@@ -366,12 +378,18 @@ function templateCheck(file, theirs, template) {
   if (theirs == null) return check(id, 'missing', `scripts/${file}`);
   if (theirs === template) return check(id, 'ok', `scripts/${file} is the template`);
   if (withoutFormatting(theirs) === withoutFormatting(template)) return check(id, 'ok', `scripts/${file} is the template, formatted`);
-  const version = fingerprintIn(template);
-  if (version) {
+  if (fingerprintIn(template)) {
+    // The template's code decides, also when its own line is out of date.
+    const version = fingerprint(template);
     const named = fingerprintIn(theirs);
-    if (named === version) return check(id, 'ok', `scripts/${file} follows template ${version}, with the project's layout`);
-    const from = named ? `follows template ${named}` : 'has no fstack template line';
-    return check(id, 'old', `scripts/${file} is an older copy: it ${from}, and the template is ${version}.`);
+    if (named !== version) {
+      const from = named ? `follows template ${named}` : 'has no fstack template line';
+      return check(id, 'old', `scripts/${file} is an older copy: it ${from}, and the template is ${version}.`);
+    }
+    const held = new Set(testTitles(theirs));
+    const lacks = testTitles(template).filter((title) => !held.has(title));
+    if (lacks.length > 0) return check(id, 'old', `scripts/${file} names template ${version} but lacks its tests ${lacks.map((t) => `'${t}'`).join(', ')}. It is an older or an edited copy.`);
+    return check(id, 'ok', `scripts/${file} follows template ${version}, with the project's layout`);
   }
   if (EDITED_BY_DESIGN.has(file)) return check(id, 'differs', `scripts/${file} differs from the template. The project edits CONFIG or the layout there. Compare the rest by hand.`);
   return check(id, 'old', `scripts/${file} differs from the template. It is an older or an edited copy.`);

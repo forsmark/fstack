@@ -80,7 +80,7 @@ A file that climbs to the repository root can read anything, and the guard canno
    | `*.test.mjs` | The tests of the files above. |
 
 3. Edit CONFIG at the top of `verify.mjs`: the base, the test commands, and the lint and typecheck steps at the lines marked `PROJECT:`. The template sets the base to `main`, for local merges.
-4. Edit the layout at the top of `verify/affected.mjs`: PACKAGE, SCRIPTS_DIR and NO_TESTS. When you change the layout, change the sample tests in `affected.test.mjs` to match. The end-to-end test in `verify/record.test.mjs` changes a file in `packages/core` and checks turbo's `--filter`. Change it where the layout and `testFiltered` differ, and keep its `fstack template` line. The update-project audit reads that line to tell an edited copy from an older one.
+4. Edit the layout at the top of `verify/affected.mjs`: PACKAGE, SCRIPTS_DIR and NO_TESTS. When you change the layout, change the sample tests in `affected.test.mjs` to match. The end-to-end test in `verify/record.test.mjs` changes a file in `packages/core` and checks turbo's `--filter`. Change it where the layout and `testFiltered` differ. Keep each test and the `fstack template` line. The update-project audit reads that line to tell an edited copy from an older one.
 5. Run the tests:
 
    ```sh

@@ -15,6 +15,7 @@ a project's scripts folder, and the project owns them:
 
 A project edits the end-to-end test in `templates/verify/record.test.mjs` for
 its layout, so the update-project audit compares that file by its `fstack
-template` line. A change to the template also changes that line. The test of
-the audit, `update-project/scripts/audit.test.mjs`, fails until it does, and
+template` line and its tests. A change to the template's code also changes
+that line, and a change to a comment does not. The test of the audit,
+`update-project/scripts/audit.test.mjs`, fails until the line changes, and
 names the new line.

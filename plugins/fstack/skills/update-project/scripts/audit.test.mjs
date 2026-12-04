@@ -199,6 +199,18 @@ test('each template with an fstack template line names its own fingerprint', () 
   const text = readFileSync(join(AFFECTED_TEMPLATES, 'verify/record.test.mjs'), 'utf8');
   assert.notEqual(fingerprint(text.replace('records nothing', 'records none')), fingerprint(text));
   assert.equal(fingerprint(text.replace(/\n/g, '\n\n')), fingerprint(text));
+  // A fix to a comment, or to the line itself, keeps the fingerprint.
+  for (const [from, to] of [['A braced escape', 'An escape in braces'], ['so no\n * real check', 'so not one\n * real check'], [`fstack template ${fingerprint(text)}`, 'fstack template 0123456789ab']]) {
+    assert.ok(text.includes(from), from);
+    assert.equal(fingerprint(text.replace(from, to)), fingerprint(text), from);
+  }
+});
+
+test('the fstack template line is a comment line of its own', () => {
+  assert.equal(fingerprintIn(' * fstack template 0123456789ab\n'), '0123456789ab');
+  assert.equal(fingerprintIn('// fstack template 0123456789ab\n'), '0123456789ab');
+  assert.equal(fingerprintIn("const line = 'fstack template 0123456789ab';\n"), null);
+  assert.equal(fingerprintIn(' * fstack template 0123456789abcdef\n'), null);
 });
 
 /** A copy of the record.test.mjs template edited for a single-package repo whose testFiltered passes no filters. */
@@ -232,15 +244,34 @@ test('an older record.test.mjs is old, also when it is changed for the layout', 
   const state = () => audit(dir, env()).parts.find((p) => p.name === 'affected-tests').checks.find((c) => c.id === 'file-verify/record.test.mjs');
 
   // A copy of an earlier template, with that template's line.
-  writeFileSync(file, singlePackage(template).replace(/fstack template [0-9a-f]{12}/, 'fstack template 0123456789ab').replace(/\n {2}it\('reads --base=<ref> as --base <ref>'[\s\S]*?\n {2}\}\);\n/, '\n'));
+  const relined = singlePackage(template).replace(/fstack template [0-9a-f]{12}/, 'fstack template 0123456789ab');
+  const earlier = relined.replace(/\n {2}it\('reads --base=<ref> as --base <ref>'[\s\S]*?\n {2}\}\);\n/, '\n');
+  assert.ok(relined.includes('0123456789ab') && earlier.length < relined.length, 'the copy has another line and lacks a test');
+  writeFileSync(file, earlier);
   assert.equal(state().state, 'old');
   assert.match(state().detail, /follows template 0123456789ab, and the template is [0-9a-f]{12}\./);
 
   // A copy from before the template had the line.
-  writeFileSync(file, template.replace(/^.*fstack template.*\n/m, '').replace("it('records nothing for a failed run'", "it('records nothing for a run that failed'"));
+  const unlined = template.replace(/^.*fstack template.*\n/m, '');
+  const before = unlined.replace("it('records nothing for a failed run'", "it('records nothing for a run that failed'");
+  assert.ok(unlined.length < template.length && before !== unlined, 'the copy lacks the line and has older code');
+  writeFileSync(file, before);
   assert.equal(state().state, 'old');
   assert.match(state().detail, /has no fstack template line/);
   assert.match(format(audit(dir, env())), /Parts with gaps: affected-tests/);
+});
+
+test('a record.test.mjs with the template line but without one of its tests is old', () => {
+  const dir = fullRepo();
+  const file = join(dir, 'scripts/verify/record.test.mjs');
+  const template = readFileSync(file, 'utf8');
+  const merged = singlePackage(template).replace(/\n {2}it\('reads --base=<ref> as --base <ref>'[\s\S]*?\n {2}\}\);\n/, '\n');
+  assert.equal(fingerprintIn(merged), fingerprintIn(template));
+  assert.ok(!merged.includes("'reads --base=<ref> as --base <ref>'"), 'the copy lacks the test');
+  writeFileSync(file, merged);
+  const check = audit(dir, env()).parts.find((p) => p.name === 'affected-tests').checks.find((c) => c.id === 'file-verify/record.test.mjs');
+  assert.equal(check.state, 'old');
+  assert.match(check.detail, /lacks its tests 'reads --base=<ref> as --base <ref>'\./);
 });
 
 test('OpenSpec 1.x skills send the owner to openspec-migrate', () => {
