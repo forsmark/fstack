@@ -11,6 +11,7 @@ named `fstack`.
 - [Output styles](#output-styles)
 - [Global instructions](#global-instructions)
 - [Status line](#status-line)
+- [Context7](#context7)
 - [Add to the stack](#add-to-the-stack)
 - [For agents](#for-agents)
 
@@ -150,6 +151,32 @@ macOS the script leaves them out.
 
 The script is a link, so an edit in the checkout applies at once.
 
+## Context7
+
+[Context7](https://context7.com) gives Claude current library docs through an
+MCP server. The owner's machine has it at user scope. `install.sh` does not
+set it up. To set it up on a machine:
+
+1. Run the setup. It needs Node.js 22.13 or later.
+
+   ```bash
+   npx ctx7@latest setup --claude --mcp --oauth --yes
+   ```
+
+   The setup adds three things at user scope:
+
+   - the `context7` MCP server in `~/.claude.json`
+   - a rule at `~/.claude/rules/context7.md`, which tells Claude to fetch
+     library docs through Context7
+   - a skill at `~/.claude/skills/context7-mcp/`
+
+2. Restart Claude Code. Run `/mcp`, select `context7`, then select
+   **Authenticate**, and sign in in the browser.
+3. Run `claude mcp get context7`. The status must no longer say
+   `Needs authentication`.
+
+To remove Context7, run `npx ctx7 remove --claude --mcp`.
+
 ## Add to the stack
 
 - A plugin goes in `plugins/<name>/`, with a README and an entry in
@@ -196,6 +223,7 @@ the steps below show.
 | simple-technical | Nothing | None |
 | global/CLAUDE.md | The pocket plugin, for its Questions section. The fstack plugin, for its Agents section. | It holds the owner's GitHub noreply address and stack. Write the user's own in their place, or skip it. |
 | statusline | bash, `jq`, git. GNU `date` for the reset times. | It replaces the user's own status line. Ask first. |
+| Context7 | Node.js 22.13 or later. The user signs in to Context7 in the browser. | Not in this repository. Its rule sends library questions to Context7. Ask first. |
 
 ### Install one part
 
@@ -218,6 +246,7 @@ After a plugin install, the user runs `/reload-plugins` or starts a new
 session.
 
 To install the status line, follow the steps in [Status line](#status-line).
+To set up Context7, follow the steps in [Context7](#context7).
 
 ### Check the result
 
