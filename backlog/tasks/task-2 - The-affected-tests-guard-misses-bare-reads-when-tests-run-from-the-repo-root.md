@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@worker-2'
 created_date: '2026-12-04T17:42:54Z'
-updated_date: '2026-12-04T17:45:11Z'
+updated_date: '2026-12-04T17:46:42Z'
 labels:
   - affected-tests
 dependencies: []
@@ -25,3 +25,13 @@ ordinal: 2000
 - [ ] #3 The affected-tests skill tells a project how to say where its runner runs, if the guard needs to know
 - [ ] #4 The template tests cover a bare read from the repository root
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Add TESTS_RUN_FROM ('package' default, or 'root') to the layout in affected.mjs.
+2. In reads-across.mjs, start a bare call at the package folder or at the root by that setting, and read bare non-climbing paths too; fix the wrong comment.
+3. Template tests: a bare read from the root is reported in 'root', and the same text reports nothing in 'package'; the setting holds a known value.
+4. SKILL.md and the references (vitest, turborepo): how a project says where its runner runs.
+5. new-project and update-project skills, and an audit check for an affected.mjs without TESTS_RUN_FROM, with its test.
+<!-- SECTION:PLAN:END -->
