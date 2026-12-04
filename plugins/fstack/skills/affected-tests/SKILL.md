@@ -141,6 +141,7 @@ Done when the tests pass. An affected list for a change in one package names tha
 ## Limits
 
 - The guard reads paths from the text. A path that code builds from variables stays unseen. Review a new test that reads files.
+- With nested folders in PROJECTS, such as `src/client/legacy` inside `src/client`, the guard sees a read into the inner folder only when its path names that folder from the root or climbs with `..`. A read that only descends from the file's own folder, such as `join(__dirname, 'legacy', 'fixture.json')` or `new URL('./legacy/x', import.meta.url)`, stays unseen. Give such a read its EXTRA_TESTS entry by hand.
 - A promise's `resolve` looks the same as `path.resolve`. So a bare `resolve` counts only a path with a `/` in it or a file extension: `resolve('e2e')` and `resolve('.')` count as no read, and a promise's `resolve('a/b')` counts as one.
 - `heavy-lock.mjs` needs `flock` from util-linux and reads `/proc`. Without `flock` it warns and runs the job with no lock. That is the case on macOS.
 - The gate keeps a hash of the last affected list in the file `verify-list` in the git folder of the checkout. Each worktree has its own git folder, so each has its own list, and the tree stays clean.

@@ -8,7 +8,7 @@
  * differ, keep each test, and keep the next line: the fstack audit reads it to
  * tell this copy from an older one. The line is a hash of the template's code,
  * without its comments. When you merge in a newer template, take its line too.
- * fstack template 115051b5e661
+ * fstack template 00e07ba8f315
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -404,8 +404,10 @@ describe('verify.mjs', () => {
 
   it('tests the projects a change reaches, by name, when they have no package.json', () => {
     const layout = join(work, 'scripts/verify/affected.mjs');
-    // The declaration: null, a list on one line, or a list that ends with `];` on a line of its own.
-    const declared = /^export const PROJECTS = (?:null;|\[.*\];|\[[\s\S]*?^\];)/m;
+    // The declaration: null, a list on one line, or a list that ends with `];` on a line of
+    // its own, before the next export.
+    const declared =
+      /^export const PROJECTS = (?:null;|\[.*\];|\[(?:(?!^export )[\s\S])*?^[ \t]*\];)/m;
     assert.match(
       readFileSync(layout, 'utf8'),
       declared,
@@ -418,7 +420,10 @@ describe('verify.mjs', () => {
   { folder: 'src/server', runs: ['server'] },
   { folder: 'src/shared', runs: ['client', 'server'] },
 ];`;
-      writeFileSync(layout, readFileSync(layout, 'utf8').replace(declared, projects));
+      const replaced = readFileSync(layout, 'utf8').replace(declared, projects);
+      // The rest of the layout stays.
+      assert.match(replaced, /^export const NO_TESTS\b/m);
+      writeFileSync(layout, replaced);
       for (const folder of ['client', 'server', 'shared']) {
         mkdirSync(join(work, 'src', folder), { recursive: true });
         writeFileSync(join(work, 'src', folder, 'a.js'), 'export const one = 1;\n');
