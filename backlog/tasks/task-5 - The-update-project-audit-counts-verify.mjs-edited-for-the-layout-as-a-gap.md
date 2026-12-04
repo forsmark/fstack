@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@worker-5'
 created_date: '2026-12-04T17:58:11Z'
-updated_date: '2026-12-04T19:58:29Z'
+updated_date: '2026-12-04T20:07:47Z'
 labels:
   - update-project
   - affected-tests
@@ -45,6 +45,8 @@ AC1: a scratch single-package repo built from the templates with CONFIG edited (
 AC2: in that repo, the copies from main (before the line) show 'old ... has no fstack template line'; copies with the line but without the PROJECTS import (verify.mjs), without READS_THE_WHOLE_REPO (affected.mjs) or without one test (affected.test.mjs) show 'old ... lacks its names/tests'.
 
 AC3: audit.test.mjs covers both: 'copies changed only for a single-package layout with test projects have no gap', and 'an older <file> is old, also when it is changed for the layout' for each of the three files (missing name or test, older line, no line). The fingerprint test now requires the line in all four templates. node --test audit.test.mjs: 30/30 pass. The unedited templates in a scratch repo pass node --test with TESTS_RUN_FROM 'package' (115/115) and 'root' (115/115).
+
+Review fixes: a tokenizer (comments, strings, template literals, regex) replaces the regexes in withoutComments, moduleNames and testTitles. A '/* x */ code' line keeps its code; a top-level name counts after an indent or a comment; 'import d, { a }' and names after a comment in the braces count; it.skip/test.todo/describe.only titles count. withoutFormatting takes a double-quoted string without a quote in it as single-quoted, and 'return (a);' as 'return a;'. Checked: every template formatted with Prettier 3.10.1 defaults reads ok (heavy-lock.mjs and heavy-lock.test.mjs read old before). The ok detail says 'with the project's edits'. update-project SKILL.md and affected-tests README say that for verify.mjs and verify/affected.mjs the audit reads the line and the names, not function bodies. The template lines are unchanged. audit.test.mjs passes 37/37; the templates in a scratch repo pass 115/115 with TESTS_RUN_FROM 'package' and 'root'.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
