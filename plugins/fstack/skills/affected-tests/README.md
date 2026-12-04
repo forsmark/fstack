@@ -13,10 +13,16 @@ a project's scripts folder, and the project owns them:
 - A machine-wide lock, so only one heavy job runs at a time.
 - A record of a pass on a clean tree that holds the base, so a merge step skips a second run.
 
-A project edits the end-to-end test in `templates/verify/record.test.mjs` for
-its layout, so the update-project audit compares that file by its `fstack
-template` line and its tests. A change to the template's code also changes
-that line, and a change to a comment on a line of its own does not. A comment
-after code on the same line counts as code. The test of the audit,
-`update-project/scripts/audit.test.mjs`, fails until the line changes, and
-names the new line.
+A project edits four templates for its layout: CONFIG in `verify.mjs`, the
+layout in `verify/affected.mjs`, and the tests that follow them in
+`verify/affected.test.mjs` and `verify/record.test.mjs`. So the
+update-project audit compares those files by their `fstack template` line,
+and checks that a copy holds the template's test titles, or for a module the
+names it declares at the top level and imports from its own modules. For
+`verify.mjs` and `verify/affected.mjs` it reads only the line and the names,
+not the bodies of the functions, so a merge that takes a new line takes the
+whole code of the new template. A change to a template's code also changes its
+line, and a change to a comment on a line of its own does not. A comment with
+code before or after it on the same line counts as code. The test of the
+audit, `update-project/scripts/audit.test.mjs`, fails until the line changes,
+and names the new line.

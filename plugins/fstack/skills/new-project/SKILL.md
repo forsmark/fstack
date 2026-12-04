@@ -167,7 +167,7 @@ The remote changes nothing in how branches merge. They still merge locally into 
 Tell the owner the next step: the first task, which sets up the stack. File it on `main` and claim it as the `backlog:practice` skill says. It carries the first OpenSpec change. That change:
 
 - adds the package manager, the language tooling, the linter, the formatter and the test runner, each set to skip `.claude/worktrees/`;
-- fills in CONFIG in `scripts/verify.mjs` and the layout in `scripts/verify/affected.mjs`, with TESTS_RUN_FROM set to where the test runner runs and PROJECTS set when the test projects have no `package.json` of their own, and changes the end-to-end test in `scripts/verify/record.test.mjs` to match, keeping its `fstack template` line, as the affected-tests skill says;
+- fills in CONFIG in `scripts/verify.mjs` and the layout in `scripts/verify/affected.mjs`, with TESTS_RUN_FROM set to where the test runner runs and PROJECTS set when the test projects have no `package.json` of their own, and changes the sample tests in `scripts/verify/affected.test.mjs` and the end-to-end test in `scripts/verify/record.test.mjs` to match, keeping the `fstack template` line of each of these four files, as the affected-tests skill says;
 - adds the test runners to `coverage.adapters` in `openspec/checks.json`;
 - lists the new commands in `AGENTS.md`.
 

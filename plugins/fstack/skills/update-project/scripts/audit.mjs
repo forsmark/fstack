@@ -31,9 +31,6 @@ export const AFFECTED_TEMPLATES = join(SKILLS, 'affected-tests', 'templates');
 export const OPENSPEC_MIN = '2.1.0';
 export const BACKLOG_PIN = '1.57.4';
 
-/** The affected-tests files a project edits by design: CONFIG, the layout and the sample tests. */
-const EDITED_BY_DESIGN = new Set(['verify.mjs', 'verify/affected.mjs', 'verify/affected.test.mjs']);
-
 /** The rules AGENTS.md carries, each found by a phrase that the template holds. */
 const AGENT_RULES = [
   { id: 'rule-openspec', what: 'a change to behavior goes through OpenSpec', test: /goes through OpenSpec|OpenSpec change/ },
@@ -322,15 +319,123 @@ function specChecksPart(repo, env) {
   return checks;
 }
 
+const WORD = /[\w$]/;
+
+/** The words after which a slash starts a regular expression, not a division. */
+const BEFORE_REGEX = new Set(['return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void', 'throw', 'case', 'do', 'else', 'yield', 'await']);
+
+/**
+ * The tokens of JavaScript code, each as { type, text, start, end, depth }.
+ * The type is comment, string, template (a piece of a template literal, up to
+ * an interpolation or the closing backtick), regex, word or punct (one
+ * character). `depth` counts the brackets around the token, so a word at depth
+ * 0 is at the top level. It reads as much of the language as the audit needs.
+ * A slash after `)` or `}` reads as division, so a regex right after the
+ * condition of an `if` is misread; the templates hold no such regex.
+ */
+export function tokens(text) {
+  const out = [];
+  const n = text.length;
+  // The depth inside each open ${ of a template literal.
+  const interpolations = [];
+  let depth = 0;
+  let i = 0;
+  const push = (type, end) => {
+    out.push({ type, text: text.slice(i, end), start: i, end, depth });
+    i = end;
+  };
+  // A template piece from i, which is at the backtick or at the } that closes an interpolation.
+  const template = () => {
+    let j = i + 1;
+    while (j < n && text[j] !== '`' && !(text[j] === '$' && text[j + 1] === '{')) j += text[j] === '\\' ? 2 : 1;
+    if (j < n && text[j] === '$') {
+      push('template', j + 2);
+      interpolations.push(++depth);
+    } else push('template', Math.min(j + 1, n));
+  };
+  const regexMayStart = () => {
+    const last = out.findLast((t) => t.type !== 'comment');
+    if (!last) return true;
+    if (last.type === 'punct') return !')]}'.includes(last.text);
+    return last.type === 'word' && BEFORE_REGEX.has(last.text);
+  };
+  while (i < n) {
+    const c = text[i];
+    if (/\s/.test(c)) i++;
+    else if (c === '/' && text[i + 1] === '/') push('comment', text.indexOf('\n', i) < 0 ? n : text.indexOf('\n', i));
+    else if (c === '/' && text[i + 1] === '*') push('comment', text.indexOf('*/', i + 2) < 0 ? n : text.indexOf('*/', i + 2) + 2);
+    else if (c === "'" || c === '"') {
+      let j = i + 1;
+      while (j < n && text[j] !== c && text[j] !== '\n') j += text[j] === '\\' ? 2 : 1;
+      push('string', Math.min(j + 1, n));
+    } else if (c === '`') template();
+    else if (c === '}' && interpolations.at(-1) === depth) {
+      interpolations.pop();
+      depth--;
+      template();
+    } else if (c === '/' && regexMayStart() && regexEnd(text, i) > i) push('regex', regexEnd(text, i));
+    else if (WORD.test(c)) {
+      let j = i + 1;
+      while (j < n && WORD.test(text[j])) j++;
+      push('word', j);
+    } else if ('([{'.includes(c)) {
+      push('punct', i + 1);
+      depth++;
+    } else if (')]}'.includes(c)) {
+      depth = Math.max(0, depth - 1);
+      push('punct', i + 1);
+    } else push('punct', i + 1);
+  }
+  return out;
+}
+
+/** The end of the regular expression that starts at `start`, or -1 when none ends on its line. */
+function regexEnd(text, start) {
+  let inClass = false;
+  for (let j = start + 1; j < text.length && text[j] !== '\n'; j++) {
+    if (text[j] === '\\') j++;
+    else if (text[j] === '[') inClass = true;
+    else if (text[j] === ']') inClass = false;
+    else if (text[j] === '/' && !inClass) {
+      let end = j + 1;
+      while (end < text.length && /\w/.test(text[end])) end++;
+      return end;
+    }
+  }
+  return -1;
+}
+
 /**
  * The code of a file without its formatting. Each run of whitespace becomes
  * one space, and the space next to a bracket or a comma goes. A comma before
- * a closing bracket goes too. A formatter such as Prettier changes only
- * these. A space between two words, such as in 'a b', stays, so a change to
- * it still counts.
+ * a closing bracket goes too. A string in double quotes with no quote in it
+ * reads as the same string in single quotes, and `return (a);` reads as
+ * `return a;`. A formatter such as Prettier changes only these. A space
+ * between two words, such as in 'a b', stays, so a change to it still counts.
  */
 export function withoutFormatting(text) {
-  return text
+  const all = tokens(text);
+  const edits = [];
+  all.forEach((t, k) => {
+    if (t.type === 'string' && t.text.length > 1 && t.text.startsWith('"') && t.text.endsWith('"') && !/['"]/.test(t.text.slice(1, -1))) {
+      edits.push({ start: t.start, end: t.end, text: `'${t.text.slice(1, -1)}'` });
+    }
+    if (t.type === 'word' && t.text === 'return' && all[k + 1]?.text === '(') {
+      const open = all[k + 1];
+      const close = all.findIndex((c, j) => j > k + 1 && c.depth === open.depth && c.type === 'punct');
+      if (all[close]?.text === ')' && [';', '}', undefined].includes(all[close + 1]?.text)) {
+        // The space inside the parentheses goes with them.
+        edits.push({ start: open.start, end: all[k + 2].start, text: ' ' }, { start: all[close - 1].end, end: all[close].end, text: '' });
+      }
+    }
+  });
+  let code = '';
+  let at = 0;
+  for (const edit of edits.sort((x, y) => x.start - y.start)) {
+    code += text.slice(at, edit.start) + edit.text;
+    at = edit.end;
+  }
+  return `${code}${text.slice(at)}`
     .replace(/\s+/g, ' ')
     .replace(/ ?([{}()[\],]) ?/g, '$1')
     .replace(/,([)\]}])/g, '$1')
@@ -339,9 +444,10 @@ export function withoutFormatting(text) {
 
 /**
  * The line that names the version of a template that a project edits for its
- * layout, such as the end-to-end test in verify/record.test.mjs. A copy keeps
- * the line when it changes the layout, and takes the template's line when it
- * merges a newer template.
+ * layout: CONFIG in verify.mjs, the layout in verify/affected.mjs, and the
+ * tests that follow them in verify/affected.test.mjs and verify/record.test.mjs.
+ * A copy keeps the line when it changes the layout, and takes the template's
+ * line when it merges a newer template.
  */
 const FINGERPRINT = /^[ \t]*(?:\*|\/\/)[ \t]*fstack template ([0-9a-f]{12})\b/m;
 
@@ -351,11 +457,23 @@ export function fingerprintIn(text) {
 }
 
 /**
- * A file without the comments that fill whole lines: each block that starts a
- * line and each line that starts with //. A comment after code stays.
+ * A file without the comments that fill whole lines: each comment with only
+ * whitespace before it and after it on its lines. A comment after code, or
+ * before code on the same line, stays.
  */
 export function withoutComments(text) {
-  return text.replace(/^[ \t]*\/\*[\s\S]*?\*\/[ \t]*$/gm, '').replace(/^[ \t]*\/\/.*$/gm, '');
+  let out = '';
+  let at = 0;
+  for (const t of tokens(text)) {
+    if (t.type !== 'comment') continue;
+    const lineEnd = text.indexOf('\n', t.end);
+    const before = text.slice(text.lastIndexOf('\n', t.start - 1) + 1, t.start);
+    const after = text.slice(t.end, lineEnd < 0 ? text.length : lineEnd);
+    if (before.trim() || after.trim()) continue;
+    out += text.slice(at, t.start);
+    at = t.end;
+  }
+  return out + text.slice(at);
 }
 
 /**
@@ -367,9 +485,78 @@ export function fingerprint(text) {
   return createHash('sha256').update(withoutFormatting(withoutComments(text))).digest('hex').slice(0, 12);
 }
 
-/** The titles of the describe, it and test calls of a test file. */
+/**
+ * The titles of the describe, it and test calls of a test file, also of
+ * it.skip, test.todo, describe.only and the like. A title is the text between
+ * its quotes, as written.
+ */
 export function testTitles(text) {
-  return [...withoutComments(text).matchAll(/\b(?:describe|it|test)\(\s*(['"`])((?:\\.|(?!\1).)*)\1/g)].map((m) => m[2]);
+  const all = tokens(text).filter((t) => t.type !== 'comment');
+  const titles = [];
+  for (let k = 0; k < all.length; k++) {
+    if (all[k].type !== 'word' || !['describe', 'it', 'test'].includes(all[k].text) || all[k - 1]?.text === '.') continue;
+    let j = k + 1;
+    while (all[j]?.text === '.' && ['skip', 'only', 'todo'].includes(all[j + 1]?.text)) j += 2;
+    if (all[j]?.text !== '(') continue;
+    const first = all[j + 1];
+    if (first?.type === 'string') titles.push(first.text.slice(1, -1));
+    else if (first?.type === 'template' && first.text.startsWith('`')) {
+      // A template literal ends at the first piece that closes with a backtick.
+      const last = first.text.length > 1 && first.text.endsWith('`') ? first : all.slice(j + 2).find((t) => t.type === 'template' && t.text.endsWith('`'));
+      if (last) titles.push(text.slice(first.start + 1, last.end - 1));
+    }
+  }
+  return titles;
+}
+
+/**
+ * The names that a module declares at the top level, exported or not, and the
+ * names that it imports from a module of its own, such as './affected.mjs'. A
+ * project's settings change values, not these names.
+ */
+/** The names that `export const`, `export let` or `export (async) function` declares at the top level of the code. */
+export function exportedNames(text) {
+  const words = tokens(text).filter((t) => t.type !== 'comment');
+  const names = new Set();
+  for (let i = 0; i < words.length; i++) {
+    if (words[i].depth !== 0 || words[i].text !== 'export') continue;
+    let j = i + 1;
+    if (words[j]?.text === 'async') j++;
+    if (['const', 'let', 'function'].includes(words[j]?.text) && words[j + 1]?.type === 'word') names.add(words[j + 1].text);
+  }
+  return names;
+}
+
+export function moduleNames(text) {
+  const all = tokens(text).filter((t) => t.type !== 'comment');
+  const names = new Set();
+  for (let k = 0; k < all.length; k++) {
+    const t = all[k];
+    if (t.type !== 'word' || t.depth !== 0 || all[k - 1]?.text === '.') continue;
+    if (['function', 'const', 'let', 'var', 'class'].includes(t.text)) {
+      const name = all[k + 1]?.text === '*' ? all[k + 2] : all[k + 1];
+      if (name?.type === 'word') names.add(name.text);
+    } else if (t.text === 'import' && !['(', '.'].includes(all[k + 1]?.text)) {
+      // import d, { a, b as c } from './x.mjs': d, a and b. A name after `as` is local.
+      const found = [];
+      let j = k + 1;
+      for (; j < all.length && all[j].type !== 'string' && all[j].text !== 'from'; j++) {
+        if (all[j].type === 'word' && all[j].text !== 'as' && all[j - 1].text !== 'as') found.push(all[j].text);
+      }
+      const source = all[j]?.text === 'from' ? all[j + 1] : null;
+      if (source?.type === 'string' && /^['"]\.\.?\//.test(source.text)) for (const name of found) names.add(name);
+    }
+  }
+  return [...names];
+}
+
+/**
+ * What a copy of a template with an fstack template line must hold beside the
+ * line: each test title of a test file, each name of a module. A copy that
+ * names the line but lacks one is older than it says, or edited past the layout.
+ */
+function contentOf(file) {
+  return file.endsWith('.test.mjs') ? { what: 'tests', of: testTitles } : { what: 'names', of: moduleNames };
 }
 
 /** The state of the repo's copy of one affected-tests template. */
@@ -386,12 +573,12 @@ function templateCheck(file, theirs, template) {
       const from = named ? `follows template ${named}` : 'has no fstack template line';
       return check(id, 'old', `scripts/${file} is an older copy: it ${from}, and the template is ${version}.`);
     }
-    const held = new Set(testTitles(theirs));
-    const lacks = testTitles(template).filter((title) => !held.has(title));
-    if (lacks.length > 0) return check(id, 'old', `scripts/${file} names template ${version} but lacks its tests ${lacks.map((t) => `'${t}'`).join(', ')}. It is an older or an edited copy.`);
-    return check(id, 'ok', `scripts/${file} follows template ${version}, with the project's layout`);
+    const content = contentOf(file);
+    const held = new Set(content.of(theirs));
+    const lacks = content.of(template).filter((item) => !held.has(item));
+    if (lacks.length > 0) return check(id, 'old', `scripts/${file} names template ${version} but lacks its ${content.what} ${lacks.map((t) => `'${t}'`).join(', ')}. It is an older or an edited copy.`);
+    return check(id, 'ok', `scripts/${file} follows template ${version}, with the project's edits`);
   }
-  if (EDITED_BY_DESIGN.has(file)) return check(id, 'differs', `scripts/${file} differs from the template. The project edits CONFIG or the layout there. Compare the rest by hand.`);
   return check(id, 'old', `scripts/${file} differs from the template. It is an older or an edited copy.`);
 }
 
@@ -406,7 +593,8 @@ function affectedTestsPart(repo) {
   const layout = read(join(scripts, 'verify', 'affected.mjs'));
   if (layout != null) {
     // The new verify.mjs and verify/reads-across.mjs import these from verify/affected.mjs.
-    const lacks = ['PROJECTS', 'packageOf', 'runsOf'].filter((name) => !new RegExp(`^export (?:const|let|function) ${name}\\b`, 'm').test(layout));
+    const exported = exportedNames(layout);
+    const lacks = ['PROJECTS', 'packageOf', 'runsOf'].filter((name) => !exported.has(name));
     checks.push(lacks.length === 0 ? check('projects', 'ok', 'verify/affected.mjs has PROJECTS, packageOf and runsOf, for test projects without a package.json') : check('projects', 'old', `verify/affected.mjs lacks ${lacks.join(', ')}, which the new verify.mjs and verify/reads-across.mjs import`));
   }
   if (layout != null) checks.push(/\bTESTS_RUN_FROM\b/.test(layout) ? check('runs-from', 'ok', 'verify/affected.mjs says where the test runner runs') : check('runs-from', 'old', 'verify/affected.mjs has no TESTS_RUN_FROM, so the guard cannot see a bare read from the repository root'));
