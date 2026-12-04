@@ -1,10 +1,11 @@
 ---
 id: TASK-7
 title: The guard starts a bare read in a script test at SCRIPTS_DIR
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@worker-7'
 created_date: '2026-12-04T17:58:11Z'
-updated_date: '2026-12-04T19:29:06Z'
+updated_date: '2026-12-04T19:29:53Z'
 labels:
   - affected-tests
 dependencies: []
