@@ -330,6 +330,8 @@ const BEFORE_REGEX = new Set(['return', 'typeof', 'instanceof', 'in', 'of', 'new
  * an interpolation or the closing backtick), regex, word or punct (one
  * character). `depth` counts the brackets around the token, so a word at depth
  * 0 is at the top level. It reads as much of the language as the audit needs.
+ * A slash after `)` or `}` reads as division, so a regex right after the
+ * condition of an `if` is misread; the templates hold no such regex.
  */
 export function tokens(text) {
   const out = [];
@@ -512,6 +514,19 @@ export function testTitles(text) {
  * names that it imports from a module of its own, such as './affected.mjs'. A
  * project's settings change values, not these names.
  */
+/** The names that `export const`, `export let` or `export (async) function` declares at the top level of the code. */
+export function exportedNames(text) {
+  const words = tokens(text).filter((t) => t.type !== 'comment');
+  const names = new Set();
+  for (let i = 0; i < words.length; i++) {
+    if (words[i].depth !== 0 || words[i].text !== 'export') continue;
+    let j = i + 1;
+    if (words[j]?.text === 'async') j++;
+    if (['const', 'let', 'function'].includes(words[j]?.text) && words[j + 1]?.type === 'word') names.add(words[j + 1].text);
+  }
+  return names;
+}
+
 export function moduleNames(text) {
   const all = tokens(text).filter((t) => t.type !== 'comment');
   const names = new Set();
@@ -578,7 +593,8 @@ function affectedTestsPart(repo) {
   const layout = read(join(scripts, 'verify', 'affected.mjs'));
   if (layout != null) {
     // The new verify.mjs and verify/reads-across.mjs import these from verify/affected.mjs.
-    const lacks = ['PROJECTS', 'packageOf', 'runsOf'].filter((name) => !new RegExp(`^export (?:const|let|function) ${name}\\b`, 'm').test(layout));
+    const exported = exportedNames(layout);
+    const lacks = ['PROJECTS', 'packageOf', 'runsOf'].filter((name) => !exported.has(name));
     checks.push(lacks.length === 0 ? check('projects', 'ok', 'verify/affected.mjs has PROJECTS, packageOf and runsOf, for test projects without a package.json') : check('projects', 'old', `verify/affected.mjs lacks ${lacks.join(', ')}, which the new verify.mjs and verify/reads-across.mjs import`));
   }
   if (layout != null) checks.push(/\bTESTS_RUN_FROM\b/.test(layout) ? check('runs-from', 'ok', 'verify/affected.mjs says where the test runner runs') : check('runs-from', 'old', 'verify/affected.mjs has no TESTS_RUN_FROM, so the guard cannot see a bare read from the repository root'));
