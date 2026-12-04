@@ -47,6 +47,8 @@ So the root rule in affected.mjs runs everything for any root file that NO_TESTS
 
 turbo follows the workspace dependencies in each `package.json`. A test that reads a file of a package it does not depend on, such as a font, a SQL file or a config, is not selected when that file changes. EXTRA_TESTS in affected.mjs adds those tests, and the guard in affected.test.mjs finds the reads that lack an entry.
 
+turbo runs each package's `test` script in the package's folder, and so does `pnpm --filter`. That is TESTS_RUN_FROM `'package'` in affected.mjs, the default. A bare `resolve('src/a.png')` then reads the package's own file.
+
 ## pnpm without turbo
 
 `pnpm --filter "...[<since>]" test` reads the same syntax. Since pnpm 12.7.0 it compares with the merge base and still counts uncommitted changes, as https://pnpm.io/filtering says. To use it, set `testAll` and `testFiltered` in verify.mjs to `pnpm -r test` and `pnpm --filter <filter> test`.

@@ -185,6 +185,16 @@ test('an older vendored CLI and an edited script are old', () => {
   assert.equal(affected['file-heavy-lock.mjs'], 'old');
   assert.equal(affected['file-verify.mjs'], 'differs');
   assert.equal(affected.list, 'ok');
+  assert.equal(affected['runs-from'], 'ok');
+});
+
+test('a layout without TESTS_RUN_FROM is old', () => {
+  const dir = fullRepo();
+  const file = join(dir, 'scripts/verify/affected.mjs');
+  writeFileSync(file, readFileSync(file, 'utf8').replace(/\/\*\*\n \* Where the test runner runs[^]*?TESTS_RUN_FROM = 'package';\n/, ''));
+  const affected = states(audit(dir, env()), 'affected-tests');
+  assert.equal(affected['runs-from'], 'old');
+  assert.equal(affected['file-verify/affected.mjs'], 'differs');
 });
 
 test('each template with an fstack template line names its own fingerprint', () => {

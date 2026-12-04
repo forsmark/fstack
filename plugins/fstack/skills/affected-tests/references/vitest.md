@@ -39,6 +39,13 @@ Keep it out of verify.mjs. There, each selected package runs all its tests. A pa
 
 Each limit is a reason to keep the full suite once per batch.
 
+## Where it runs
+
+Vitest keeps the working directory it starts in. A bare `resolve('src/a.png')` or `readFileSync('src/a.png')` in a test, or in code that a test runs, reads from there.
+
+- Started per package, as `turbo run test` starts each package's `vitest run`, it runs in the package's folder. Leave TESTS_RUN_FROM in affected.mjs at `'package'`.
+- Started once at the root, with `projects` in a root config, every project runs from the root. Set TESTS_RUN_FROM to `'root'`, so the guard starts a bare read there and sees a read of another project's file.
+
 ## `--since-last-run`
 
 Vitest 5.1.0 added `--since-last-run`. It records the files each test loaded and reruns a test when one of those files is newer than the test's last run. Git takes no part. It fits a loop of edits inside one session. It does not fit verify, because its baseline is the last run on this machine, not the base ref. A fresh worktree has no records, so its first run is a full run.

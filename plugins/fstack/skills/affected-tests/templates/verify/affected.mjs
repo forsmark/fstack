@@ -21,6 +21,14 @@ export const PACKAGE = /^(apps|packages)\/[^/]+(?=\/)/;
 export const SCRIPTS_DIR = 'scripts';
 
 /**
+ * Where the test runner runs, and so where a bare call such as
+ * `resolve('src/a.png')` starts. 'package' when each package's tests run in the
+ * package's folder, as `turbo run test` runs them. 'root' when one runner runs
+ * from the repository root, as Vitest does with `projects` in a root config.
+ */
+export const TESTS_RUN_FROM = 'package';
+
+/**
  * A change that matches one of these alone runs no tests, unless EXTRA_TESTS
  * names it. A string matches a path that starts with it. Leave out a folder
  * that a test reads, or give that read an entry in EXTRA_TESTS.

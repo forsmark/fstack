@@ -19,6 +19,7 @@ import {
   SCRIPT_TESTS,
   SCRIPTS_DIR,
   scopeOf,
+  TESTS_RUN_FROM,
 } from './affected.mjs';
 import { missingEntries, readsIn } from './reads-across.mjs';
 
@@ -127,7 +128,7 @@ describe('the guard on reads across packages', () => {
   it('fails when a test reads another package with no entry', () => {
     const file = 'apps/web/src/test/new.test.ts';
     const text = `readFileSync(join(__dirname, '../../../api/src/schema.sql'))`;
-    assert.deepEqual(missingEntries([{ file, text }], SAMPLE, SAMPLE_EXTRA), [
+    assert.deepEqual(missingEntries([{ file, text }], SAMPLE, SAMPLE_EXTRA, 'package'), [
       `${file} reads apps/api/src/schema.sql, and no entry in EXTRA_TESTS runs it`,
     ]);
   });
@@ -135,7 +136,7 @@ describe('the guard on reads across packages', () => {
   it('fails when a test reads a doc with no entry', () => {
     const file = 'apps/web/src/test/new.test.ts';
     const text = `readFileSync(resolve(__dirname, '../../../../docs/deploy.md'))`;
-    assert.deepEqual(missingEntries([{ file, text }], SAMPLE, SAMPLE_EXTRA), [
+    assert.deepEqual(missingEntries([{ file, text }], SAMPLE, SAMPLE_EXTRA, 'package'), [
       `${file} reads docs/deploy.md, and no entry in EXTRA_TESTS runs it`,
     ]);
   });
@@ -143,13 +144,13 @@ describe('the guard on reads across packages', () => {
   it('passes when an entry runs the reader', () => {
     const file = 'apps/api/src/og.test.ts';
     const text = `readFileSync(join(__dirname, '../../web/public/fonts/a.woff2'))`;
-    assert.deepEqual(missingEntries([{ file, text }], SAMPLE, SAMPLE_EXTRA), []);
+    assert.deepEqual(missingEntries([{ file, text }], SAMPLE, SAMPLE_EXTRA, 'package'), []);
   });
 
   it('fails when a test climbs to the root and READS_THE_WHOLE_REPO lacks it', () => {
     const file = 'packages/core/src/test/new.test.ts';
     const text = `const ROOT = join(__dirname, '..', '..', '..', '..');`;
-    assert.deepEqual(missingEntries([{ file, text }], SAMPLE, SAMPLE_EXTRA), [
+    assert.deepEqual(missingEntries([{ file, text }], SAMPLE, SAMPLE_EXTRA, 'package'), [
       `${file} climbs to the repository root, and READS_THE_WHOLE_REPO lacks it`,
     ]);
   });
@@ -157,7 +158,7 @@ describe('the guard on reads across packages', () => {
   it('fails when a script test reads a package', () => {
     const file = `${SCRIPTS_DIR}/new.test.mjs`;
     const text = `readFileSync(join(ROOT, 'apps/web/index.html'))`;
-    assert.deepEqual(missingEntries([{ file, text }], SAMPLE, SAMPLE_EXTRA), [
+    assert.deepEqual(missingEntries([{ file, text }], SAMPLE, SAMPLE_EXTRA, 'package'), [
       `${file} reads apps/web/index.html, and no entry in EXTRA_TESTS runs it`,
     ]);
   });
@@ -165,12 +166,12 @@ describe('the guard on reads across packages', () => {
   it('asks nothing of a read of a package that the reader depends on', () => {
     const file = 'apps/web/src/test/new.test.ts';
     const text = `join(__dirname, '../../../../packages/core/src/fixtures')`;
-    assert.deepEqual(missingEntries([{ file, text }], SAMPLE, SAMPLE_EXTRA), []);
+    assert.deepEqual(missingEntries([{ file, text }], SAMPLE, SAMPLE_EXTRA, 'package'), []);
   });
 
   it('sees every way a read is written', () => {
     const home = 'apps/web/src/test/new.test.ts';
-    const reads = (text, file = home) => readsIn(file, text).reads;
+    const reads = (text, file = home) => readsIn(file, text, 'package').reads;
     assert.deepEqual(reads(`resolve('../../packages/core/src')`), ['packages/core/src']);
     assert.deepEqual(reads('`${__dirname}/../../../../docs/a.md`'), ['docs/a.md']);
     assert.deepEqual(reads(`join(__dirname, '..', '..', '../api/src/a.ts')`), [
@@ -180,10 +181,111 @@ describe('the guard on reads across packages', () => {
     assert.deepEqual(reads(`import a from '../../../api/src/a.svg?url'`), ['apps/api/src/a.svg']);
   });
 
+  it('starts a bare read at the repository root when the runner runs there', () => {
+    const file = 'apps/api/src/icon.ts';
+    const text = `readFileSync(resolve('apps/web/public/icon.png'))`;
+    assert.deepEqual(missingEntries([{ file, text }], SAMPLE, SAMPLE_EXTRA, 'root'), [
+      `${file} reads apps/web/public/icon.png, and no entry in EXTRA_TESTS runs it`,
+    ]);
+    // From the package's folder, the same call reads the API's own file.
+    assert.deepEqual(missingEntries([{ file, text }], SAMPLE, SAMPLE_EXTRA, 'package'), []);
+  });
+
+  it('passes a bare read from the root when an entry runs the reader', () => {
+    const file = 'apps/api/src/og.ts';
+    const text = `readFileSync('./apps/web/public/fonts/a.woff2')`;
+    assert.deepEqual(missingEntries([{ file, text }], SAMPLE, SAMPLE_EXTRA, 'root'), []);
+  });
+
+  it('sees every way a bare read from the root is written', () => {
+    const file = 'apps/api/src/server.ts';
+    const reads = (text) => readsIn(file, text, 'root').reads;
+    assert.deepEqual(reads(`path.resolve('apps/web/public')`), ['apps/web/public']);
+    assert.deepEqual(reads(`existsSync("docs/a.md")`), ['docs/a.md']);
+    assert.deepEqual(reads('readFileSync(`packages/core/src/a.sql`)'), ['packages/core/src/a.sql']);
+    // A climb from the root leaves the repository, and a climb from the file's folder stays as it was.
+    assert.deepEqual(reads(`resolve('../apps/web')`), []);
+    assert.deepEqual(reads(`join(__dirname, '../../web/index.html')`), ['apps/web/index.html']);
+    // A read of its own package, a module, a variable path or an absolute path is no read across.
+    assert.deepEqual(reads(`resolve('apps/api/src/schema.sql')`), []);
+    assert.deepEqual(reads(`require.resolve('vitest/config')`), []);
+    assert.deepEqual(reads(`import.meta.resolve('react/jsx-runtime')`), []);
+    assert.deepEqual(reads('resolve(`apps/${name}/a.png`)'), []);
+    assert.deepEqual(reads(`readFileSync('/etc/hosts')`), []);
+    assert.deepEqual(reads(`readFileSync('file:///tmp/a')`), []);
+  });
+
+  it('counts a bare read of the working folder as a climb to the root when the runner runs there', () => {
+    const file = 'apps/api/src/server.ts';
+    assert.equal(readsIn(file, `readdirSync('.')`, 'root').climbsToRoot, true);
+    assert.equal(readsIn(file, `readdirSync('.')`, 'package').climbsToRoot, false);
+    // A promise's resolve('.') looks the same as path.resolve('.'), so it counts as no read.
+    assert.equal(readsIn(file, `resolve('.')`, 'root').climbsToRoot, false);
+    // From the root, a bare climb leaves the repository, so it reaches no root.
+    assert.equal(readsIn(file, `resolve('../..')`, 'root').climbsToRoot, false);
+    assert.equal(readsIn('apps/api/x.ts', `resolve('../..')`, 'package').climbsToRoot, true);
+  });
+
+  it('sees the async calls of fs, also through fs.promises', () => {
+    const file = 'apps/api/src/server.ts';
+    const root = (text) => readsIn(file, text, 'root').reads;
+    for (const call of [
+      'readFile',
+      'readdir',
+      'stat',
+      'lstat',
+      'access',
+      'open',
+      'opendir',
+      'createReadStream',
+      'fs.promises.readFile',
+      'fsp.stat',
+    ]) {
+      assert.deepEqual(root(`await ${call}('apps/web/public/icon.png')`), ['apps/web/public/icon.png'], call);
+    }
+    // A bare climb in an async call starts from the working folder too.
+    assert.deepEqual(readsIn(file, `readFile('../web/a.png')`, 'package').reads, ['apps/web/a.png']);
+  });
+
+  it('follows a climb that is not at the start of the path', () => {
+    const file = 'apps/api/src/server.ts';
+    for (const mode of ['package', 'root']) {
+      // From the file's folder, in both settings.
+      assert.deepEqual(readsIn(file, `join(__dirname, './../../web/a.png')`, mode).reads, ['apps/web/a.png'], mode);
+      assert.deepEqual(readsIn(file, `join(__dirname, 'x/../../../web/a.png')`, mode).reads, ['apps/web/a.png'], mode);
+    }
+    // A bare call starts from the working folder.
+    assert.deepEqual(readsIn(file, `readFileSync('./../web/a.png')`, 'package').reads, ['apps/web/a.png']);
+    assert.deepEqual(readsIn(file, `readFileSync('apps/api/../web/a.png')`, 'root').reads, ['apps/web/a.png']);
+    assert.deepEqual(readsIn(file, `readFileSync('src/../../web/a.png')`, 'package').reads, ['apps/web/a.png']);
+  });
+
+  it('starts require.resolve and import.meta.resolve at the file, in both settings', () => {
+    const file = 'apps/api/src/server.ts';
+    for (const mode of ['package', 'root']) {
+      assert.deepEqual(readsIn(file, `require.resolve('../../web/a.png')`, mode).reads, ['apps/web/a.png'], mode);
+      assert.deepEqual(readsIn(file, `import.meta.resolve('../../web/a.png')`, mode).reads, ['apps/web/a.png'], mode);
+    }
+  });
+
+  it("takes a promise's resolve for no read", () => {
+    const file = 'apps/api/src/server.ts';
+    for (const text of [`resolve('e2e')`, `resolve('.')`, `resolve('v1.2')`, `resolve('done')`]) {
+      assert.deepEqual(readsIn(file, text, 'root'), { reads: [], climbsToRoot: false }, text);
+    }
+    // Another call takes a bare name as a path.
+    assert.deepEqual(readsIn(file, `existsSync('e2e')`, 'root').reads, ['e2e']);
+    assert.deepEqual(readsIn(file, `resolve('README.md')`, 'root').reads, ['README.md']);
+  });
+
+  it('refuses a TESTS_RUN_FROM it does not know', () => {
+    assert.throws(() => readsIn('apps/api/src/a.ts', '', 'cwd'), /TESTS_RUN_FROM/);
+  });
+
   it('asks nothing of a read inside the package, or of the git-ignored .env', () => {
     const file = 'apps/web/src/test/new.test.ts';
-    assert.deepEqual(readsIn(file, `join(__dirname, '../../index.html')`).reads, []);
-    assert.deepEqual(readsIn(file, `join(__dirname, '../../../../.env')`).reads, []);
+    assert.deepEqual(readsIn(file, `join(__dirname, '../../index.html')`, 'package').reads, []);
+    assert.deepEqual(readsIn(file, `join(__dirname, '../../../../.env')`, 'package').reads, []);
   });
 });
 
@@ -255,6 +357,10 @@ describe('a test in this repository that reads across packages', () => {
       const text = readFileSync(join(ROOT, file), 'utf8');
       assert.equal(readsIn(file, text).climbsToRoot, true, file);
     }
+  });
+
+  it('says where its test runner runs', () => {
+    assert.ok(['package', 'root'].includes(TESTS_RUN_FROM), `TESTS_RUN_FROM is ${TESTS_RUN_FROM}`);
   });
 
   it('is named in EXTRA_TESTS only by a package that exists', () => {
