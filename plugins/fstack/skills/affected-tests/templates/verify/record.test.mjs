@@ -8,7 +8,7 @@
  * differ, keep each test, and keep the next line: the fstack audit reads it to
  * tell this copy from an older one. The line is a hash of the template's code,
  * without its comments. When you merge in a newer template, take its line too.
- * fstack template c5d0de30631e
+ * fstack template 115051b5e661
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -402,14 +402,15 @@ describe('verify.mjs', () => {
     }
   });
 
-  it('tests the projects a change reaches, by name, when they have no package.json', (t) => {
+  it('tests the projects a change reaches, by name, when they have no package.json', () => {
     const layout = join(work, 'scripts/verify/affected.mjs');
-    // The declaration, null or a list that ends with `];` on a line of its own.
-    const declared = /^export const PROJECTS = (?:null;|\[[\s\S]*?^\];)$/m;
-    if (!declared.test(readFileSync(layout, 'utf8'))) {
-      t.skip('found no PROJECTS declaration to replace in verify/affected.mjs');
-      return;
-    }
+    // The declaration: null, a list on one line, or a list that ends with `];` on a line of its own.
+    const declared = /^export const PROJECTS = (?:null;|\[.*\];|\[[\s\S]*?^\];)/m;
+    assert.match(
+      readFileSync(layout, 'utf8'),
+      declared,
+      'write PROJECTS in verify/affected.mjs as null, or as a list that ends with ]; at the start of a line',
+    );
     git('checkout', '-q', '-b', 'projects');
     try {
       const projects = `export const PROJECTS = [
@@ -432,11 +433,11 @@ describe('verify.mjs', () => {
       assert.equal(status, 0, out);
       assert.match(out, /affected since projects-base: the projects client\. Script tests: no\./);
       assert.match(out, /^ {2}src\/client\/a\.js: the tests of the projects client$/m);
-      // The command that ran names the project, whatever CONFIG.testFiltered makes of the name.
+      // The test command names the project, whatever CONFIG.testFiltered makes of the name.
+      // The checks of CONFIG run too, and name no project.
       const ran = out.split('\n').filter((line) => line.startsWith('ran '));
-      assert.equal(ran.length, 1, out);
-      assert.match(ran[0], /\bclient\b/);
-      assert.doesNotMatch(ran[0], /\bserver\b|\.\.\.\[/);
+      assert.equal(ran.filter((line) => /\bclient\b/.test(line)).length, 1, out);
+      for (const line of ran) assert.doesNotMatch(line, /\bserver\b|\.\.\.\[/);
 
       writeFileSync(join(work, 'src/shared/a.js'), 'export const one = 3;\n');
       const shared = verify(['--affected', '--list', '--base', 'projects-base']);
@@ -446,7 +447,9 @@ describe('verify.mjs', () => {
     } finally {
       git('checkout', '-q', '-f', 'main');
       git('clean', '-q', '-fd', 'src');
-      git('branch', '-q', '-D', 'projects', 'projects-base');
+      for (const branch of ['projects', 'projects-base']) {
+        if (git('branch', '--list', branch)) git('branch', '-q', '-D', branch);
+      }
     }
   });
 

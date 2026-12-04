@@ -81,12 +81,14 @@ export const PROJECTS = [
 ];
 ```
 
-- `runs` holds the names that the runner selects projects by, such as Vitest's `--project <name>`. List the project whose tests sit in the folder, and each project whose tests load its code.
+- `runs` holds the names that the runner selects projects by, such as Vitest's `--project <name>`. List the project whose tests sit in the folder, and each project whose tests load its code. The guard fails on an entry without a name in `runs`.
+- A name that no project has selects no tests, and the runner may not say so. Check each name once by hand, such as with `vitest list --project=<name>` for Vitest, which fails on a name that no project has.
 - The deepest folder that holds a file decides.
 - A file in no folder of PROJECTS, such as the root config, runs every project. NO_TESTS and SCRIPTS_DIR still apply.
 - PROJECTS takes the place of PACKAGE, and EXTRA_TESTS names projects in place of packages.
 - verify passes the names of the projects to run to `CONFIG.testFiltered`. Write `testFiltered` so that it selects projects by name. [references/vitest.md](references/vitest.md) shows it for Vitest.
-- The guard asks that a change to what a file reads runs each project that a change to the file runs.
+- The guard asks that a change to what a file reads runs each project that a change to the file runs. A read of a deeper project folder inside the file's own, such as `src/client/legacy` from `src/client`, counts as a read across.
+- The guard also reads the code in no project folder, such as a setup file that every project loads. Its reads must run every project, so a change to what it reads in a project folder needs an EXTRA_TESTS entry that names every project. A file outside the scripts folder and NO_TESTS that no test loads, such as a build config, is held to the same rule. Give its read the entry, or move the file into NO_TESTS when a change to it can change no test.
 
 ## Set up a project
 

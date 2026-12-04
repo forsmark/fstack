@@ -210,6 +210,21 @@ test('a layout without PROJECTS is old', () => {
   assert.equal(affected['file-verify/affected.mjs'], 'differs');
 });
 
+test('a layout with PROJECTS but without packageOf and runsOf is old, and names them', () => {
+  const dir = fullRepo();
+  const file = join(dir, 'scripts/verify/affected.mjs');
+  const text = readFileSync(file, 'utf8');
+  // An older copy with only the PROJECTS line added by hand.
+  const older = text.replace(/^export function packageOf\b/m, 'function packageOf').replace(/^export function runsOf\b/m, 'function runsOf');
+  assert.ok(older !== text && /^export const PROJECTS\b/m.test(older), 'the copy has PROJECTS and lacks the exports');
+  writeFileSync(file, older);
+  const check = audit(dir, env()).parts.find((p) => p.name === 'affected-tests').checks.find((c) => c.id === 'projects');
+  assert.equal(check.state, 'old');
+  assert.match(check.detail, /lacks packageOf, runsOf,/);
+  writeFileSync(file, text.replace(/^export function runsOf\b/m, 'function runsOf'));
+  assert.match(audit(dir, env()).parts.find((p) => p.name === 'affected-tests').checks.find((c) => c.id === 'projects').detail, /lacks runsOf,/);
+});
+
 test('each template with an fstack template line names its own fingerprint', () => {
   const files = readdirSync(AFFECTED_TEMPLATES, { recursive: true }).filter((file) => file.endsWith('.mjs'));
   const marked = files.filter((file) => fingerprintIn(readFileSync(join(AFFECTED_TEMPLATES, file), 'utf8')));

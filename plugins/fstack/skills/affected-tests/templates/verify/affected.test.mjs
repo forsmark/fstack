@@ -444,6 +444,41 @@ describe('the guard on reads across test projects that have no package.json', ()
     assert.deepEqual(missing('src/client/src/a.test.ts', `readFileSync('vitest.config.ts')`), []);
   });
 
+  it('counts a read of a deeper project folder inside its own as a read across', () => {
+    // A change in src/client/legacy runs only legacy, so the client test needs an entry.
+    const file = 'src/client/a.test.ts';
+    assert.deepEqual(missing(file, `readFileSync('src/client/legacy/fixture.json')`), [
+      `${file} reads src/client/legacy/fixture.json, and no entry in EXTRA_TESTS runs it`,
+    ]);
+    assert.deepEqual(missing(file, `readFileSync(join(__dirname, './legacy/../legacy/a.json'))`), [
+      `${file} reads src/client/legacy/a.json, and no entry in EXTRA_TESTS runs it`,
+    ]);
+    // From the deeper folder, a read of the folder around it leaves it too.
+    assert.deepEqual(missing('src/client/legacy/a.test.ts', `readFileSync('src/client/b.json')`), [
+      'src/client/legacy/a.test.ts reads src/client/b.json, and no entry in EXTRA_TESTS runs it',
+    ]);
+    // Inside its own folder, a read stays home.
+    assert.deepEqual(missing(file, `readFileSync('src/client/public/icon.png')`), []);
+  });
+
+  it('holds the reads of a file in no project folder to every project', () => {
+    // Such as a setup file that every project loads.
+    const file = 'test/setup.ts';
+    assert.deepEqual(missing(file, `readFileSync('src/server/schema.sql')`), [
+      `${file} reads src/server/schema.sql, and no entry in EXTRA_TESTS runs it`,
+    ]);
+    assert.deepEqual(missing(file, `readFileSync('docs/a.md')`), [
+      `${file} reads docs/a.md, and no entry in EXTRA_TESTS runs it`,
+    ]);
+    // A change to a file in no project folder runs every project.
+    assert.deepEqual(missing(file, `readFileSync('fixtures/a.json')`), []);
+    const all = [{ path: /^docs\//, tests: ['client', 'server', 'legacy'] }];
+    assert.deepEqual(
+      missingEntries([{ file, text: `readFileSync('docs/a.md')` }], null, all, 'root', SAMPLE_PROJECTS),
+      [],
+    );
+  });
+
   it('keeps a bare read inside the project when the runner runs in its folder', () => {
     const file = 'src/client/src/a.test.ts';
     assert.deepEqual(readsIn(file, `readFileSync('public/icon.png')`, 'package', SAMPLE_PROJECTS).reads, []);
@@ -496,6 +531,9 @@ function readers(files) {
   return files.filter(
     (file) =>
       (packageOf(file) !== undefined && CODE.test(file)) ||
+      // With PROJECTS set, also the code in no project folder, such as a setup file
+      // that every project loads. Its reads must run every project.
+      (PROJECTS !== null && ruleOf(file).rule === 'root' && CODE.test(file)) ||
       // This file's own examples of a read are no reads.
       (SCRIPTS_DIR !== null &&
         file.startsWith(`${SCRIPTS_DIR}/`) &&
@@ -526,6 +564,15 @@ describe('a test in this repository that reads across packages', () => {
 
   it('says where its test runner runs', () => {
     assert.ok(['package', 'root'].includes(TESTS_RUN_FROM), `TESTS_RUN_FROM is ${TESTS_RUN_FROM}`);
+  });
+
+  it('names at least one project in each entry of PROJECTS', () => {
+    for (const { folder, runs } of PROJECTS ?? []) {
+      assert.ok(
+        Array.isArray(runs) && runs.length > 0 && runs.every((run) => typeof run === 'string' && run),
+        `the entry of ${folder} in PROJECTS needs runs: a list of the project names that a change there runs`,
+      );
+    }
   });
 
   it('has a folder in the checkout for each entry of PROJECTS', () => {

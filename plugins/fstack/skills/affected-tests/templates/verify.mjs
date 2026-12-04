@@ -157,7 +157,8 @@ function describeScope(scope, files) {
 /** What one changed file runs, in words, from `ruleOf`. */
 function describeFile(file, found) {
   if (found.rule === 'root') {
-    return `${file}: every test, as a file outside the packages can change any of them`;
+    const where = PROJECTS ? 'the project folders' : 'the packages';
+    return `${file}: every test, as a file outside ${where} can change any of them`;
   }
   const added = [
     ...found.extra.map((name) => `the tests of ${name}`),

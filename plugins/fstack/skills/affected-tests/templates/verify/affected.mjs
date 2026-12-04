@@ -100,7 +100,7 @@ export function packageOf(file, projects = PROJECTS) {
 /** The project names that a change in `folder`, a folder of PROJECTS, runs. */
 export function runsOf(folder, projects = PROJECTS) {
   const entries = projects.filter((project) => project.folder === folder);
-  return [...new Set(entries.flatMap(({ runs }) => runs))].sort();
+  return [...new Set(entries.flatMap(({ runs }) => runs ?? []))].sort();
 }
 
 const matches = (file, rule) => (typeof rule === 'string' ? file.startsWith(rule) : rule.test(file));
