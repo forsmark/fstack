@@ -1,9 +1,11 @@
 ---
 id: TASK-1
 title: The update-project audit reports an edited record.test.mjs as old
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@worker-1'
 created_date: '2026-12-04T17:42:54Z'
+updated_date: '2026-12-04T17:45:11Z'
 labels:
   - update-project
   - affected-tests
