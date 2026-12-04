@@ -4,9 +4,10 @@
  * files and runs nothing, so a page can rebuild it on every change.
  */
 import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { CONFIG_FILE, loadConfig } from '../config.mjs';
-import { mainSpecs, SPECS } from '../checks/common.mjs';
+import { mainSpecs } from '../checks/common.mjs';
+import { changeNames, changeSummary, listDocuments } from './documents.mjs';
 import { kindOf, splitReference } from '../plans/coverage.mjs';
 import { readList } from '../specs/lists.mjs';
 import { readRequirements, shallSentences } from '../specs/requirements.mjs';
@@ -173,16 +174,6 @@ export function readView(root) {
     if (error) errors.push(`${file}: ${error}`);
     return specView(capability, text, map, notYet);
   });
-  return { root, coverageTracked: tracked, configFound, specs, summary: summaryOf(specs), errors };
-}
-
-/** The folder at or above `start` that holds openspec/specs, or null. */
-export function findSpecsRoot(start) {
-  let folder = resolve(start);
-  for (;;) {
-    if (existsSync(join(folder, SPECS))) return folder;
-    const parent = dirname(folder);
-    if (parent === folder) return null;
-    folder = parent;
-  }
+  const changes = changeNames(root).map((name) => ({ name, summary: changeSummary(root, name) }));
+  return { root, coverageTracked: tracked, configFound, specs, summary: summaryOf(specs), errors, changes, documents: listDocuments(root) };
 }

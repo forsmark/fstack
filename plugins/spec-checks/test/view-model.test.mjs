@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { coverageOf, findSpecsRoot, readSteps, readView, specView } from '../lib/view/model.mjs';
+import { coverageOf, readSteps, readView, specView } from '../lib/view/model.mjs';
 import { tempFolder, writeChecks } from './temp-repo.mjs';
 
 const SPEC = `# Sign-in Specification
@@ -216,18 +216,6 @@ describe('readView with a broken file', () => {
       assert.equal(view.specs.length, 1);
       assert.equal(view.errors.length, 1);
       assert.match(view.errors[0], /^openspec\/checks\.json: /);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-});
-
-describe('findSpecsRoot', () => {
-  it('finds the folder with openspec/specs at or above the start, or null', () => {
-    const root = project({ checks: false });
-    try {
-      assert.equal(findSpecsRoot(join(root, 'openspec/specs/sign-in')), root);
-      assert.equal(findSpecsRoot(tempFolder()), null);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

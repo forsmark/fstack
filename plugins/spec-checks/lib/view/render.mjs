@@ -1,8 +1,10 @@
 /**
- * The viewer's pages as HTML strings: the index of specs, one page per spec, and
- * the page for a spec that does not exist. The data comes from model.mjs.
+ * The viewer's pages as HTML strings: the index, one page per spec, one page per
+ * open change, one page per Markdown document, and the page for an address that
+ * names nothing. The data comes from model.mjs and documents.mjs.
  */
 import { basename } from 'node:path';
+import { bodyLines, titleOf } from './documents.mjs';
 import { blocks, escapeHtml, inline } from './markdown.mjs';
 
 /** Each coverage kind: how the page names it, and the state its colour shows. */
@@ -143,7 +145,30 @@ ${purpose ? `<p class="purpose-line">${inline(purpose)}</p>` : ''}
 ${view.coverageTracked ? coverageBar(countKinds(scenarios)) : ''}
 </li>`;
   });
+  const changes = view.changes ?? [];
+  const changeList =
+    changes.length === 0
+      ? ''
+      : `<section class="changes" aria-labelledby="open-changes"><h2 id="open-changes">Open changes</h2>
+<ul class="spec-list">
+${changes
+  .map(
+    (change) => `<li><a class="spec-link" href="/change/${encodeURIComponent(change.name)}">${escapeHtml(change.name)}</a>
+${change.summary ? `<p class="purpose-line">${inline(change.summary, { links: false })}</p>` : ''}</li>`,
+  )
+  .join('\n')}
+</ul></section>`;
+  const documents = view.documents ?? { paths: [], truncated: false };
+  const documentList =
+    documents.paths.length === 0
+      ? ''
+      : `<section class="documents" aria-labelledby="documents"><h2 id="documents">Documents</h2>
+<ul class="doc-list">
+${documents.paths.map((path) => `<li><a href="/doc/${path.split('/').map(encodeURIComponent).join('/')}">${escapeHtml(path)}</a></li>`).join('\n')}
+</ul>${documents.truncated ? `<p class="note">The project has more Markdown files than this list shows.</p>` : ''}</section>`;
   const body = `<h1>${escapeHtml(project)}</h1>
+${changeList}
+${changes.length > 0 ? '<h2 class="specs-heading">Specs</h2>' : ''}
 <p class="lede">${plural(summary.specs, 'spec')} hold ${plural(summary.requirements, 'requirement')} and ${plural(summary.scenarios, 'scenario')}.</p>
 ${coverage}
 ${notes.join('\n')}
@@ -155,7 +180,8 @@ ${
 <ul class="spec-list">
 ${items.join('\n')}
 </ul>`
-}`;
+}
+${documentList}`;
   return layout({ title: `${project} specs`, project, body });
 }
 
@@ -251,6 +277,47 @@ ${sections.join('\n')}`;
   return layout({ title: `${heading}: ${project} specs`, project, body });
 }
 
+/** One part of a change or a document: its Markdown without the first heading, which the page shows. */
+const markdownBody = (text) => blocks(bodyLines(text));
+
+/** One open change as one page: each part under its own heading, with links to each at the top. */
+export function renderChange(view, change) {
+  const project = projectOf(view);
+  const ids = anchors(
+    change.parts.map((part) => part.label),
+    new Set(LAYOUT_IDS),
+  );
+  const contents = change.parts.map((part, at) => `<li><a href="#${ids[at]}">${escapeHtml(part.label)}</a></li>`).join('');
+  const sections = change.parts.map(
+    (part, at) => `<section class="part" id="${ids[at]}">
+<h2><a class="clause" href="#${ids[at]}">§</a> ${escapeHtml(part.label)}</h2>
+<p class="source"><code>${escapeHtml(part.path)}</code></p>
+<div class="rule">${markdownBody(part.text)}</div>
+</section>`,
+  );
+  const body = `<nav class="crumbs" aria-label="Breadcrumb"><a href="/">All specs</a> · open change</nav>
+<h1>${escapeHtml(change.name)}</h1>
+<p class="source"><code>openspec/changes/${escapeHtml(change.name)}/</code></p>
+${
+  change.parts.length === 0
+    ? '<p class="note">This change holds no Markdown files yet.</p>'
+    : `<details class="contents" open><summary>Parts</summary><ol class="toc">${contents}</ol></details>`
+}
+${sections.join('\n')}`;
+  return layout({ title: `${change.name}: ${project} changes`, project, body });
+}
+
+/** One Markdown document as a page, titled by its first heading or else its path. */
+export function renderDocument(view, path, text) {
+  const project = projectOf(view);
+  const title = titleOf(text);
+  const body = `<nav class="crumbs" aria-label="Breadcrumb"><a href="/">All specs</a> · document</nav>
+<h1>${title ? inline(title, { links: false }) : escapeHtml(path)}</h1>
+<p class="source"><code>${escapeHtml(path)}</code></p>
+<div class="rule document">${markdownBody(text)}</div>`;
+  return layout({ title: `${title ?? path}: ${project}`, project, body });
+}
+
 /** The page when the specs do not load. It keeps the live script, so a fix reloads it. */
 export function renderError(root, message) {
   const project = basename(root);
@@ -260,10 +327,17 @@ export function renderError(root, message) {
   return layout({ title: `Not loaded: ${project} specs`, project, body });
 }
 
-export function renderNotFound(view, name) {
+/** The page for an address that names nothing. `kind` is spec, change or document. */
+export function renderNotFound(view, name, kind = 'spec') {
   const project = projectOf(view);
+  const where = {
+    spec: 'openspec/specs has no folder by that name.',
+    change: 'openspec/changes has no open change by that name.',
+    document: 'The project has no Markdown file the viewer shows at that path.',
+    page: 'The viewer has no page at that address.',
+  }[kind];
   const body = `<nav class="crumbs" aria-label="Breadcrumb"><a href="/">All specs</a></nav>
-<h1>No spec named ${escapeHtml(name)}</h1>
-<p class="lede">openspec/specs has no folder by that name. The list of all specs has the names it holds.</p>`;
+<h1>No ${kind} named ${escapeHtml(name)}</h1>
+<p class="lede">${where} The index lists what the viewer shows.</p>`;
   return layout({ title: `Not found: ${project} specs`, project, body });
 }

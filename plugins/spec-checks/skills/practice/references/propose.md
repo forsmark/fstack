@@ -59,6 +59,8 @@ Done when `preview` reports no fault that the delta specs can fix.
 
 Read the proposal as the reviewer will. Take each decision it raises to the person the project's AGENTS.md names for that decision.
 
+When you give the reviewer the proposal, give the change's page from the `view` skill, `<url>change/<change>`, beside the path of proposal.md. The page shows the proposal, the design, the tasks and the delta specs on one page, also on a phone.
+
 Done when no open decision remains in the proposal.
 
 ### 5. Commit the gate

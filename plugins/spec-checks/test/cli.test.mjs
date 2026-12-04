@@ -73,12 +73,12 @@ describe('main view', () => {
     assert.match(printed.err(), /--port=5000 is not an option of view/);
   });
 
-  it('refuses a folder with no openspec/specs at or above it', (t) => {
+  it('refuses a folder with no openspec/ at or above it and no git repo', (t) => {
     const printed = quiet(t);
     const empty = tempFolder();
     try {
       assert.equal(main(['view', '--root', empty]), 2);
-      assert.match(printed.err(), /no openspec\/specs at or above/);
+      assert.match(printed.err(), /no openspec\/ at or above .*, and no git repo/);
     } finally {
       rmSync(empty, { recursive: true, force: true });
     }

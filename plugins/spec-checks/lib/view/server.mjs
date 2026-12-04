@@ -1,14 +1,16 @@
 /**
- * `spec-checks view`: a local, read-only web server for the specs. It reads the
- * files again for each page, so a page always shows the files as they are, and
- * it tells open pages to reload when a spec or a coverage map changes.
+ * `spec-checks view`: a local, read-only web server for the specs, the open
+ * changes and the project's Markdown files. It reads the files again for each
+ * page, so a page always shows the files as they are, and it tells open pages
+ * to reload when a file they show changes.
  */
 import { existsSync, readFileSync, statSync, watch } from 'node:fs';
 import { createServer } from 'node:http';
 import { basename, dirname, join } from 'node:path';
 import { loadConfig } from '../config.mjs';
+import { listDocuments, readChange, readInside } from './documents.mjs';
 import { readView } from './model.mjs';
-import { renderError, renderIndex, renderNotFound, renderSpec } from './render.mjs';
+import { renderChange, renderDocument, renderError, renderIndex, renderNotFound, renderSpec } from './render.mjs';
 
 const ASSETS = new URL('./assets/', import.meta.url);
 const asset = (name) => readFileSync(new URL(name, ASSETS), 'utf8');
@@ -31,12 +33,14 @@ function send(response, status, type, body) {
 }
 
 /**
- * Whether the request names this machine. A page on another site can make the
- * browser send requests to 127.0.0.1 under its own host name, and this refuses them.
+ * Whether the request names this machine, or one of `hostNames`, such as the
+ * machine's tailnet name, which `tailscale serve` passes on with the same port.
+ * A page on another site can make the browser send requests to 127.0.0.1 under
+ * its own host name, and this refuses them.
  */
-function fromThisMachine(request, port) {
+function fromThisMachine(request, port, hostNames) {
   const host = request.headers.host ?? '';
-  return [`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`].includes(host);
+  return ['127.0.0.1', 'localhost', '[::1]', ...hostNames].some((name) => host === `${name}:${port}`);
 }
 
 /**
@@ -45,6 +49,15 @@ function fromThisMachine(request, port) {
  */
 function watchTargets(root) {
   const targets = [{ folder: join(root, 'openspec'), recursive: true }];
+  // Each folder that holds a document, on its own: a recursive watch of the
+  // whole project would also watch node_modules. A new folder joins on the
+  // next look, since the list is read again each time.
+  const folders = new Set(listDocuments(root).paths.map((path) => dirname(join(root, path))));
+  folders.delete(join(root, 'openspec'));
+  for (const folder of folders) {
+    if (folder.startsWith(`${join(root, 'openspec')}/`)) continue;
+    targets.push({ folder, recursive: false, suffix: '.md' });
+  }
   try {
     const config = loadConfig(root);
     targets.push({ folder: join(root, config.coverage.mapDir), recursive: true });
@@ -58,15 +71,17 @@ function watchTargets(root) {
 
 /**
  * Start the viewer for the project at `root`. It listens on 127.0.0.1 only. When
- * `port` is taken and `fallback` is true, it takes a free port instead.
+ * `port` is taken and `fallback` is true, it takes a free port instead. Each
+ * entry of `hostNames` is one more host name the viewer answers on its port,
+ * such as `devbox.example.ts.net`.
  * Resolves to the page's URL and a function that stops the server.
  */
-export function startViewer({ root, port = DEFAULT_PORT, fallback = true, watchFiles = true }) {
+export function startViewer({ root, port = DEFAULT_PORT, fallback = true, watchFiles = true, hostNames = [] }) {
   const clients = new Set();
   let listening = 0;
 
   const server = createServer((request, response) => {
-    if (!fromThisMachine(request, listening)) return send(response, 403, 'text/plain', 'Open this page at 127.0.0.1.');
+    if (!fromThisMachine(request, listening, hostNames)) return send(response, 403, 'text/plain', 'Open this page at 127.0.0.1.');
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       return send(response, 405, 'text/plain', 'The viewer only reads.');
     }
@@ -98,7 +113,27 @@ export function startViewer({ root, port = DEFAULT_PORT, fallback = true, watchF
         if (spec) return send(response, 200, 'text/html', renderSpec(view, spec));
         return send(response, 404, 'text/html', renderNotFound(view, name));
       }
-      return send(response, 404, 'text/html', renderNotFound(view, path));
+      if (path.startsWith('/change/') || path.startsWith('/doc/')) {
+        const kind = path.startsWith('/change/') ? 'change' : 'document';
+        let name;
+        try {
+          name = decodeURIComponent(path.slice(kind === 'change' ? '/change/'.length : '/doc/'.length));
+        } catch {
+          return send(response, 400, 'text/plain', 'The address is not valid.');
+        }
+        if (kind === 'change') {
+          const change = readChange(root, name);
+          if (change) return send(response, 200, 'text/html', renderChange(view, change));
+        } else {
+          // Only a path from the document list is read, so no address reaches a file outside it.
+          // readInside checks again, since the file may have become a link since the list.
+          const known = view.documents.paths.includes(name) ? name : null;
+          const text = known ? readInside(root, known) : null;
+          if (text !== null) return send(response, 200, 'text/html', renderDocument(view, known, text));
+        }
+        return send(response, 404, 'text/html', renderNotFound(view, name, kind));
+      }
+      return send(response, 404, 'text/html', renderNotFound(view, path, 'page'));
     } catch (error) {
       return send(response, 500, 'text/html', renderError(root, error.message));
     }
@@ -139,13 +174,13 @@ export function startViewer({ root, port = DEFAULT_PORT, fallback = true, watchF
         changed();
       }
     }
-    for (const { folder, recursive, file } of watchTargets(root)) {
-      const key = `${folder}\u0000${file ?? ''}`;
+    for (const { folder, recursive, file, suffix } of watchTargets(root)) {
+      const key = `${folder}\u0000${file ?? ''}\u0000${suffix ?? ''}\u0000${recursive}`;
       const ino = inode(folder);
       if (watchers.has(key) || ino === null) continue;
       try {
         const watcher = watch(folder, { recursive }, (_, name) => {
-          if (file === undefined || name === file) changed();
+          if (file !== undefined ? name === file : suffix === undefined || String(name).endsWith(suffix)) changed();
         });
         watcher.on('error', () => (watchers.get(key)?.watcher === watcher ? drop(key) : watcher.close()));
         watchers.set(key, { watcher, folder, ino });

@@ -38,7 +38,7 @@
 
 * { box-sizing: border-box; }
 
-html { background: var(--paper); }
+html { background: var(--paper); scroll-padding-top: 3.5rem; }
 
 body {
   margin: 0;
@@ -274,3 +274,20 @@ blockquote { margin: 0 0 1rem; padding-left: 1rem; border-left: 2px solid var(--
 .masthead, .note, .problems, .crumbs, .legend, .filter, .counts, .contents, .gap-note, .evidence {
   font-variant-numeric: lining-nums;
 }
+
+/* The index's open changes and documents, and a change page's parts. */
+.changes h2, .documents h2, .specs-heading { font-size: 1.15rem; margin: 2rem 0 0.6rem; font-family: var(--sans); }
+.doc-list { padding-left: 1.1rem; font-family: var(--sans); font-size: 0.95rem; }
+.doc-list li { padding: 0.15rem 0; overflow-wrap: anywhere; }
+.part { margin: 3rem 0 0; scroll-margin-top: 3.5rem; }
+.part h2 {
+  font-size: 1.4rem;
+  line-height: 1.3;
+  margin: 0 0 0.3rem;
+  max-width: 40rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--rule);
+}
+.rule h3, .rule h4, .rule h5, .rule h6 { max-width: 40rem; line-height: 1.3; margin: 1.6rem 0 0.5rem; }
+.rule ul, .rule ol { max-width: 40rem; padding-left: 1.3rem; }
+.rule li { margin: 0.2rem 0; }

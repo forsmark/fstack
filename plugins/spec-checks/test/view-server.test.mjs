@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { request } from 'node:http';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { startViewer } from '../lib/view/server.mjs';
-import { tempFolder, writeChecks } from './temp-repo.mjs';
+import { tempFolder, tempRepo, writeChecks } from './temp-repo.mjs';
 
 const SPEC = `# Sign-in Specification
 
@@ -208,6 +208,91 @@ describe('startViewer on a taken port', () => {
       await assert.rejects(startViewer({ root, port: first.port, fallback: false, watchFiles: false }), { code: 'EADDRINUSE' });
     } finally {
       await first.stop();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('startViewer with changes and documents', () => {
+  let root;
+  let viewer;
+
+  before(async () => {
+    root = tempFolder();
+    mkdirSync(join(root, 'openspec/changes/add-tracker/specs/sign-in'), { recursive: true });
+    writeFileSync(join(root, 'openspec/changes/add-tracker/proposal.md'), '# Proposal\n\n## Why\n\nParcels get lost.\n');
+    writeFileSync(join(root, 'openspec/changes/add-tracker/specs/sign-in/spec.md'), '## ADDED Requirements\n');
+    mkdirSync(join(root, 'docs'), { recursive: true });
+    writeFileSync(join(root, 'docs/plan.md'), '# Plan\n\nStep one.\n');
+    writeFileSync(join(root, 'secret.txt'), 'not markdown');
+    viewer = await startViewer({ root, port: 0, hostNames: ['devbox.example.ts.net'] });
+  });
+
+  after(async () => {
+    await viewer.stop();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('serves each open change and each document, and links them from the index', async () => {
+    const index = await get(viewer.port, '/');
+    assert.match(index.body, /href="\/change\/add-tracker"/);
+    assert.match(index.body, /href="\/doc\/docs\/plan\.md"/);
+    const change = await get(viewer.port, '/change/add-tracker');
+    assert.equal(change.status, 200);
+    assert.match(change.body, /Parcels get lost/);
+    assert.match(change.body, /Spec delta: sign-in/);
+    const doc = await get(viewer.port, '/doc/docs/plan.md');
+    assert.equal(doc.status, 200);
+    assert.match(doc.body, /Step one/);
+  });
+
+  it('answers 404 for a change or a document it does not list, and reads no other file', async () => {
+    assert.equal((await get(viewer.port, '/change/nope')).status, 404);
+    assert.equal((await get(viewer.port, '/change/..%2F..%2Fdocs')).status, 404);
+    assert.equal((await get(viewer.port, '/doc/secret.txt')).status, 404);
+    assert.equal((await get(viewer.port, '/doc/..%2F..%2Fetc%2Fpasswd')).status, 404);
+    assert.equal((await get(viewer.port, '/doc/%E0%A4%A')).status, 400);
+  });
+
+  it('answers the tailnet name on its own port only', async () => {
+    assert.equal((await get(viewer.port, '/', { host: `devbox.example.ts.net:${viewer.port}` })).status, 200);
+    assert.equal((await get(viewer.port, '/', { host: 'devbox.example.ts.net' })).status, 403);
+    assert.equal((await get(viewer.port, '/', { host: `other.example.ts.net:${viewer.port}` })).status, 403);
+  });
+
+  it('serves no document through a link', async () => {
+    symlinkSync('/etc/hostname', join(root, 'docs/host.md'));
+    try {
+      assert.equal((await get(viewer.port, '/doc/docs/host.md')).status, 404);
+    } finally {
+      rmSync(join(root, 'docs/host.md'));
+    }
+  });
+
+  it('tells open pages to reload when a document or a change changes', async () => {
+    await changeAfter(viewer.port, () => writeFileSync(join(root, 'docs/plan.md'), '# Plan\n\nStep two.\n'));
+    assert.match((await get(viewer.port, '/doc/docs/plan.md')).body, /Step two/);
+    await changeAfter(viewer.port, () =>
+      writeFileSync(join(root, 'openspec/changes/add-tracker/proposal.md'), '# Proposal\n\n## Why\n\nParcels get found.\n'),
+    );
+    assert.match((await get(viewer.port, '/change/add-tracker')).body, /Parcels get found/);
+  });
+});
+
+describe('startViewer in a folder with a coverage map and a document', () => {
+  it('reloads open pages on a coverage map change, also when the map folder holds a Markdown file', async () => {
+    const { root } = tempRepo();
+    mkdirSync(join(root, 'openspec/specs/sign-in'), { recursive: true });
+    writeFileSync(join(root, 'openspec/specs/sign-in/spec.md'), SPEC);
+    writeChecks(root);
+    mkdirSync(join(root, 'e2e/coverage'), { recursive: true });
+    writeFileSync(join(root, 'e2e/coverage/README.md'), '# Coverage\n');
+    writeFileSync(join(root, 'e2e/coverage/sign-in.json'), '{}');
+    const viewer = await startViewer({ root, port: 0 });
+    try {
+      await changeAfter(viewer.port, () => writeFileSync(join(root, 'e2e/coverage/sign-in.json'), '{ }'));
+    } finally {
+      await viewer.stop();
       rmSync(root, { recursive: true, force: true });
     }
   });
