@@ -1,7 +1,8 @@
 # fstack
 
-Forsmark's Claude Code setup: plugins, skills, an output style and global
-instructions. The repository is also a plugin marketplace named `fstack`.
+Forsmark's Claude Code setup: plugins, skills, an output style, global
+instructions and a status line. The repository is also a plugin marketplace
+named `fstack`.
 
 - [Layout](#layout)
 - [Install](#install)
@@ -9,6 +10,7 @@ instructions. The repository is also a plugin marketplace named `fstack`.
 - [Skills](#skills)
 - [Output styles](#output-styles)
 - [Global instructions](#global-instructions)
+- [Status line](#status-line)
 - [Add to the stack](#add-to-the-stack)
 - [For agents](#for-agents)
 
@@ -19,7 +21,8 @@ plugins/        plugins, installed from the fstack marketplace
 plugins/fstack/ the fstack plugin, which holds the skills and agents
 output-styles/  output styles, linked into ~/.claude/output-styles/
 global/         CLAUDE.md, linked to ~/.claude/CLAUDE.md
-install.sh      links and installs all of the above
+statusline/     the status line script, which you link by hand
+install.sh      links and installs all of the above, except the status line
 ```
 
 Each plugin and skill has a README in its own folder.
@@ -102,6 +105,51 @@ with turbo, TypeScript 6, ESLint and Prettier. A web front end adds React,
 TanStack Router, TanStack Query, Tailwind CSS and Motion. The ketch rules moved
 to the ketch-first plugin.
 
+## Status line
+
+[statusline/statusline.sh](statusline/statusline.sh) draws two lines under
+the prompt:
+
+```
+Opus 5.5 med | Ctx: 51k/1M (5%) | 5h: 12% (11:00) | Week: 40% (Mon 09:00)
+🔌 ON | 📁 fstack | 🌿 main
+```
+
+- Line 1 shows the model, the effort level and the context use. Then it shows
+  the 5-hour and weekly usage with their reset times. A usage figure turns
+  yellow at 50% and red at 75%.
+- Line 2 starts with the Remote Control state: `🔌 ON` in green or `🚫 OFF`
+  in red. Then it shows the folder and the git branch.
+
+The status line input has no Remote Control field. The script reads the
+session file that Claude Code keeps in `~/.claude/sessions/` instead. The
+script also writes the usage figures to `~/.claude/usage/limits.json`, and the
+usage-limits plugin reads that file.
+
+The script needs bash, `jq` and git. The reset times need GNU `date`, so on
+macOS the script leaves them out.
+
+`install.sh` does not install the status line. To install it on a machine:
+
+1. Link the script. Move any file at `~/.claude/statusline.sh` aside first.
+
+   ```bash
+   ln -s ~/dev/fstack/statusline/statusline.sh ~/.claude/statusline.sh
+   ```
+
+2. Add this block to `~/.claude/settings.json`:
+
+   ```json
+   "statusLine": {
+     "type": "command",
+     "command": "~/.claude/statusline.sh"
+   }
+   ```
+
+3. Start a new session.
+
+The script is a link, so an edit in the checkout applies at once.
+
 ## Add to the stack
 
 - A plugin goes in `plugins/<name>/`, with a README and an entry in
@@ -147,6 +195,7 @@ the steps below show.
 | openspec-migrate | The `openspec` CLI 2.1.0. | Temporary and personal. It ships with the other skills, and only the user can start it. Leave it unused. |
 | simple-technical | Nothing | None |
 | global/CLAUDE.md | The pocket plugin, for its Questions section. The fstack plugin, for its Agents section. | It holds the owner's GitHub noreply address and stack. Write the user's own in their place, or skip it. |
+| statusline | bash, `jq`, git. GNU `date` for the reset times. | It replaces the user's own status line. Ask first. |
 
 ### Install one part
 
@@ -167,6 +216,8 @@ claude plugin install <name>@fstack --scope user
 
 After a plugin install, the user runs `/reload-plugins` or starts a new
 session.
+
+To install the status line, follow the steps in [Status line](#status-line).
 
 ### Check the result
 
