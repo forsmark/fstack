@@ -8,7 +8,14 @@
  * by hand, in READS_THE_WHOLE_REPO.
  */
 import { dirname, join, normalize } from 'node:path';
-import { EXTRA_TESTS, PACKAGE, READS_THE_WHOLE_REPO, SCRIPTS_DIR, scopeOf } from './affected.mjs';
+import {
+  EXTRA_TESTS,
+  PACKAGE,
+  READS_THE_WHOLE_REPO,
+  SCRIPTS_DIR,
+  scopeOf,
+  TESTS_RUN_FROM,
+} from './affected.mjs';
 
 // `join(__dirname, '..', '..')` says the same as `'../..'`.
 const joinArguments = (text) => {
@@ -19,9 +26,16 @@ const joinArguments = (text) => {
 };
 
 // A climb opens a string, or follows `${__dirname}/`. A bare call starts from
-// the working directory, which is the package's folder in a test run.
+// the working directory: the package's folder or the repository root, as
+// TESTS_RUN_FROM says. Any other climb starts from the file's own folder.
 const CLIMB =
   /(?:(resolve|read\w*Sync|existsSync|statSync)\(\s*)?(?:['"`]|\}\/)((?:\.\.\/)*\.\.)(\/[^'"`\s$]*)?/g;
+
+// A bare call with a path that does not climb, such as `resolve('src/a.png')`.
+// It reads from the working directory too. `require.resolve` and
+// `import.meta.resolve` find a module, so they read no path.
+const BARE_READ =
+  /(?<![\w$]|require\.|meta\.)(?:resolve|read\w*Sync|existsSync|statSync)\(\s*['"`](?![/'"`]|[\w+.-]+:)(?![^'"`]*\.\.)([^'"`\s$]+)['"`]/g;
 
 // A path joined to a constant for the root. Add the names the project uses.
 const FROM_THE_ROOT = /(?:join|resolve)\(\s*(?:ROOT|REPO|REPO_ROOT|repoRoot\(\))\s*,\s*['"`]([^'"`$]+)/g;
@@ -40,21 +54,36 @@ const inside = (path, folder) => path === folder || path.startsWith(`${folder}/`
 const isOutside = (path, home) =>
   !path.startsWith('..') && !inside(path, home) && !/(^|\/)\.env$/.test(path);
 
-/** What one file reaches outside its home: paths, and whether it climbs to the root. */
-export function readsIn(file, text) {
+/** The folder a bare call starts from, by its path from the repository. The root is ''. */
+function workingFolder(home, testsRunFrom) {
+  if (testsRunFrom === 'package') return home;
+  if (testsRunFrom === 'root') return '';
+  throw new Error(`TESTS_RUN_FROM is '${testsRunFrom}'. Set it to 'package' or 'root'.`);
+}
+
+/**
+ * What one file reaches outside its home: paths, and whether it climbs to the
+ * root. `testsRunFrom` is where its test run starts, as TESTS_RUN_FROM says.
+ */
+export function readsIn(file, text, testsRunFrom = TESTS_RUN_FROM) {
   const home = homeOf(file);
+  const working = workingFolder(home, testsRunFrom);
   const reads = new Set();
   let climbsToRoot = false;
   const joined = joinArguments(text);
-
-  for (const [, bareCall, climb, rest = ''] of joined.matchAll(CLIMB)) {
-    const start = bareCall ? home : dirname(file);
-    const target = normalize(join(start, climb + rest))
+  const add = (start, path) => {
+    const target = normalize(join(start, path))
       .replace(/\?.*$/, '')
       .replace(/\/$/, '');
     if (target === '.') climbsToRoot = true;
     else if (isOutside(target, home)) reads.add(target);
+  };
+
+  for (const [, bareCall, climb, rest = ''] of joined.matchAll(CLIMB)) {
+    add(bareCall ? working : dirname(file), climb + rest);
   }
+  // From a package's folder, such a path stays inside the package.
+  for (const [, path] of joined.matchAll(BARE_READ)) add(working, path);
   for (const [, path] of joined.matchAll(FROM_THE_ROOT)) {
     const target = path.replace(/^(\.\.\/)+/, '').replace(/\/$/, '');
     if (isOutside(target, home)) reads.add(target);
@@ -96,9 +125,14 @@ function runsWhenChanged(path, file, manifests, extraTests) {
  * and the text of each file. `manifests` holds the folder, the name and the
  * workspace dependencies of each package, as the test runner's filter follows them.
  */
-export function missingEntries(files, manifests, extraTests = EXTRA_TESTS) {
+export function missingEntries(
+  files,
+  manifests,
+  extraTests = EXTRA_TESTS,
+  testsRunFrom = TESTS_RUN_FROM,
+) {
   return files.flatMap(({ file, text }) => {
-    const { reads, climbsToRoot } = readsIn(file, text);
+    const { reads, climbsToRoot } = readsIn(file, text, testsRunFrom);
     const scanned = reads
       .filter((path) => !runsWhenChanged(path, file, manifests, extraTests))
       .map((path) => `${file} reads ${path}, and no entry in EXTRA_TESTS runs it`);
