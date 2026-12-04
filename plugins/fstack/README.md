@@ -6,6 +6,7 @@ The plugin that holds the fstack skills. Each skill runs as
 - [humanize](skills/humanize/README.md)
 - [affected-tests](skills/affected-tests/README.md)
 - [new-project](skills/new-project/README.md)
+- [update-project](skills/update-project/README.md)
 - [orchestrate](skills/orchestrate/README.md)
 - [openspec-migrate](skills/openspec-migrate/README.md)
 
@@ -26,3 +27,4 @@ Install it alone with:
 
 A skill's own files are under `${CLAUDE_SKILL_DIR}`. new-project copies the
 affected-tests templates from `${CLAUDE_PLUGIN_ROOT}/skills/affected-tests/`.
+update-project reads the templates of new-project and affected-tests.

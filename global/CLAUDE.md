@@ -8,6 +8,8 @@ Put each question for the user in the pocket with `mcp__pocket__ask`, including 
 
 fstack holds the source of this setup: the plugins, the skills, the output style and this file. `~/.claude/CLAUDE.md` is a link into the fstack checkout, so `readlink -f ~/.claude/CLAUDE.md` shows where the checkout is. Make each change there. A plugin or a skill picks up a change after `/reload-plugins`.
 
+A change to the practice that a project follows also changes the skills `new-project` and `update-project` in the same change. Such a change touches the agent files, `.gitignore`, OpenSpec, the spec checks, affected tests or Backlog.md. `new-project` sets the practice up in a new repo. `update-project` audits an existing repo against it with `scripts/audit.mjs` and brings the repo up to date.
+
 ## Agents
 
 Follow `/fstack:orchestrate` before you start two or more agents, and before you propose a workflow.

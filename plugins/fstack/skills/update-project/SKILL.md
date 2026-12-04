@@ -1,0 +1,146 @@
+---
+name: update-project
+description: Bring an existing repo up to the fstack practice that new-project sets up in a new one. Audits the repo, asks the owner which parts to adopt, then adopts each on a branch without overwriting the repo's own text. `status` only shows the audit.
+argument-hint: "[status]"
+disable-model-invocation: true
+---
+
+# Update project
+
+The fstack practice is what `new-project` sets up in a new repo: the agent files, the ignored files, OpenSpec, the spec checks, affected tests and Backlog.md. This skill brings a repo that already has code up to that practice. The repo keeps its own text, its own commands and its stack. The skill adopts a part only when the owner says yes.
+
+There are two modes:
+
+- `/fstack:update-project status` shows the audit. It changes nothing.
+- `/fstack:update-project` audits the repo, then adopts the parts the owner picks. It commits on a branch and never pushes.
+
+## The audit
+
+```bash
+node ${CLAUDE_SKILL_DIR}/scripts/audit.mjs [<repo>]
+```
+
+The default repo is the current folder. `--json` prints the same result as JSON. The audit reads the templates of `new-project` and `affected-tests`, so it follows them when they change.
+
+Each line has a state:
+
+| State | Means |
+| --- | --- |
+| `ok` | The repo has it as the practice says. |
+| `missing` | The repo lacks it. |
+| `old` | The repo has an older version. |
+| `differs` | The repo has it in another form. The owner decides. |
+| `warn` | Fix it before an update, such as a dirty tree. |
+| `info` | A fact, never a gap. |
+
+The stack part is report only. A move to another stack is a project decision, and it goes through an OpenSpec change like any other change.
+
+## Status
+
+Run the audit and show its output as it prints it. Change nothing.
+
+## Update one repo
+
+Follow the steps in order. Stop at a failed step and report it.
+
+### 1. Check the start
+
+Run the audit. These must hold:
+
+- The folder is a git repo, and the tree is clean. When it is not clean, stop. The owner commits or stashes first.
+- The OpenSpec skills are not `old`. When they are, stop: the owner runs `/fstack:openspec-migrate` first, because it moves the repo's own edits to the skills.
+
+### 2. Ask
+
+Show the audit. Then ask the owner in one message which parts to adopt. List only the parts with a gap, in this order, because each part needs the ones above it:
+
+1. `agent-files`
+2. `gitignore`
+3. `openspec`
+4. `spec-checks`, which needs OpenSpec
+5. `affected-tests`
+6. `backlog`, whose Definition of Done names the affected verify
+
+For each `differs` line, ask what the owner wants: keep the repo's form, or move to the practice's form. Also ask for the purpose and the stack when `AGENTS.md` is missing and the README does not say them.
+
+Then check the tools part for the parts the owner picked. OpenSpec and the spec checks need `openspec`, `spec-checks` and the spec-checks plugin. Backlog.md needs `backlog` and the backlog plugin. A `missing` or `old` line for one of them stops the update: give the owner the command from the audit line.
+
+### 3. Make a branch
+
+Note the current branch as the start branch. Make the update branch from it:
+
+```bash
+git branch --show-current
+git switch -c chore/fstack-update
+```
+
+### 4. Adopt each part
+
+Adopt the parts the owner picked, in the order of step 2. Commit each part on its own, with a message that names the part and what changed. Each rule below holds for every part:
+
+- Never delete or rewrite the repo's own text. Add to it.
+- When a file of the repo and a template both hold the same rule in different words, keep the repo's words. Add only what the repo lacks.
+- The templates are in `${CLAUDE_PLUGIN_ROOT}/skills/new-project/templates/`. Their text is the practice.
+
+#### agent-files
+
+- **No `AGENTS.md`, and `CLAUDE.md` holds the instructions.** Ask the owner before you move them. When the owner says yes, move the text of `CLAUDE.md` into `AGENTS.md`, and make `CLAUDE.md` the one line `@AGENTS.md`. Other tools read `AGENTS.md`, and Claude Code reads it through the import.
+- **No `AGENTS.md` and no `CLAUDE.md`.** Copy the template. Fill in `{{NAME}}`, `{{PURPOSE}}` and `{{STACK}}` from the owner's answers.
+- **`CLAUDE.md` without the import.** Add `@AGENTS.md` as its first line.
+- **A `missing` line that starts with `rule:`.** When `AGENTS.md` has a section on the same subject, add the missing words to that section. For example, add the name `spec-checks:practice` to the repo's own OpenSpec rule. Otherwise copy the rule's section from the template into `AGENTS.md`. The rules about the affected verify and the spec-checks command wait for their parts, because the commands must exist first.
+- **No glossary.** Copy `GLOSSARY.md`.
+- **`CONTEXT.md` holds the words.** The owner chose in step 2. To move to the practice, rename the file to `GLOSSARY.md` with `git mv`, and change each mention of `CONTEXT.md` in the agent files and `openspec/config.yaml`. To keep `CONTEXT.md`, leave the `differs` line: the audit reads the rules against `CONTEXT.md`. With the spec checks, also set the `glossary` field of `openspec/checks.json` to `CONTEXT.md`. The `claims` check reads `**Term**:` lines, so tell the owner when the file has another form.
+
+#### gitignore
+
+Add each line that the audit names to `.gitignore`. Copy the line from the template `gitignore`, with its comment.
+
+For `e2e/coverage/`, run `git check-ignore -v --no-index e2e/coverage/not-yet.txt` to find the line that ignores it. Git cannot track a file under a folder that a pattern excludes. So when the line excludes a parent folder, such as `e2e/`, change it to `e2e/*` first. Then add `!/e2e/coverage/` after it.
+
+Then run `git status --short --ignored`. A tracked file must not turn up as ignored.
+
+#### openspec
+
+- **No `openspec/`.** Follow step 4 of new-project, with the scope rule there. The repo has no specs yet. They grow with each change.
+- **Context lines missing.** Add the line about the glossary and the line about `spec-checks:practice` to the `context` block of `openspec/config.yaml`. Keep the lines already there. The text is in new-project step 4 and in [references/adopt-checks.md](references/adopt-checks.md).
+- **2.x project skills without `skillsScope`.** Add `skillsScope: project` at the top level of `openspec/config.yaml`.
+- **No OpenSpec skills, in the project or global.** Run `openspec init` with the scope rule of new-project step 4. It keeps `openspec/config.yaml` and adds the skills.
+
+#### spec-checks
+
+- **No `openspec/checks.json`.** Follow [references/adopt-checks.md](references/adopt-checks.md). A repo with code has gaps, so the baselines start with today's gaps.
+- **A missing baseline.** Copy it from the spec-checks templates, then run that check with `--write`.
+- **An old vendored CLI.** Run `spec-checks vendor`.
+
+#### affected-tests
+
+- **No `scripts/verify.mjs`.** Follow "Set up a project" in the `affected-tests` skill. The repo's stack decides CONFIG and the layout. Then add the affected-tests commands to `AGENTS.md`, as that skill's step 7 shows.
+- **An `old` or `differs` file.** Follow the affected-tests skill: merge the new code of each template into the repo's copy, and keep CONFIG and the layout. `diff -r ${CLAUDE_PLUGIN_ROOT}/skills/affected-tests/templates/ scripts/` shows each file. Merge all of them together, because the tests fail when only some change.
+- **No `--list`.** It comes with the merge above.
+
+#### backlog
+
+- **No `backlog/config.yml`.** Follow step 6 of new-project. The repo's open issues stay where they are. Move them only when the owner asks, as Backlog.md tasks under the `backlog:practice` skill.
+- **No Definition of Done that names the affected verify.** Take the item from new-project step 6, with the repo's command for the affected verify. When `backlog/config.yml` has a `definition_of_done` list, add the item to that list. Otherwise add the block at the end of the file. YAML allows the key only once.
+- **`remote_operations` is not false.** Run `backlog config set remoteOperations false`.
+
+### 5. Check
+
+Run the audit again. Each part the owner picked has no gap left, except the `differs` lines the owner chose to keep.
+
+Then run what applies:
+
+```bash
+node tools/spec-checks/bin/spec-checks verify
+node --test "scripts/**/*.test.mjs"
+openspec validate --specs --strict
+backlog doctor
+```
+
+Also run the repo's own verify command, from `AGENTS.md` or `package.json`.
+
+### 6. Report
+
+Show `git log --oneline <start branch>..HEAD` and the audit from step 5. Name each part the owner skipped, and each `differs` line the owner kept. Do not push. The owner merges the branch, or opens a pull request for it.
+
+Done when the branch holds one commit for each adopted part, every check of step 5 passes, and the owner has the report.

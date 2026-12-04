@@ -1,6 +1,6 @@
 # Adopt the spec checks
 
-The spec-checks plugin holds the practice skill, the `spec-checks` CLI and a hook. All three do nothing in a repo without `openspec/checks.json`. This reference opts one repo in. Do it on the migrate branch, in the same commit or the next one.
+The spec-checks plugin holds the practice skill, the `spec-checks` CLI and a hook. All three do nothing in a repo without `openspec/checks.json`. This reference opts one repo in. Do it on the branch of the update or the migration, in a commit of its own.
 
 The templates are in the plugin's `templates/` folder. Find it with:
 
@@ -27,7 +27,7 @@ dirname "$(dirname "$(command -v spec-checks)")"
 
 4. Run `spec-checks verify`. It passes now, because every gap is on a baseline. Report the count of each baseline to the owner. From here on, each baseline only shrinks.
 5. When the repo uses Playwright, copy `templates/e2e/support/covers.ts` into the repo's e2e support folder.
-6. For CI, run `spec-checks vendor`. It copies the CLI to `tools/spec-checks/`. Add the job from `templates/ci/spec-checks.yml` to the repo's workflow, or call `node tools/spec-checks/bin/spec-checks verify` from the repo's own verify command. Exclude `tools/spec-checks/` from the linter and the formatter.
+6. For CI, run `spec-checks vendor`. It copies the CLI to `tools/spec-checks/`. Add the job from `templates/ci/spec-checks.yml` to the repo's workflow, or call `node tools/spec-checks/bin/spec-checks verify` from the repo's own verify command. Exclude `tools/spec-checks/` from the linter and the formatter. When the repo's verify command is `scripts/verify.mjs` from the affected-tests skill, do not add the spec checks to its `CONFIG.checks`: the end-to-end test of that template runs verify in a copy without `tools/`, and fails. List the spec checks in AGENTS.md as their own command instead, as new-project does.
 7. Add this line under `context` in `openspec/config.yaml`, so every OpenSpec step knows the practice:
 
    ```yaml

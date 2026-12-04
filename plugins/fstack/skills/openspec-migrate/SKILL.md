@@ -94,7 +94,7 @@ OpenSpec deletes each command file that it generated and that nobody edited. It 
 
 ### 6. Offer the spec checks
 
-Ask the owner whether the repo adopts the spec-checks practice. It is opt-in. When the owner says yes, follow [references/adopt-checks.md](references/adopt-checks.md).
+Ask the owner whether the repo adopts the spec-checks practice. It is opt-in. When the owner says yes, follow [adopt-checks.md](../update-project/references/adopt-checks.md) from the update-project skill.
 
 ### 7. Commit
 

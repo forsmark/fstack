@@ -14,8 +14,8 @@ for the specs. It has four parts:
   address of the specs as web pages.
 
 The practice, the checks and the hook do nothing in a project without
-`openspec/checks.json`. That file is the opt-in, and the `openspec-migrate`
-skill offers it. The viewer needs only `openspec/specs`.
+`openspec/checks.json`. That file is the opt-in. The fstack skills
+`new-project` and `update-project` offer it. The viewer needs only `openspec/specs`.
 
 The checks, which `spec-checks verify` runs in the order the config lists:
 

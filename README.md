@@ -74,6 +74,7 @@ The skills ship in the `fstack` plugin, so each one runs as
 | [humanize](plugins/fstack/skills/humanize/README.md) | Audits or rewrites copy that people read, for writing that sounds machine-made. |
 | [affected-tests](plugins/fstack/skills/affected-tests/README.md) | Each subagent runs only the tests its changes can reach. The full suite runs once per batch. |
 | [new-project](plugins/fstack/skills/new-project/README.md) | Sets up a new project: git, AGENTS.md, a glossary, Backlog.md, OpenSpec, the spec checks and affected tests. |
+| [update-project](plugins/fstack/skills/update-project/README.md) | Audits an existing repo against the practice that new-project sets up, and adopts the parts the owner picks. |
 | [orchestrate](plugins/fstack/skills/orchestrate/README.md) | Plans work across subagents, forks and workflows: whether to split, how to split by context, and each agent's effort. |
 | [openspec-migrate](plugins/fstack/skills/openspec-migrate/README.md) | Temporary. Moves one repo to OpenSpec 2.1 skills. |
 
@@ -95,16 +96,18 @@ Simplified Technical English. Pick it with `/output-style`.
 [global/CLAUDE.md](global/CLAUDE.md) is linked to `~/.claude/CLAUDE.md`, which
 every session loads. It tells Claude to put questions in the pocket, to change
 the setup in this checkout, and to commit with the owner's GitHub noreply
-address. It sets the effort level of each agent Claude starts, and sends Claude
-to the orchestrate skill before it splits work. Before Claude reports work
-done, `fstack:verifier` checks it, unless the change is small. A larger change
-also gets the built-in `/code-review` at high. After a fix, the verifier checks
-once more, and only the criteria that failed. At the end of an implementation
-round, Claude removes the scratch files, worktrees and merged local branches
-that the round made. It also holds the owner's stack for new projects: pnpm
-with turbo, TypeScript 6, ESLint and Prettier. A web front end adds React,
-TanStack Router, TanStack Query, Tailwind CSS and Motion. The ketch rules moved
-to the ketch-first plugin.
+address. It says that a change to the practice that projects follow also
+changes the new-project and update-project skills. It sets the effort level of
+each agent Claude starts, and sends Claude to the orchestrate skill before it
+splits work. Before Claude reports work done, `fstack:verifier` checks it,
+unless the change is small. A larger change also gets the built-in
+`/code-review` at high. After a fix, the verifier checks once more, and only
+the criteria that failed. At the end of an implementation round, Claude
+removes the scratch files, worktrees and merged local branches that the round
+made. It also holds the owner's stack for new projects: pnpm with turbo,
+TypeScript 6, ESLint and Prettier. A web front end adds React, TanStack
+Router, TanStack Query, Tailwind CSS and Motion. The ketch rules moved to the
+ketch-first plugin.
 
 ## Status line
 
@@ -186,6 +189,10 @@ To remove Context7, run `npx ctx7 remove --claude --mcp`.
 - An agent goes in `plugins/fstack/agents/<name>.md`. Name it in the fstack
   plugin README.
 - An output style goes in `output-styles/<name>.md`.
+- A change to the practice that projects follow, such as a new template
+  file or a new rule in the `AGENTS.md` template, also changes
+  `new-project` and `update-project`. The update-project audit must find
+  the new part, and its steps must say how an existing repo adopts it.
 
 Then run `install.sh`.
 
@@ -218,6 +225,7 @@ the steps below show.
 | affected-tests | Node 22 or later. The heavy lock needs `flock`, so it is Linux only. | None |
 | backlog | Node 22 or later, git, the `backlog` CLI (Backlog.md) 1.57.4: `npm i -g backlog.md@1.57.4`. | None |
 | new-project | The spec-checks and backlog plugins, the `openspec` CLI, the `backlog` CLI. `gh` only to create a GitHub repository. | None |
+| update-project | Node 22 or later, git. The same plugins and CLIs as new-project for the parts it adopts. | None |
 | orchestrate | Nothing. With the usage-limits plugin, it reads the usage before a large split. | None |
 | openspec-migrate | The `openspec` CLI 2.1.0. | Temporary and personal. It ships with the other skills, and only the user can start it. Leave it unused. |
 | simple-technical | Nothing | None |
@@ -258,6 +266,8 @@ To set up Context7, follow the steps in [Context7](#context7).
 - For spec-checks development: `cd plugins/spec-checks && pnpm install && pnpm test`.
 - For backlog development: `cd plugins/backlog && pnpm test`. The end-to-end
   tests skip without the `backlog` CLI.
+- For update-project development:
+  `node --test plugins/fstack/skills/update-project/scripts/audit.test.mjs`.
 - For affected-tests development: copy `plugins/fstack/skills/affected-tests/templates/`
   into the `scripts/` folder of a scratch git repository, commit, and run
   `node --test "scripts/**/*.test.mjs"` there. The tests find their files from

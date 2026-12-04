@@ -1,0 +1,187 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import { AFFECTED_TEMPLATES, NEW_PROJECT_TEMPLATES, audit, compareVersions, definitionOfDone, format, pluginEnabled, withoutFormatting } from './audit.mjs';
+
+const scratch = mkdtempSync(join(tmpdir(), 'update-project-'));
+after(() => rmSync(scratch, { recursive: true, force: true }));
+
+let count = 0;
+function repo() {
+  const dir = join(scratch, `repo-${count++}`);
+  mkdirSync(dir);
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir });
+  return dir;
+}
+
+function write(dir, file, text) {
+  mkdirSync(join(dir, file, '..'), { recursive: true });
+  writeFileSync(join(dir, file), text);
+}
+
+/** A fake spec-checks plugin, and a home without global skills. */
+function env(over = {}) {
+  const plugin = join(scratch, 'spec-checks-plugin');
+  write(plugin, '.claude-plugin/plugin.json', JSON.stringify({ version: '0.3.0' }));
+  const home = join(scratch, 'home');
+  mkdirSync(home, { recursive: true });
+  const plugins = '  ❯ backlog@fstack\n    Status: ✔ enabled\n\n  ❯ spec-checks@fstack\n    Status: ✔ enabled\n';
+  return { home, openspecVersion: '2.1.0', backlogVersion: '1.57.4', specChecksRoot: plugin, plugins, ...over };
+}
+
+const states = (result, part) => Object.fromEntries(result.parts.find((p) => p.name === part).checks.map((c) => [c.id, c.state]));
+
+/** A repo laid out as new-project leaves it, with the given vendored version. */
+function fullRepo(vendored = '0.3.0') {
+  const dir = repo();
+  cpSync(join(NEW_PROJECT_TEMPLATES, 'gitignore'), join(dir, '.gitignore'));
+  for (const file of ['AGENTS.md', 'CLAUDE.md', 'GLOSSARY.md']) cpSync(join(NEW_PROJECT_TEMPLATES, file), join(dir, file));
+  write(dir, 'openspec/config.yaml', 'schema: spec-driven\nskillsScope: project\ncontext: |\n  Domain words live in GLOSSARY.md.\n  Load the skill spec-checks:practice.\n');
+  write(dir, '.agents/skills/.openspec-target', 'claude\n');
+  write(dir, '.agents/skills/openspec-propose/SKILL.md', '---\nname: openspec-propose\n---\n');
+  mkdirSync(join(dir, '.claude/skills'), { recursive: true });
+  symlinkSync('../../.agents/skills/openspec-propose', join(dir, '.claude/skills/openspec-propose'));
+  write(dir, 'openspec/checks.json', JSON.stringify({ baselines: { coverage: 'e2e/coverage/not-yet.txt' } }));
+  write(dir, 'e2e/coverage/not-yet.txt', '# header\n');
+  write(dir, 'tools/spec-checks/VERSION', `${vendored}\n`);
+  cpSync(AFFECTED_TEMPLATES, join(dir, 'scripts'), { recursive: true });
+  write(dir, 'backlog/config.yml', 'remote_operations: false\ndefinition_of_done:\n  - "`node scripts/verify.mjs --affected` passes"\n');
+  return dir;
+}
+
+test('compareVersions orders by each number', () => {
+  assert.equal(compareVersions('2.1.0', '2.1.0'), 0);
+  assert.equal(compareVersions('2.0.9', '2.1.0'), -1);
+  assert.equal(compareVersions('2.10.0', '2.9.0'), 1);
+  assert.equal(compareVersions('2.1.0-beta.1', '2.1.0'), -1);
+  assert.equal(compareVersions('v2.1.0', '2.1.0'), 0);
+});
+
+test('a disabled plugin is not enabled', () => {
+  const list = '  ❯ backlog@fstack\n    Status: ✘ disabled\n\n  ❯ spec-checks@fstack\n    Status: ✔ enabled\n';
+  assert.equal(pluginEnabled(list, 'backlog@fstack'), false);
+  assert.equal(pluginEnabled(list, 'spec-checks@fstack'), true);
+  const tools = Object.fromEntries(audit(repo(), env({ plugins: list })).parts[0].checks.map((c) => [c.id, c]));
+  assert.equal(tools['plugin-backlog@fstack'].state, 'missing');
+  assert.match(tools['plugin-backlog@fstack'].detail, /disabled/);
+});
+
+test('the Definition of Done is read item by item', () => {
+  assert.deepEqual(definitionOfDone('definition_of_done:\n  - "lint"\n  - "`x --affected`"\nnext: 1\n'), ['"lint"', '"`x --affected`"']);
+  assert.deepEqual(definitionOfDone('definition_of_done:\n- "a"\n'), ['"a"']);
+  assert.deepEqual(definitionOfDone('definition_of_done: ["a", "b"]\n'), ['"a"', '"b"']);
+  assert.equal(definitionOfDone('labels: []\n'), null);
+  assert.deepEqual(definitionOfDone('definition_of_done:\n  # comment\n  - b --affected\n'), ['b --affected']);
+});
+
+test('a script that differs only in formatting is the template', () => {
+  assert.equal(withoutFormatting('f(a,\n  b,\n)\n'), withoutFormatting('f(a, b)'));
+  assert.equal(withoutFormatting('import {\n  a,\n  b,\n} from "x";'), withoutFormatting('import { a, b } from "x";'));
+  assert.notEqual(withoutFormatting("log('a b')"), withoutFormatting("log('ab')"));
+  const dir = fullRepo();
+  const file = join(dir, 'scripts/heavy-lock.mjs');
+  writeFileSync(file, readFileSync(file, 'utf8').replace(/\n/g, '\n\n'));
+  assert.equal(states(audit(dir, env()), 'affected-tests')['file-heavy-lock.mjs'], 'ok');
+});
+
+test('an OpenSpec rule without the practice name is one gap, not two', () => {
+  const dir = fullRepo();
+  writeFileSync(join(dir, 'AGENTS.md'), readFileSync(join(dir, 'AGENTS.md'), 'utf8').replaceAll('spec-checks:practice', 'the practice'));
+  const agent = states(audit(dir, env()), 'agent-files');
+  assert.equal(agent['rule-openspec'], 'ok');
+  assert.equal(agent['rule-practice'], 'missing');
+});
+
+test('rules are read against CONTEXT.md when it holds the words', () => {
+  const dir = repo();
+  write(dir, 'CONTEXT.md', '# Words\n');
+  write(dir, 'CLAUDE.md', '`CONTEXT.md` is the binding domain language.\n');
+  write(dir, 'openspec/config.yaml', 'context: |\n  Words live in CONTEXT.md.\n');
+  const result = audit(dir, env());
+  assert.equal(states(result, 'agent-files')['rule-words'], 'ok');
+  assert.equal(states(result, 'openspec')['context-glossary'], 'ok');
+});
+
+test('a folder that is no git repo has no parts', () => {
+  const dir = join(scratch, 'plain');
+  mkdirSync(dir);
+  const result = audit(dir, env());
+  assert.equal(result.git, false);
+  assert.match(format(result), /not a git repo/);
+  const cli = spawnSync(process.execPath, [join(import.meta.dirname, 'audit.mjs'), dir]);
+  assert.equal(cli.status, 1);
+});
+
+test('an empty repo misses every part', () => {
+  const result = audit(repo(), env());
+  for (const part of ['agent-files', 'gitignore', 'openspec', 'spec-checks', 'affected-tests', 'backlog']) {
+    assert.ok(result.parts.find((p) => p.name === part).gaps > 0, part);
+  }
+  assert.equal(states(result, 'agent-files')['agents-md'], 'missing');
+  assert.equal(states(result, 'openspec').openspec, 'missing');
+});
+
+test('a repo laid out as new-project leaves it has no gaps', () => {
+  const result = audit(fullRepo(), env());
+  const gaps = result.parts.flatMap((p) => p.checks.filter((c) => ['missing', 'old', 'differs'].includes(c.state)).map((c) => `${p.name}/${c.id}: ${c.detail}`));
+  assert.deepEqual(gaps, []);
+  assert.match(format(result), /No gaps/);
+});
+
+test('an older vendored CLI and an edited script are old', () => {
+  const dir = fullRepo('0.2.0');
+  writeFileSync(join(dir, 'scripts/heavy-lock.mjs'), '// edited\n');
+  writeFileSync(join(dir, 'scripts/verify.mjs'), '// CONFIG edited, with --list\n');
+  const result = audit(dir, env());
+  assert.equal(states(result, 'spec-checks').vendored, 'old');
+  const affected = states(result, 'affected-tests');
+  assert.equal(affected['file-heavy-lock.mjs'], 'old');
+  assert.equal(affected['file-verify.mjs'], 'differs');
+  assert.equal(affected.list, 'ok');
+});
+
+test('OpenSpec 1.x skills send the owner to openspec-migrate', () => {
+  const dir = fullRepo();
+  write(dir, '.claude/skills/openspec-explore/SKILL.md', '---\ngeneratedBy: "1.14.3"\n---\n');
+  const check = audit(dir, env()).parts.find((p) => p.name === 'openspec').checks.find((c) => c.id === 'openspec-skills');
+  assert.equal(check.state, 'old');
+  assert.match(check.detail, /openspec-migrate/);
+});
+
+test('CLAUDE.md in place of AGENTS.md, and CONTEXT.md in place of GLOSSARY.md, differ', () => {
+  const dir = repo();
+  write(dir, 'CLAUDE.md', '# Project\n');
+  write(dir, 'CONTEXT.md', '# Words\n');
+  const agent = states(audit(dir, env()), 'agent-files');
+  assert.equal(agent['agents-md'], 'missing');
+  assert.equal(agent['claude-md'], 'differs');
+  assert.equal(agent.glossary, 'differs');
+});
+
+test('a glossary that checks.json names counts', () => {
+  const dir = fullRepo();
+  write(dir, 'openspec/checks.json', JSON.stringify({ glossary: 'docs/words.md', baselines: {} }));
+  write(dir, 'docs/words.md', '# Words\n');
+  assert.equal(states(audit(dir, env()), 'agent-files').glossary, 'ok');
+});
+
+test('git ignores of the practice are read through git', () => {
+  const dir = repo();
+  write(dir, '.gitignore', 'e2e/\n');
+  const ignore = states(audit(dir, env()), 'gitignore');
+  assert.equal(ignore['worktrees-ignored'], 'missing');
+  assert.equal(ignore['coverage-tracked'], 'missing');
+  assert.equal(ignore['env-ignored'], 'missing');
+});
+
+test('missing tools and plugins show in the tools part', () => {
+  const result = audit(repo(), env({ openspecVersion: '2.0.0', backlogVersion: null, specChecksRoot: null, plugins: '' }));
+  const tools = states(result, 'tools');
+  assert.equal(tools['openspec-cli'], 'old');
+  assert.equal(tools['backlog-cli'], 'missing');
+  assert.equal(tools['spec-checks-cli'], 'missing');
+  assert.equal(tools['plugin-backlog@fstack'], 'missing');
+});

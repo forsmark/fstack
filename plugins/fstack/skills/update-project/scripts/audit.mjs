@@ -1,0 +1,400 @@
+#!/usr/bin/env node
+/**
+ * Compares one repo with the fstack practice: the parts that new-project sets
+ * up in a new repo. It reads the new-project and affected-tests templates, so
+ * it follows them when they change. It changes nothing.
+ *
+ *   node audit.mjs [<repo>] [--json]     the default repo is the current folder
+ *
+ * Each check has a state:
+ *   ok       the repo has it as the practice says
+ *   missing  the repo lacks it
+ *   old      the repo has an older version
+ *   differs  the repo has it in another form. The owner decides.
+ *   warn     something to fix before an update
+ *   info     a fact, never a gap
+ *
+ * It exits 1 when the folder is no git repo.
+ */
+import { spawnSync } from 'node:child_process';
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const SKILLS = resolve(HERE, '..', '..');
+export const NEW_PROJECT_TEMPLATES = join(SKILLS, 'new-project', 'templates');
+export const AFFECTED_TEMPLATES = join(SKILLS, 'affected-tests', 'templates');
+
+export const OPENSPEC_MIN = '2.1.0';
+export const BACKLOG_PIN = '1.57.4';
+
+/** The affected-tests files a project edits by design: CONFIG, the layout and the sample tests. */
+const EDITED_BY_DESIGN = new Set(['verify.mjs', 'verify/affected.mjs', 'verify/affected.test.mjs']);
+
+/** The rules AGENTS.md carries, each found by a phrase that the template holds. */
+const AGENT_RULES = [
+  { id: 'rule-openspec', what: 'a change to behavior goes through OpenSpec', test: /goes through OpenSpec|OpenSpec change/ },
+  { id: 'rule-practice', what: 'the OpenSpec rule names spec-checks:practice', test: /spec-checks:practice/ },
+  { id: 'rule-spec-checks', what: 'the spec checks run as a command', test: /spec-checks verify/ },
+  { id: 'rule-issues', what: 'issues go through backlog:practice', test: /backlog:practice/ },
+  { id: 'rule-affected', what: 'the affected list and the affected verify', test: /--affected --list/ },
+  { id: 'rule-worktrees', what: 'worktrees go in .claude/worktrees/', test: /\.claude\/worktrees/ },
+  { id: 'rule-characters', what: 'invisible characters are written as braced escapes', test: /braced escape|\\u\{/ },
+  // rule-words is built from the glossary file name in agentFilesPart.
+];
+
+const read = (file) => (existsSync(file) ? readFileSync(file, 'utf8') : null);
+
+const isDir = (path) => existsSync(path) && statSync(path).isDirectory();
+
+function run(cmd, args, cwd) {
+  const result = spawnSync(cmd, args, { cwd, encoding: 'utf8' });
+  return result.status === 0 ? result.stdout.trim() : null;
+}
+
+/**
+ * -1, 0 or 1, for versions such as 2.1.0. A prefix such as `v` is skipped. A
+ * pre-release such as 2.1.0-beta.1 is older than 2.1.0. A text with no
+ * version in it counts as older than any version.
+ */
+export function compareVersions(a, b) {
+  const parse = (text) => {
+    const match = /(\d+(?:\.\d+)*)(-[\w.]+)?/.exec(text);
+    return match ? { nums: match[1].split('.').map(Number), pre: Boolean(match[2]) } : null;
+  };
+  const pa = parse(a);
+  const pb = parse(b);
+  if (!pa || !pb) return pa ? 1 : pb ? -1 : 0;
+  for (let i = 0; i < Math.max(pa.nums.length, pb.nums.length); i++) {
+    const d = (pa.nums[i] ?? 0) - (pb.nums[i] ?? 0);
+    if (d !== 0) return Math.sign(d);
+  }
+  return pa.pre === pb.pre ? 0 : pa.pre ? -1 : 1;
+}
+
+/** Whether `claude plugin list` shows a plugin as enabled. */
+export function pluginEnabled(list, plugin) {
+  const blocks = list.split(/\n(?=\s*❯ )/);
+  const block = blocks.find((b) => new RegExp(`❯ ${plugin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\n`).test(`${b}\n`));
+  return block ? /Status:.*enabled/.test(block) && !/Status:.*disabled/.test(block) : false;
+}
+
+function listFiles(root, base = root) {
+  const out = [];
+  for (const name of readdirSync(root)) {
+    const path = join(root, name);
+    if (isDir(path)) out.push(...listFiles(path, base));
+    else out.push(relative(base, path));
+  }
+  return out.sort();
+}
+
+/** The machine's tools. Tests pass their own. */
+export function machineEnv() {
+  const which = (cmd) => run('sh', ['-c', `command -v ${cmd}`]);
+  const specChecksBin = which('spec-checks');
+  return {
+    home: homedir(),
+    openspecVersion: run('openspec', ['--version']),
+    backlogVersion: run('backlog', ['--version']),
+    specChecksRoot: specChecksBin ? dirname(dirname(specChecksBin)) : null,
+    plugins: run('claude', ['plugin', 'list']),
+  };
+}
+
+function check(id, state, detail) {
+  return { id, state, detail };
+}
+
+function toolsPart(env) {
+  const checks = [];
+  if (!env.openspecVersion) checks.push(check('openspec-cli', 'missing', `openspec is not on PATH. Install: pnpm add -g @fission-ai/openspec@${OPENSPEC_MIN}`));
+  else if (compareVersions(env.openspecVersion, OPENSPEC_MIN) < 0) checks.push(check('openspec-cli', 'old', `openspec ${env.openspecVersion}, needs ${OPENSPEC_MIN} or later`));
+  else checks.push(check('openspec-cli', 'ok', `openspec ${env.openspecVersion}`));
+
+  if (!env.backlogVersion) checks.push(check('backlog-cli', 'missing', `backlog is not on PATH. Install: npm i -g backlog.md@${BACKLOG_PIN}`));
+  else if (env.backlogVersion !== BACKLOG_PIN) checks.push(check('backlog-cli', 'warn', `backlog ${env.backlogVersion}. The backlog plugin is tested with ${BACKLOG_PIN}.`));
+  else checks.push(check('backlog-cli', 'ok', `backlog ${env.backlogVersion}`));
+
+  checks.push(env.specChecksRoot ? check('spec-checks-cli', 'ok', `spec-checks in ${env.specChecksRoot}`) : check('spec-checks-cli', 'missing', 'spec-checks is not on PATH. Turn on the spec-checks plugin.'));
+
+  for (const plugin of ['backlog@fstack', 'spec-checks@fstack']) {
+    if (env.plugins == null) checks.push(check(`plugin-${plugin}`, 'info', `could not read the plugin list for ${plugin}`));
+    else if (pluginEnabled(env.plugins, plugin)) checks.push(check(`plugin-${plugin}`, 'ok', `${plugin} is enabled`));
+    else if (env.plugins.includes(`❯ ${plugin}`)) checks.push(check(`plugin-${plugin}`, 'missing', `${plugin} is disabled. Enable it with /plugin.`));
+    else checks.push(check(`plugin-${plugin}`, 'missing', `${plugin}. Install: claude plugin install ${plugin} --scope user`));
+  }
+  return checks;
+}
+
+function gitPart(repo) {
+  const checks = [];
+  const branch = run('git', ['branch', '--show-current'], repo);
+  checks.push(check('branch', 'info', `on branch ${branch || '(detached)'}`));
+  const dirty = (run('git', ['status', '--porcelain'], repo) ?? '').split('\n').filter(Boolean).length;
+  checks.push(dirty === 0 ? check('clean', 'ok', 'the tree is clean') : check('clean', 'warn', `${dirty} changed or untracked files. Commit or stash them before an update.`));
+  const base = run('git', ['rev-parse', '--verify', '--quiet', 'origin/main'], repo);
+  checks.push(base ? check('base', 'ok', 'origin/main exists') : check('base', 'info', 'no origin/main. The spec checks and the affected verify compare with it.'));
+  return checks;
+}
+
+/**
+ * The glossary file: the one checks.json names, else GLOSSARY.md when it
+ * exists, else CONTEXT.md when it exists, else GLOSSARY.md.
+ */
+function glossaryOf(repo) {
+  const config = read(join(repo, 'openspec', 'checks.json'));
+  if (config) {
+    try {
+      const named = JSON.parse(config).glossary;
+      if (typeof named === 'string') return named;
+    } catch {
+      // A broken checks.json shows in the spec-checks part.
+    }
+  }
+  if (!existsSync(join(repo, 'GLOSSARY.md')) && existsSync(join(repo, 'CONTEXT.md'))) return 'CONTEXT.md';
+  return 'GLOSSARY.md';
+}
+
+function agentFilesPart(repo) {
+  const checks = [];
+  const agents = read(join(repo, 'AGENTS.md'));
+  const claude = read(join(repo, 'CLAUDE.md'));
+  checks.push(agents != null ? check('agents-md', 'ok', 'AGENTS.md') : check('agents-md', 'missing', claude ? 'AGENTS.md. CLAUDE.md holds the instructions instead.' : 'AGENTS.md'));
+  if (claude == null) checks.push(check('claude-md', 'missing', 'CLAUDE.md with the line @AGENTS.md'));
+  else if (/^@AGENTS\.md\s*$/m.test(claude)) checks.push(check('claude-md', 'ok', 'CLAUDE.md imports @AGENTS.md'));
+  else checks.push(check('claude-md', 'differs', 'CLAUDE.md does not import @AGENTS.md'));
+
+  const glossary = glossaryOf(repo);
+  const named = glossary !== 'GLOSSARY.md' && glossary !== 'CONTEXT.md';
+  if (glossary === 'CONTEXT.md') checks.push(check('glossary', 'differs', 'CONTEXT.md holds the domain words. The practice names the file GLOSSARY.md, or names another file in openspec/checks.json.'));
+  else if (existsSync(join(repo, glossary))) checks.push(check('glossary', 'ok', named ? `${glossary}, named in openspec/checks.json` : glossary));
+  else checks.push(check('glossary', 'missing', glossary));
+
+  const text = `${agents ?? ''}\n${claude ?? ''}`;
+  for (const rule of AGENT_RULES) {
+    checks.push(rule.test.test(text) ? check(rule.id, 'ok', `rule: ${rule.what}`) : check(rule.id, 'missing', `rule: ${rule.what}`));
+  }
+  const words = new RegExp(glossary.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  checks.push(words.test(text) ? check('rule-words', 'ok', `rule: the words in ${glossary} are binding`) : check('rule-words', 'missing', `rule: the words in ${glossary} are binding`));
+  return checks;
+}
+
+function gitignorePart(repo) {
+  const ignored = (path) => spawnSync('git', ['check-ignore', '-q', '--no-index', path], { cwd: repo }).status === 0;
+  const checks = [];
+  checks.push(ignored('.claude/worktrees/x') ? check('worktrees-ignored', 'ok', 'git ignores .claude/worktrees/') : check('worktrees-ignored', 'missing', 'git does not ignore .claude/worktrees/'));
+  checks.push(ignored('e2e/coverage/not-yet.txt') ? check('coverage-tracked', 'missing', 'git ignores e2e/coverage/, where the coverage map lives. Add !/e2e/coverage/.') : check('coverage-tracked', 'ok', 'git tracks e2e/coverage/'));
+  checks.push(ignored('.env') ? check('env-ignored', 'ok', 'git ignores .env') : check('env-ignored', 'missing', 'git does not ignore .env'));
+  return checks;
+}
+
+/**
+ * The OpenSpec version that wrote a folder of skills: 1.x versions, '2.x', or
+ * none. A link is skipped: OpenSpec 2.x links .claude/skills to .agents/skills,
+ * and the audit reads the skills there.
+ */
+function skillVersions(folder) {
+  if (!isDir(folder)) return [];
+  const versions = new Set();
+  for (const name of readdirSync(folder)) {
+    if (!name.startsWith('openspec-') || name === 'openspec-migrate') continue;
+    if (lstatSync(join(folder, name)).isSymbolicLink()) continue;
+    const text = read(join(folder, name, 'SKILL.md'));
+    if (text == null) continue;
+    const match = /generatedBy:\s*"?([\d.]+)"?/.exec(text);
+    versions.add(match ? match[1] : existsSync(join(folder, '.openspec-target')) ? '2.x' : 'unmarked');
+  }
+  return [...versions].sort();
+}
+
+function openspecPart(repo, env) {
+  const checks = [];
+  const config = read(join(repo, 'openspec', 'config.yaml'));
+  if (config == null) return [check('openspec', 'missing', 'openspec/config.yaml')];
+  checks.push(check('openspec', 'ok', 'openspec/config.yaml'));
+
+  const versions = [...skillVersions(join(repo, '.claude', 'skills')), ...skillVersions(join(repo, '.agents', 'skills'))];
+  const old = versions.filter((v) => v !== '2.x');
+  const global = existsSync(join(env.home, '.agents', 'skills', 'openspec-propose'));
+  if (old.length > 0) checks.push(check('openspec-skills', 'old', `project skills from OpenSpec ${old.join(', ')}. Run /fstack:openspec-migrate first.`));
+  else if (versions.length > 0) {
+    const scope = /^skillsScope:\s*(\w+)/m.exec(config)?.[1];
+    checks.push(scope === 'project' ? check('openspec-skills', 'ok', 'project skills from OpenSpec 2.x, skillsScope: project') : check('openspec-skills', 'missing', 'project skills from OpenSpec 2.x, but no skillsScope: project in openspec/config.yaml'));
+  } else checks.push(global ? check('openspec-skills', 'ok', 'the global OpenSpec skills') : check('openspec-skills', 'missing', 'no OpenSpec skills, in the project or global'));
+
+  const glossary = glossaryOf(repo);
+  checks.push(config.includes(glossary) ? check('context-glossary', 'ok', `the context names ${glossary}`) : check('context-glossary', 'missing', `the context in openspec/config.yaml does not name ${glossary}`));
+  checks.push(config.includes('spec-checks:practice') ? check('context-practice', 'ok', 'the context names spec-checks:practice') : check('context-practice', 'missing', 'the context in openspec/config.yaml does not name spec-checks:practice'));
+  return checks;
+}
+
+function specChecksPart(repo, env) {
+  const text = read(join(repo, 'openspec', 'checks.json'));
+  if (text == null) return [check('checks-json', 'missing', 'openspec/checks.json, the opt-in')];
+  let config;
+  try {
+    config = JSON.parse(text);
+  } catch {
+    return [check('checks-json', 'warn', 'openspec/checks.json is not valid JSON')];
+  }
+  const checks = [check('checks-json', 'ok', 'openspec/checks.json')];
+  for (const [name, file] of Object.entries(config.baselines ?? {})) {
+    checks.push(existsSync(join(repo, file)) ? check(`baseline-${name}`, 'ok', file) : check(`baseline-${name}`, 'missing', `${file}, the ${name} baseline`));
+  }
+  const vendored = read(join(repo, 'tools', 'spec-checks', 'VERSION'))?.trim();
+  const pluginJson = env.specChecksRoot ? read(join(env.specChecksRoot, '.claude-plugin', 'plugin.json')) : null;
+  let plugin = null;
+  try {
+    plugin = pluginJson ? JSON.parse(pluginJson).version ?? null : null;
+  } catch {
+    // An unreadable plugin.json leaves the version unknown.
+  }
+  if (!vendored) checks.push(check('vendored', 'missing', 'tools/spec-checks/, the vendored CLI'));
+  else if (!plugin) checks.push(check('vendored', 'info', `tools/spec-checks/ is ${vendored}. The plugin version is unknown.`));
+  else if (compareVersions(vendored, plugin) < 0) checks.push(check('vendored', 'old', `tools/spec-checks/ is ${vendored}, the plugin is ${plugin}. Run spec-checks vendor.`));
+  else checks.push(check('vendored', 'ok', `tools/spec-checks/ is ${vendored}`));
+  return checks;
+}
+
+/**
+ * The code of a file without its formatting. Each run of whitespace becomes
+ * one space, and the space next to a bracket or a comma goes. A comma before
+ * a closing bracket goes too. A formatter such as Prettier changes only
+ * these. A space between two words, such as in 'a b', stays, so a change to
+ * it still counts.
+ */
+export function withoutFormatting(text) {
+  return text
+    .replace(/\s+/g, ' ')
+    .replace(/ ?([{}()[\],]) ?/g, '$1')
+    .replace(/,([)\]}])/g, '$1')
+    .trim();
+}
+
+function affectedTestsPart(repo) {
+  const scripts = join(repo, 'scripts');
+  const files = listFiles(AFFECTED_TEMPLATES);
+  if (!existsSync(join(scripts, 'verify.mjs'))) return [check('verify', 'missing', 'scripts/verify.mjs and the other affected-tests scripts')];
+  const checks = [];
+  for (const file of files) {
+    const theirs = read(join(scripts, file));
+    if (theirs == null) checks.push(check(`file-${file}`, 'missing', `scripts/${file}`));
+    else if (theirs === read(join(AFFECTED_TEMPLATES, file))) checks.push(check(`file-${file}`, 'ok', `scripts/${file} is the template`));
+    else if (withoutFormatting(theirs) === withoutFormatting(read(join(AFFECTED_TEMPLATES, file)))) checks.push(check(`file-${file}`, 'ok', `scripts/${file} is the template, formatted`));
+    else if (EDITED_BY_DESIGN.has(file)) checks.push(check(`file-${file}`, 'differs', `scripts/${file} differs from the template. The project edits CONFIG or the layout there. Compare the rest by hand.`));
+    else checks.push(check(`file-${file}`, 'old', `scripts/${file} differs from the template. It is an older or an edited copy.`));
+  }
+  const verify = read(join(scripts, 'verify.mjs'));
+  checks.push(verify.includes('--list') ? check('list', 'ok', 'verify.mjs has --list') : check('list', 'old', 'verify.mjs has no --list, so the affected verify has no gate'));
+  return checks;
+}
+
+/** The items of the definition_of_done list in backlog/config.yml, or null when it has none. */
+export function definitionOfDone(config) {
+  const lines = config.split('\n');
+  const start = lines.findIndex((line) => /^definition_of_done:/.test(line));
+  if (start < 0) return null;
+  const inline = /^definition_of_done:\s*\[(.*)\]\s*$/.exec(lines[start]);
+  if (inline) return inline[1].split(',').map((item) => item.trim()).filter(Boolean);
+  const items = [];
+  for (const line of lines.slice(start + 1)) {
+    const item = /^\s*-\s+(.*)$/.exec(line);
+    if (item) items.push(item[1]);
+    else if (line.trim() !== '' && !/^\s*#/.test(line)) break;
+  }
+  return items;
+}
+
+function backlogPart(repo) {
+  const config = read(join(repo, 'backlog', 'config.yml'));
+  if (config == null) return [check('backlog', 'missing', 'backlog/config.yml')];
+  const checks = [check('backlog', 'ok', 'backlog/config.yml')];
+  const items = definitionOfDone(config);
+  if (items == null) checks.push(check('definition-of-done', 'missing', 'no definition_of_done list'));
+  else if (items.some((item) => item.includes('--affected'))) checks.push(check('definition-of-done', 'ok', 'the Definition of Done names the affected verify'));
+  else checks.push(check('definition-of-done', 'missing', 'the definition_of_done list does not name the affected verify'));
+  checks.push(/^remote_operations:\s*false/m.test(config) ? check('local-only', 'ok', 'remote_operations: false') : check('local-only', 'missing', 'remote_operations is not false, so backlog commands fetch'));
+  return checks;
+}
+
+function stackPart(repo) {
+  const pkg = read(join(repo, 'package.json'));
+  if (pkg == null) return [check('package-json', 'info', 'no package.json at the root')];
+  let json = {};
+  try {
+    json = JSON.parse(pkg);
+  } catch {
+    return [check('package-json', 'info', 'package.json is not valid JSON')];
+  }
+  const deps = { ...json.dependencies, ...json.devDependencies };
+  const has = (...names) => names.some((name) => existsSync(join(repo, name)));
+  return [
+    check('pnpm', 'info', has('pnpm-lock.yaml') || /^pnpm@/.test(json.packageManager ?? '') ? 'pnpm: yes' : 'pnpm: no'),
+    check('turbo', 'info', has('turbo.json') ? 'turbo: yes' : 'turbo: no'),
+    check('typescript', 'info', `TypeScript: ${deps.typescript ?? 'no'}`),
+    check('eslint', 'info', has('eslint.config.js', 'eslint.config.mjs', 'eslint.config.ts') || deps.eslint ? 'ESLint: yes' : 'ESLint: no'),
+    check('prettier', 'info', has('.prettierrc', '.prettierrc.json', 'prettier.config.js', 'prettier.config.mjs') || deps.prettier ? 'Prettier: yes' : 'Prettier: no'),
+    check('verify-script', 'info', json.scripts?.verify ? `package.json verify: ${json.scripts.verify}` : 'package.json has no verify script'),
+  ];
+}
+
+export const PARTS = [
+  { name: 'tools', title: 'Tools on this machine' },
+  { name: 'git', title: 'Git' },
+  { name: 'agent-files', title: 'Agent files' },
+  { name: 'gitignore', title: 'Ignored files' },
+  { name: 'openspec', title: 'OpenSpec' },
+  { name: 'spec-checks', title: 'Spec checks' },
+  { name: 'affected-tests', title: 'Affected tests' },
+  { name: 'backlog', title: 'Backlog.md' },
+  { name: 'stack', title: 'Stack (report only)' },
+];
+
+const GAPS = new Set(['missing', 'old', 'differs']);
+
+/** The audit of one repo. `env` comes from machineEnv(), or from a test. */
+export function audit(repo, env) {
+  if (run('git', ['rev-parse', '--is-inside-work-tree'], repo) !== 'true') {
+    return { repo, git: false, parts: [] };
+  }
+  const build = {
+    tools: () => toolsPart(env),
+    git: () => gitPart(repo),
+    'agent-files': () => agentFilesPart(repo),
+    gitignore: () => gitignorePart(repo),
+    openspec: () => openspecPart(repo, env),
+    'spec-checks': () => specChecksPart(repo, env),
+    'affected-tests': () => affectedTestsPart(repo),
+    backlog: () => backlogPart(repo),
+    stack: () => stackPart(repo),
+  };
+  const parts = PARTS.map(({ name, title }) => {
+    const checks = build[name]();
+    return { name, title, checks, gaps: checks.filter((c) => GAPS.has(c.state)).length };
+  });
+  return { repo, git: true, parts };
+}
+
+export function format(result) {
+  if (!result.git) return `${result.repo} is not a git repo. Run git init first.\n`;
+  const lines = [`fstack audit of ${result.repo}`, ''];
+  for (const part of result.parts) {
+    lines.push(part.title);
+    for (const c of part.checks) lines.push(`  ${c.state.padEnd(8)} ${c.detail}`);
+    lines.push('');
+  }
+  const toAdopt = result.parts.filter((p) => p.gaps > 0 && p.name !== 'tools' && p.name !== 'stack').map((p) => p.name);
+  lines.push(toAdopt.length ? `Parts with gaps: ${toAdopt.join(', ')}` : 'No gaps. The repo follows the fstack practice.');
+  return `${lines.join('\n')}\n`;
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const args = process.argv.slice(2);
+  const repo = resolve(args.find((a) => !a.startsWith('--')) ?? '.');
+  const result = audit(repo, machineEnv());
+  process.stdout.write(args.includes('--json') ? `${JSON.stringify(result, null, 2)}\n` : format(result));
+  if (!result.git) process.exitCode = 1;
+}

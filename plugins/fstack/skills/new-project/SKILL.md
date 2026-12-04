@@ -26,6 +26,8 @@ The result:
   .agents/skills/, .claude/skills/   OpenSpec skills, only while no global skills exist
 ```
 
+For a repo that already has files, use the skill `update-project` instead. It adopts the same practice in an existing repo. A change to this skill's templates or steps also changes `update-project`, so the two stay in step.
+
 ## Steps
 
 Follow the steps in order. Stop at a failed step and report it.

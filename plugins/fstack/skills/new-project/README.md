@@ -20,3 +20,7 @@ Then it makes a git repo on `main` with these parts:
 It runs the checks, makes the first commit and offers to create a private
 GitHub repository. App code and the stack are left to the first OpenSpec
 change, which also fills in the test commands.
+
+For a repo that already has code, use
+[update-project](../update-project/README.md). It audits the repo against the
+same practice and adopts the parts you pick.
