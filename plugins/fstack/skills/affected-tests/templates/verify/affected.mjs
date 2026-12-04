@@ -4,7 +4,11 @@
  * this skips still runs before anything ships.
  *
  * Edit the layout below to match the repository. affected.test.mjs holds the
- * map in EXTRA_TESTS to what the tests read.
+ * map in EXTRA_TESTS to what the tests read. Keep the rest, and keep the next
+ * line: the fstack audit reads it to tell this copy from an older one. The
+ * line is a hash of the template's code, without its comments. When you merge
+ * in a newer template, take its line too.
+ * fstack template 6986e883d951
  */
 
 /**

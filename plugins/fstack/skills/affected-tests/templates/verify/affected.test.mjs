@@ -6,7 +6,11 @@
  * repository with the template's PACKAGE and SCRIPTS_DIR. They pass `null` or
  * the sample projects for PROJECTS, so they pass whatever PROJECTS says. Change
  * them when you change PACKAGE or SCRIPTS_DIR. The last group reads this
- * repository.
+ * repository. Keep each test, and keep the next line: the fstack audit reads
+ * it to tell this copy from an older one. The line is a hash of the
+ * template's code, without its comments. When you merge in a newer template,
+ * take its line too.
+ * fstack template 2808d15f17a5
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';

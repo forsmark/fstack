@@ -31,9 +31,6 @@ export const AFFECTED_TEMPLATES = join(SKILLS, 'affected-tests', 'templates');
 export const OPENSPEC_MIN = '2.1.0';
 export const BACKLOG_PIN = '1.57.4';
 
-/** The affected-tests files a project edits by design: CONFIG, the layout and the sample tests. */
-const EDITED_BY_DESIGN = new Set(['verify.mjs', 'verify/affected.mjs', 'verify/affected.test.mjs']);
-
 /** The rules AGENTS.md carries, each found by a phrase that the template holds. */
 const AGENT_RULES = [
   { id: 'rule-openspec', what: 'a change to behavior goes through OpenSpec', test: /goes through OpenSpec|OpenSpec change/ },
@@ -339,9 +336,10 @@ export function withoutFormatting(text) {
 
 /**
  * The line that names the version of a template that a project edits for its
- * layout, such as the end-to-end test in verify/record.test.mjs. A copy keeps
- * the line when it changes the layout, and takes the template's line when it
- * merges a newer template.
+ * layout: CONFIG in verify.mjs, the layout in verify/affected.mjs, and the
+ * tests that follow them in verify/affected.test.mjs and verify/record.test.mjs.
+ * A copy keeps the line when it changes the layout, and takes the template's
+ * line when it merges a newer template.
  */
 const FINGERPRINT = /^[ \t]*(?:\*|\/\/)[ \t]*fstack template ([0-9a-f]{12})\b/m;
 
@@ -372,6 +370,29 @@ export function testTitles(text) {
   return [...withoutComments(text).matchAll(/\b(?:describe|it|test)\(\s*(['"`])((?:\\.|(?!\1).)*)\1/g)].map((m) => m[2]);
 }
 
+/**
+ * The names that a module declares at the top level, exported or not, and the
+ * names that it imports from a module of its own, such as './affected.mjs'. A
+ * project's settings change values, not these names.
+ */
+export function moduleNames(text) {
+  const code = withoutComments(text);
+  const declared = [...code.matchAll(/^(?:export[ \t]+)?(?:async[ \t]+)?(?:function\*?|const|let|var|class)[ \t]+([A-Za-z_$][\w$]*)/gm)].map((m) => m[1]);
+  const imported = [...withoutFormatting(code).matchAll(/\bimport ?\{([^}]*)\} ?from ?(['"])\.{1,2}\/(?:(?!\2).)*\2/g)].flatMap((m) =>
+    m[1].split(',').map((name) => name.trim().split(/\s+as\s+/)[0]).filter(Boolean),
+  );
+  return [...new Set([...declared, ...imported])];
+}
+
+/**
+ * What a copy of a template with an fstack template line must hold beside the
+ * line: each test title of a test file, each name of a module. A copy that
+ * names the line but lacks one is older than it says, or edited past the layout.
+ */
+function contentOf(file) {
+  return file.endsWith('.test.mjs') ? { what: 'tests', of: testTitles } : { what: 'names', of: moduleNames };
+}
+
 /** The state of the repo's copy of one affected-tests template. */
 function templateCheck(file, theirs, template) {
   const id = `file-${file}`;
@@ -386,12 +407,12 @@ function templateCheck(file, theirs, template) {
       const from = named ? `follows template ${named}` : 'has no fstack template line';
       return check(id, 'old', `scripts/${file} is an older copy: it ${from}, and the template is ${version}.`);
     }
-    const held = new Set(testTitles(theirs));
-    const lacks = testTitles(template).filter((title) => !held.has(title));
-    if (lacks.length > 0) return check(id, 'old', `scripts/${file} names template ${version} but lacks its tests ${lacks.map((t) => `'${t}'`).join(', ')}. It is an older or an edited copy.`);
+    const content = contentOf(file);
+    const held = new Set(content.of(theirs));
+    const lacks = content.of(template).filter((item) => !held.has(item));
+    if (lacks.length > 0) return check(id, 'old', `scripts/${file} names template ${version} but lacks its ${content.what} ${lacks.map((t) => `'${t}'`).join(', ')}. It is an older or an edited copy.`);
     return check(id, 'ok', `scripts/${file} follows template ${version}, with the project's layout`);
   }
-  if (EDITED_BY_DESIGN.has(file)) return check(id, 'differs', `scripts/${file} differs from the template. The project edits CONFIG or the layout there. Compare the rest by hand.`);
   return check(id, 'old', `scripts/${file} differs from the template. It is an older or an edited copy.`);
 }
 

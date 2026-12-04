@@ -21,6 +21,12 @@
  *
  * A run that passes on a clean tree leaves a record, so a later merge step can
  * skip its own run. See verify/record.mjs.
+ *
+ * A project edits CONFIG. Keep the rest, and keep the next line: the fstack
+ * audit reads it to tell this copy from an older one. The line is a hash of
+ * the template's code, without its comments. When you merge in a newer
+ * template, take its line too.
+ * fstack template a7812667e98a
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
