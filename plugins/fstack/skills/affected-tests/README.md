@@ -18,8 +18,11 @@ layout in `verify/affected.mjs`, and the tests that follow them in
 `verify/affected.test.mjs` and `verify/record.test.mjs`. So the
 update-project audit compares those files by their `fstack template` line,
 and checks that a copy holds the template's test titles, or for a module the
-names it declares at the top level and imports from its own modules. A change
-to a template's code also changes its line, and a change to a comment on a
-line of its own does not. A comment after code on the same line counts as
-code. The test of the audit, `update-project/scripts/audit.test.mjs`, fails
-until the line changes, and names the new line.
+names it declares at the top level and imports from its own modules. For
+`verify.mjs` and `verify/affected.mjs` it reads only the line and the names,
+not the bodies of the functions, so a merge that takes a new line takes the
+whole code of the new template. A change to a template's code also changes its
+line, and a change to a comment on a line of its own does not. A comment with
+code before or after it on the same line counts as code. The test of the
+audit, `update-project/scripts/audit.test.mjs`, fails until the line changes,
+and names the new line.

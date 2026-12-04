@@ -319,15 +319,121 @@ function specChecksPart(repo, env) {
   return checks;
 }
 
+const WORD = /[\w$]/;
+
+/** The words after which a slash starts a regular expression, not a division. */
+const BEFORE_REGEX = new Set(['return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void', 'throw', 'case', 'do', 'else', 'yield', 'await']);
+
+/**
+ * The tokens of JavaScript code, each as { type, text, start, end, depth }.
+ * The type is comment, string, template (a piece of a template literal, up to
+ * an interpolation or the closing backtick), regex, word or punct (one
+ * character). `depth` counts the brackets around the token, so a word at depth
+ * 0 is at the top level. It reads as much of the language as the audit needs.
+ */
+export function tokens(text) {
+  const out = [];
+  const n = text.length;
+  // The depth inside each open ${ of a template literal.
+  const interpolations = [];
+  let depth = 0;
+  let i = 0;
+  const push = (type, end) => {
+    out.push({ type, text: text.slice(i, end), start: i, end, depth });
+    i = end;
+  };
+  // A template piece from i, which is at the backtick or at the } that closes an interpolation.
+  const template = () => {
+    let j = i + 1;
+    while (j < n && text[j] !== '`' && !(text[j] === '$' && text[j + 1] === '{')) j += text[j] === '\\' ? 2 : 1;
+    if (j < n && text[j] === '$') {
+      push('template', j + 2);
+      interpolations.push(++depth);
+    } else push('template', Math.min(j + 1, n));
+  };
+  const regexMayStart = () => {
+    const last = out.findLast((t) => t.type !== 'comment');
+    if (!last) return true;
+    if (last.type === 'punct') return !')]}'.includes(last.text);
+    return last.type === 'word' && BEFORE_REGEX.has(last.text);
+  };
+  while (i < n) {
+    const c = text[i];
+    if (/\s/.test(c)) i++;
+    else if (c === '/' && text[i + 1] === '/') push('comment', text.indexOf('\n', i) < 0 ? n : text.indexOf('\n', i));
+    else if (c === '/' && text[i + 1] === '*') push('comment', text.indexOf('*/', i + 2) < 0 ? n : text.indexOf('*/', i + 2) + 2);
+    else if (c === "'" || c === '"') {
+      let j = i + 1;
+      while (j < n && text[j] !== c && text[j] !== '\n') j += text[j] === '\\' ? 2 : 1;
+      push('string', Math.min(j + 1, n));
+    } else if (c === '`') template();
+    else if (c === '}' && interpolations.at(-1) === depth) {
+      interpolations.pop();
+      depth--;
+      template();
+    } else if (c === '/' && regexMayStart() && regexEnd(text, i) > i) push('regex', regexEnd(text, i));
+    else if (WORD.test(c)) {
+      let j = i + 1;
+      while (j < n && WORD.test(text[j])) j++;
+      push('word', j);
+    } else if ('([{'.includes(c)) {
+      push('punct', i + 1);
+      depth++;
+    } else if (')]}'.includes(c)) {
+      depth = Math.max(0, depth - 1);
+      push('punct', i + 1);
+    } else push('punct', i + 1);
+  }
+  return out;
+}
+
+/** The end of the regular expression that starts at `start`, or -1 when none ends on its line. */
+function regexEnd(text, start) {
+  let inClass = false;
+  for (let j = start + 1; j < text.length && text[j] !== '\n'; j++) {
+    if (text[j] === '\\') j++;
+    else if (text[j] === '[') inClass = true;
+    else if (text[j] === ']') inClass = false;
+    else if (text[j] === '/' && !inClass) {
+      let end = j + 1;
+      while (end < text.length && /\w/.test(text[end])) end++;
+      return end;
+    }
+  }
+  return -1;
+}
+
 /**
  * The code of a file without its formatting. Each run of whitespace becomes
  * one space, and the space next to a bracket or a comma goes. A comma before
- * a closing bracket goes too. A formatter such as Prettier changes only
- * these. A space between two words, such as in 'a b', stays, so a change to
- * it still counts.
+ * a closing bracket goes too. A string in double quotes with no quote in it
+ * reads as the same string in single quotes, and `return (a);` reads as
+ * `return a;`. A formatter such as Prettier changes only these. A space
+ * between two words, such as in 'a b', stays, so a change to it still counts.
  */
 export function withoutFormatting(text) {
-  return text
+  const all = tokens(text);
+  const edits = [];
+  all.forEach((t, k) => {
+    if (t.type === 'string' && t.text.length > 1 && t.text.startsWith('"') && t.text.endsWith('"') && !/['"]/.test(t.text.slice(1, -1))) {
+      edits.push({ start: t.start, end: t.end, text: `'${t.text.slice(1, -1)}'` });
+    }
+    if (t.type === 'word' && t.text === 'return' && all[k + 1]?.text === '(') {
+      const open = all[k + 1];
+      const close = all.findIndex((c, j) => j > k + 1 && c.depth === open.depth && c.type === 'punct');
+      if (all[close]?.text === ')' && [';', '}', undefined].includes(all[close + 1]?.text)) {
+        // The space inside the parentheses goes with them.
+        edits.push({ start: open.start, end: all[k + 2].start, text: ' ' }, { start: all[close - 1].end, end: all[close].end, text: '' });
+      }
+    }
+  });
+  let code = '';
+  let at = 0;
+  for (const edit of edits.sort((x, y) => x.start - y.start)) {
+    code += text.slice(at, edit.start) + edit.text;
+    at = edit.end;
+  }
+  return `${code}${text.slice(at)}`
     .replace(/\s+/g, ' ')
     .replace(/ ?([{}()[\],]) ?/g, '$1')
     .replace(/,([)\]}])/g, '$1')
@@ -349,11 +455,23 @@ export function fingerprintIn(text) {
 }
 
 /**
- * A file without the comments that fill whole lines: each block that starts a
- * line and each line that starts with //. A comment after code stays.
+ * A file without the comments that fill whole lines: each comment with only
+ * whitespace before it and after it on its lines. A comment after code, or
+ * before code on the same line, stays.
  */
 export function withoutComments(text) {
-  return text.replace(/^[ \t]*\/\*[\s\S]*?\*\/[ \t]*$/gm, '').replace(/^[ \t]*\/\/.*$/gm, '');
+  let out = '';
+  let at = 0;
+  for (const t of tokens(text)) {
+    if (t.type !== 'comment') continue;
+    const lineEnd = text.indexOf('\n', t.end);
+    const before = text.slice(text.lastIndexOf('\n', t.start - 1) + 1, t.start);
+    const after = text.slice(t.end, lineEnd < 0 ? text.length : lineEnd);
+    if (before.trim() || after.trim()) continue;
+    out += text.slice(at, t.start);
+    at = t.end;
+  }
+  return out + text.slice(at);
 }
 
 /**
@@ -365,9 +483,28 @@ export function fingerprint(text) {
   return createHash('sha256').update(withoutFormatting(withoutComments(text))).digest('hex').slice(0, 12);
 }
 
-/** The titles of the describe, it and test calls of a test file. */
+/**
+ * The titles of the describe, it and test calls of a test file, also of
+ * it.skip, test.todo, describe.only and the like. A title is the text between
+ * its quotes, as written.
+ */
 export function testTitles(text) {
-  return [...withoutComments(text).matchAll(/\b(?:describe|it|test)\(\s*(['"`])((?:\\.|(?!\1).)*)\1/g)].map((m) => m[2]);
+  const all = tokens(text).filter((t) => t.type !== 'comment');
+  const titles = [];
+  for (let k = 0; k < all.length; k++) {
+    if (all[k].type !== 'word' || !['describe', 'it', 'test'].includes(all[k].text) || all[k - 1]?.text === '.') continue;
+    let j = k + 1;
+    while (all[j]?.text === '.' && ['skip', 'only', 'todo'].includes(all[j + 1]?.text)) j += 2;
+    if (all[j]?.text !== '(') continue;
+    const first = all[j + 1];
+    if (first?.type === 'string') titles.push(first.text.slice(1, -1));
+    else if (first?.type === 'template' && first.text.startsWith('`')) {
+      // A template literal ends at the first piece that closes with a backtick.
+      const last = first.text.length > 1 && first.text.endsWith('`') ? first : all.slice(j + 2).find((t) => t.type === 'template' && t.text.endsWith('`'));
+      if (last) titles.push(text.slice(first.start + 1, last.end - 1));
+    }
+  }
+  return titles;
 }
 
 /**
@@ -376,12 +513,26 @@ export function testTitles(text) {
  * project's settings change values, not these names.
  */
 export function moduleNames(text) {
-  const code = withoutComments(text);
-  const declared = [...code.matchAll(/^(?:export[ \t]+)?(?:async[ \t]+)?(?:function\*?|const|let|var|class)[ \t]+([A-Za-z_$][\w$]*)/gm)].map((m) => m[1]);
-  const imported = [...withoutFormatting(code).matchAll(/\bimport ?\{([^}]*)\} ?from ?(['"])\.{1,2}\/(?:(?!\2).)*\2/g)].flatMap((m) =>
-    m[1].split(',').map((name) => name.trim().split(/\s+as\s+/)[0]).filter(Boolean),
-  );
-  return [...new Set([...declared, ...imported])];
+  const all = tokens(text).filter((t) => t.type !== 'comment');
+  const names = new Set();
+  for (let k = 0; k < all.length; k++) {
+    const t = all[k];
+    if (t.type !== 'word' || t.depth !== 0 || all[k - 1]?.text === '.') continue;
+    if (['function', 'const', 'let', 'var', 'class'].includes(t.text)) {
+      const name = all[k + 1]?.text === '*' ? all[k + 2] : all[k + 1];
+      if (name?.type === 'word') names.add(name.text);
+    } else if (t.text === 'import' && !['(', '.'].includes(all[k + 1]?.text)) {
+      // import d, { a, b as c } from './x.mjs': d, a and b. A name after `as` is local.
+      const found = [];
+      let j = k + 1;
+      for (; j < all.length && all[j].type !== 'string' && all[j].text !== 'from'; j++) {
+        if (all[j].type === 'word' && all[j].text !== 'as' && all[j - 1].text !== 'as') found.push(all[j].text);
+      }
+      const source = all[j]?.text === 'from' ? all[j + 1] : null;
+      if (source?.type === 'string' && /^['"]\.\.?\//.test(source.text)) for (const name of found) names.add(name);
+    }
+  }
+  return [...names];
 }
 
 /**
@@ -411,7 +562,7 @@ function templateCheck(file, theirs, template) {
     const held = new Set(content.of(theirs));
     const lacks = content.of(template).filter((item) => !held.has(item));
     if (lacks.length > 0) return check(id, 'old', `scripts/${file} names template ${version} but lacks its ${content.what} ${lacks.map((t) => `'${t}'`).join(', ')}. It is an older or an edited copy.`);
-    return check(id, 'ok', `scripts/${file} follows template ${version}, with the project's layout`);
+    return check(id, 'ok', `scripts/${file} follows template ${version}, with the project's edits`);
   }
   return check(id, 'old', `scripts/${file} differs from the template. It is an older or an edited copy.`);
 }

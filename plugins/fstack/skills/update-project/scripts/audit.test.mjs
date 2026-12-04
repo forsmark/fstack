@@ -4,7 +4,7 @@ import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, syml
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { AFFECTED_TEMPLATES, NEW_PROJECT_TEMPLATES, audit, compareVersions, definitionOfDone, fingerprint, fingerprintIn, format, mergeStyle, moduleNames, pluginEnabled, withoutFormatting } from './audit.mjs';
+import { AFFECTED_TEMPLATES, NEW_PROJECT_TEMPLATES, audit, compareVersions, definitionOfDone, fingerprint, fingerprintIn, format, mergeStyle, moduleNames, pluginEnabled, testTitles, withoutComments, withoutFormatting } from './audit.mjs';
 
 const scratch = mkdtempSync(join(tmpdir(), 'update-project-'));
 after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -97,6 +97,47 @@ test('a script that differs only in formatting is the template', () => {
   const file = join(dir, 'scripts/heavy-lock.mjs');
   writeFileSync(file, readFileSync(file, 'utf8').replace(/\n/g, '\n\n'));
   assert.equal(states(audit(dir, env()), 'affected-tests')['file-heavy-lock.mjs'], 'ok');
+});
+
+test('the quotes of a string and the parentheses of a return are formatting', () => {
+  assert.equal(withoutFormatting('f("a", "\\n")'), withoutFormatting("f('a', '\\n')"));
+  assert.notEqual(withoutFormatting('f("a b")'), withoutFormatting("f('ab')"));
+  // A string with a quote in it keeps its form.
+  assert.notEqual(withoutFormatting(`f("it's")`), withoutFormatting(`f('it\\'s')`));
+  // Quotes in a comment are no string.
+  assert.notEqual(withoutFormatting('// say "a"'), withoutFormatting("// say 'a'"));
+  assert.equal(withoutFormatting('return (\n  a |\n  b\n);'), withoutFormatting('return a | b;'));
+  assert.equal(withoutFormatting('{ return (a) }'), withoutFormatting('{ return a }'));
+  assert.notEqual(withoutFormatting('return (a) + b;'), withoutFormatting('return a + b;'));
+});
+
+/**
+ * A copy as Prettier's defaults write it: each string without a quote in it
+ * in double quotes, and a long return in parentheses on lines of its own.
+ */
+function prettierStyle(text) {
+  return text
+    .split('\n')
+    .map((line) => (/^\s*(?:\*|\/\/|\/\*)/.test(line) ? line : line.replace(/'((?:[^'"\\\n]|\\[^'"\n])*)'/g, '"$1"')))
+    .join('\n')
+    .replace(/^( *)return ([^;\n]{30,});$/gm, '$1return (\n$1  $2\n$1);');
+}
+
+test('a copy formatted by Prettier is the template', () => {
+  const dir = fullRepo();
+  projectsLayout(dir);
+  for (const file of ['heavy-lock.mjs', 'verify/affected.mjs']) {
+    edit(dir, `scripts/${file}`, (text) => {
+      const pretty = prettierStyle(text);
+      assert.match(pretty, /^export const \w+ = "|^import .* from "/m, file);
+      assert.match(pretty, /return \(\n/, file);
+      return pretty;
+    });
+  }
+  const result = audit(dir, env());
+  assert.equal(affectedCheck(result, 'file-heavy-lock.mjs').detail, 'scripts/heavy-lock.mjs is the template, formatted');
+  assert.equal(affectedCheck(result, 'file-verify/affected.mjs').state, 'ok');
+  assert.match(format(result), /No gaps/);
 });
 
 test('the merge style is read from the agent files', () => {
@@ -289,7 +330,7 @@ test('a record.test.mjs changed only for the layout is not old', () => {
   const result = audit(dir, env());
   const check = result.parts.find((p) => p.name === 'affected-tests').checks.find((c) => c.id === 'file-verify/record.test.mjs');
   assert.equal(check.state, 'ok');
-  assert.match(check.detail, /with the project's layout/);
+  assert.match(check.detail, /with the project's edits/);
   assert.match(format(result), /No gaps/);
 });
 
@@ -347,6 +388,34 @@ test('the names of a module are its top-level declarations and its own imports',
   assert.deepEqual(moduleNames(text).sort(), ['A', 'B', 'C', 'a', 'b', 'd', 'f', 'g'].sort());
 });
 
+test('a comment before code on its line is code, and the names after it count', () => {
+  const text = "/* layout */ export const NO_TESTS = [\n  'docs/',\n];\n\n/** Doc. */\nexport const B = 1;\n";
+  assert.match(withoutComments(text), /export const NO_TESTS = \[\n {2}'docs\/',\n\];/);
+  assert.doesNotMatch(withoutComments(text), /Doc\./);
+  assert.deepEqual(moduleNames(text), ['NO_TESTS', 'B']);
+});
+
+test('a top-level name counts after an indent or a comment, and a nested one does not', () => {
+  const text = ['  export const X = 1;', '/* c */ function f() {', '  const inner = 1;', '}', 'for (const y of []) {}'].join('\n');
+  assert.deepEqual(moduleNames(text), ['X', 'f']);
+});
+
+test('each name of an import from an own module counts', () => {
+  assert.deepEqual(moduleNames("import d, { a } from './x.mjs';"), ['d', 'a']);
+  assert.deepEqual(moduleNames("import {\n  a, // the first\n  // the rest\n  b,\n} from './x.mjs';"), ['a', 'b']);
+  assert.deepEqual(moduleNames("import d from '../y.mjs';\nimport e, { f } from 'node:path';"), ['d']);
+});
+
+test('strings, template literals and regular expressions hide what looks like a comment or a name', () => {
+  const text = ["const S = '/* no comment';", 'const T = `${ { a: 1 }.a } // no comment`;', 'const R = /\\/\\*[^/]*/g;', 'export const U = 2;', "const V = 'const W = 1';"].join('\n');
+  assert.deepEqual(moduleNames(text), ['S', 'T', 'R', 'U', 'V']);
+  assert.equal(withoutComments(text), text);
+});
+
+test('a test title counts also in it.skip, test.todo and describe.only', () => {
+  assert.deepEqual(testTitles("it.skip('a', () => {});\ntest.todo(\"b\");\ndescribe.only(`c ${x} d`, () => {});\nfoo.it('e');"), ['a', 'b', 'c ${x} d']);
+});
+
 /**
  * The settings of a single package whose Vitest projects run from the root:
  * CONFIG in verify.mjs, the layout in verify/affected.mjs, the sample tests in
@@ -371,17 +440,21 @@ function projectsLayout(dir) {
   edit(dir, 'scripts/verify/record.test.mjs', singlePackage);
 }
 
-test('copies changed only for a single-package layout with test projects have no gap', () => {
+test('copies changed only for a single-package layout with test projects show no gap', () => {
   const dir = fullRepo();
   projectsLayout(dir);
   const result = audit(dir, env());
   for (const file of ['verify.mjs', 'verify/affected.mjs', 'verify/affected.test.mjs', 'verify/record.test.mjs']) {
     const check = affectedCheck(result, `file-${file}`);
     assert.equal(check.state, 'ok', check.detail);
-    assert.match(check.detail, /with the project's layout/);
+    assert.match(check.detail, /with the project's edits/);
   }
   assert.equal(result.parts.find((p) => p.name === 'affected-tests').gaps, 0);
   assert.match(format(result), /No gaps/);
+
+  // A test that the project skips is still the template's test.
+  edit(dir, 'scripts/verify/affected.test.mjs', (text) => text.replace("it('refuses a TESTS_RUN_FROM it does not know'", "it.skip('refuses a TESTS_RUN_FROM it does not know'"));
+  assert.equal(affectedCheck(audit(dir, env()), 'file-verify/affected.test.mjs').state, 'ok');
 });
 
 /** An older copy of each template that a project edits, other than record.test.mjs: one that lacks a name or a test the template has. */
