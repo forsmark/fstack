@@ -211,6 +211,8 @@ test('the fstack template line is a comment line of its own', () => {
   assert.equal(fingerprintIn('// fstack template 0123456789ab\n'), '0123456789ab');
   assert.equal(fingerprintIn("const line = 'fstack template 0123456789ab';\n"), null);
   assert.equal(fingerprintIn(' * fstack template 0123456789abcdef\n'), null);
+  assert.equal(fingerprintIn('fstack template 0123456789ab\n'), null);
+  assert.equal(fingerprintIn('//\nfstack template 0123456789ab\n'), null);
 });
 
 /** A copy of the record.test.mjs template edited for a single-package repo whose testFiltered passes no filters. */

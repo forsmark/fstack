@@ -343,7 +343,7 @@ export function withoutFormatting(text) {
  * the line when it changes the layout, and takes the template's line when it
  * merges a newer template.
  */
-const FINGERPRINT = /^\s*(?:\*|\/\/)?\s*fstack template ([0-9a-f]{12})\b/m;
+const FINGERPRINT = /^[ \t]*(?:\*|\/\/)[ \t]*fstack template ([0-9a-f]{12})\b/m;
 
 /** The fingerprint that a file's line names, or null when it has no such line. */
 export function fingerprintIn(text) {
