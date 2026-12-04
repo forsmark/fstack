@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@worker-6'
 created_date: '2026-12-04T17:58:11Z'
-updated_date: '2026-12-04T19:39:40Z'
+updated_date: '2026-12-04T19:42:14Z'
 labels:
   - affected-tests
 dependencies: []
@@ -45,6 +45,8 @@ AC2: a scratch turbo-style workspace (packages/core, apps/web, apps/api, each wi
 AC3: affected-tests SKILL.md has the section 'Test projects without a package.json' with a PROJECTS example, a Scope rules bullet and step 4 of 'Set up a project'; references/vitest.md has 'Projects without a package.json' with testAll and testFiltered for --project, and Vitest's default project name (test.name, then package.json name, then the folder name, read in resolveProjectName of Vitest 5.1.0). new-project and update-project SKILL.md name PROJECTS; the audit reports a 'projects' line.
 
 AC4: affected.test.mjs has two groups on a sample of projects with no manifests (scope and rules; the guard with manifests null), and a test that a workspace package folder with no package.json gets a guard message instead of a TypeError. record.test.mjs has an end-to-end test that sets PROJECTS in its scratch copy and checks the list and the command. Templates copied into a scratch repo's scripts/: node --test "scripts/**/*.test.mjs" passes 111 of 111 with TESTS_RUN_FROM 'package' and with 'root'. node --test plugins/fstack/skills/update-project/scripts/audit.test.mjs passes 24 of 24. fstack template line is ece158108c0b.
+
+After merging main (TASK-7, no conflicts): the sample-workspace groups in affected.test.mjs pass null for PROJECTS instead of skipping, and the projects end-to-end test in record.test.mjs replaces a PROJECTS list as well as null; fstack template line c5d0de30631e. Checks: templates in a scratch repo pass 112 of 112 with TESTS_RUN_FROM 'package' and with 'root'; audit.test.mjs passes 24 of 24. In a projects-layout scratch repo (Vitest projects client and server, PROJECTS set, TESTS_RUN_FROM 'root'), affected.test.mjs passes 48 of 48 unedited with no skips; after the usual layout edits to the three packages/core end-to-end tests the whole suite passes 112 of 112 with the projects end-to-end test running; the audit reads record.test.mjs as ok; a change to src/shared ran pnpm vitest run --project=client --project=server.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
