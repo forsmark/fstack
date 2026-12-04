@@ -10,7 +10,7 @@ Sources:
 ## `--only-changed [ref]`
 
 ```sh
-npx playwright test --only-changed=origin/main --pass-with-no-tests
+npx playwright test --only-changed=main --pass-with-no-tests
 ```
 
 - It runs the test files that changed between `HEAD` and the ref. Without a ref it covers uncommitted changes.

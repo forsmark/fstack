@@ -9,7 +9,7 @@ Parallel agents that each run the full suite wait on each other and on the machi
 
 ## Terms
 
-- The **base** is the ref that work merges into, such as `origin/main`.
+- The **base** is the ref that work merges into: `main` when branches merge locally, or `origin/main` when they merge through pull requests.
 - The **changes** are the files changed since the merge base with the base: committed, uncommitted and untracked.
 - An **affected verify** is `node scripts/verify.mjs --affected`. It runs the checks and the tests that the changes can reach.
 - The **affected list** is `node scripts/verify.mjs --affected --list`. It prints each changed file, the rule it matched, and the commands that the affected verify starts. It runs nothing and waits for no lock.
@@ -79,7 +79,7 @@ A file that climbs to the repository root can read anything, and the guard canno
    | `heavy-lock.mjs` | The machine-wide lock. |
    | `*.test.mjs` | The tests of the files above. |
 
-3. Edit CONFIG at the top of `verify.mjs`: the base, the test commands, and the lint and typecheck steps at the lines marked `PROJECT:`.
+3. Edit CONFIG at the top of `verify.mjs`: the base, the test commands, and the lint and typecheck steps at the lines marked `PROJECT:`. The template sets the base to `main`, for local merges.
 4. Edit the layout at the top of `verify/affected.mjs`: PACKAGE, SCRIPTS_DIR and NO_TESTS. When you change the layout, change the sample tests in `affected.test.mjs` to match.
 5. Run the tests:
 
@@ -88,15 +88,17 @@ A file that climbs to the repository root can read anything, and the guard canno
    ```
 
    The guard lists each read that lacks an entry. Read each test it names, and add the entry or the READS_THE_WHOLE_REPO line.
-6. Add `"verify": "node scripts/verify.mjs"` to the root `package.json`. Make CI run the full verify. CI needs the history down to the merge base.
+6. Add `"verify": "node scripts/verify.mjs"` to the root `package.json`. When the project has CI, make CI run the full verify. CI needs the history down to the merge base.
 7. Tell the agents. Add lines like these to the project's `AGENTS.md`:
 
    ```markdown
-   - `node scripts/verify.mjs --affected --list` prints each file changed since origin/main, the rule it matched, and the commands that the affected verify starts. It runs nothing. Run it at the end of your work, and put its list in your report. The affected verify refuses to run until this command printed the same list.
-   - `node scripts/verify.mjs --affected` runs the checks and the tests that the changes since origin/main can reach. Run it once, at the end of your work, on a clean tree.
+   - `node scripts/verify.mjs --affected --list` prints each file changed since `main`, the rule it matched, and the commands that the affected verify starts. It runs nothing. Run it at the end of your work, and put its list in your report. The affected verify refuses to run until this command printed the same list.
+   - `node scripts/verify.mjs --affected` runs the checks and the tests that the changes since `main` can reach. Run it once, at the end of your work, on a clean tree.
    - `node scripts/verify.mjs` runs everything. It runs once per batch, before a release.
    - Heavy jobs wait for one machine-wide lock. Start other heavy commands with `node scripts/heavy-lock.mjs <command>`.
    ```
+
+   Name the base that CONFIG sets: write `origin/main` in place of `main` when branches merge through pull requests.
 
 8. A merge script can skip its own verify when `findRecord` from `verify/record.mjs` finds a record. The comment at the top of that file shows how. A merge script that runs the affected verify runs the affected list first, as the gate asks.
 

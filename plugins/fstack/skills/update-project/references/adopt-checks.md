@@ -11,7 +11,7 @@ dirname "$(dirname "$(command -v spec-checks)")"
 ## Steps
 
 1. Copy `templates/openspec/checks.json` to the repo's `openspec/checks.json`. Then edit it with the owner:
-   - `baseRefs`: the branch that pull requests target, as `origin/main`. List a second ref when a release branch comes first.
+   - `baseRefs`: the branch that work merges into. That is `main` when branches merge locally, the default, and `origin/main` when they merge through pull requests. List a second ref when a release branch comes first.
    - `coverage.adapters`: one entry per test runner the repo has, with the folders its tests are in. Remove the runners it lacks.
    - `glossary`: the file with the repo's `**Term**:` lines, or `null` when it has none. Only `claims` reads it.
    - `checks`: remove a check the owner does not want yet.

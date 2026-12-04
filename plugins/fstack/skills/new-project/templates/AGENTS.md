@@ -6,10 +6,10 @@ Stack: {{STACK}}
 
 ## Commands
 
-- `node scripts/verify.mjs --affected --list` prints each file changed since origin/main, the rule it matched, and the commands that the affected verify starts. It runs nothing. Run it at the end of your work, and put its list in your report. The affected verify refuses to run until this command printed the same list.
-- `node scripts/verify.mjs --affected` runs the checks and the tests that the changes since origin/main can reach. Run it once, at the end of your work, on a clean tree.
+- `node scripts/verify.mjs --affected --list` prints each file changed since `main`, the rule it matched, and the commands that the affected verify starts. It runs nothing. Run it at the end of your work, and put its list in your report. The affected verify refuses to run until this command printed the same list.
+- `node scripts/verify.mjs --affected` runs the checks and the tests that the changes since `main` can reach. Run it once, at the end of your work, on a clean tree.
 - `node scripts/verify.mjs` runs everything. It runs before a release.
-- `node tools/spec-checks/bin/spec-checks verify` runs the spec checks. Run it before you archive a change, and after a merge that touched `openspec/`.
+- `node tools/spec-checks/bin/spec-checks verify` runs the spec checks. Run it before you archive a change. Before a branch merges into `main`, merge `main` into the branch, and run it there when either side touched `openspec/`. On `main` itself it compares nothing, because `main` is its own base.
 - Heavy jobs wait for one machine-wide lock. Start other heavy commands with `node scripts/heavy-lock.mjs <command>`.
 
 The first OpenSpec change sets up the stack. It adds the lint, typecheck and test commands to CONFIG in `scripts/verify.mjs`, the test runners to `coverage.adapters` in `openspec/checks.json`, and the commands to this list.
@@ -19,16 +19,24 @@ The first OpenSpec change sets up the stack. It adds the lint, typecheck and tes
 The specs in `openspec/specs/` say what the system does. A change to what a spec says, or new behavior no spec describes, goes through an OpenSpec change: propose, apply, archive. Load the skill `spec-checks:practice` before each step.
 
 - The owner answers both gates: the proposal gate after propose, and the sync question before archive.
-- The base branch is `main`. One change goes in one pull request, from proposal to archive.
+- One change goes on one branch, from proposal to archive.
 - A fix that makes the code do what a spec already says needs no change.
 
 ## Issues
 
 The issues are Backlog.md tasks in `backlog/`. Load the skill `backlog:practice` before you file, take, hand out, finish or archive a task.
 
-- Worktrees go in `.claude/worktrees/`, one for each task branch. Git ignores that folder, and Claude Code makes its own worktrees there too.
-- A tool that scans the tree from the project root, such as a test runner, a linter or a formatter, skips `.claude/worktrees/`. Then it does not run the worktrees' copies of the code.
 - The owner reviews a plan that holds a product, architecture or workflow decision.
+
+## Branches and merges
+
+- The base branch is `main`. Each piece of work gets its own branch, in its own worktree.
+- Worktrees go in `.claude/worktrees/`, one for each branch. Git ignores that folder, and Claude Code makes its own worktrees there too.
+- A tool that scans the tree from the project root, such as a test runner, a linter or a formatter, skips `.claude/worktrees/`. Then it does not run the worktrees' copies of the code.
+- Branches merge locally into `main`, in the main checkout: `git merge --no-ff <branch>`. Then remove the worktree and delete the branch.
+- Push `main` only when the owner asks. This project opens no pull requests.
+
+A project opens pull requests only for a reason, such as a CI pipeline that must pass before a merge. When this project gets one, replace the two lines on the local merge and on push with the rule that branches merge through pull requests. Then set the base to `origin/main` in `CONFIG.base` of `scripts/verify.mjs` and in `baseRefs` of `openspec/checks.json`, and in the commands above.
 
 ## Characters in code
 

@@ -104,7 +104,9 @@ unless the change is small. A larger change also gets the built-in
 `/code-review` at high. After a fix, the verifier checks once more, and only
 the criteria that failed. At the end of an implementation round, Claude
 removes the scratch files, worktrees and merged local branches that the round
-made. It also holds the owner's stack for new projects: pnpm with turbo,
+made. Work goes on a branch in a worktree, and the branch merges locally
+into the base. A pull request opens only for a reason, such as CI. The file
+also holds the owner's stack for new projects: pnpm with turbo,
 TypeScript 6, ESLint and Prettier. A web front end adds React, TanStack
 Router, TanStack Query, Tailwind CSS and Motion. The ketch rules moved to the
 ketch-first plugin.

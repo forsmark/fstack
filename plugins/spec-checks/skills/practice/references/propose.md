@@ -73,4 +73,4 @@ git commit -m "Propose <change>" --trailer "Spec-Gate: <change>"
 
 A commit that corrects the proposal before apply starts carries the same trailer. The newest commit with `Spec-Gate: <change>` is the gate. If no commit has the trailer, the gate is the commit that added the change's proposal.md. When the change has neither, name the gate by hand with `spec-checks gate <change> --gate <commit>`. A trailer names the gate in the commit itself, because a commit hash changes when the branch is rebased.
 
-Done when the reviewer approved the proposal and the gate commit is pushed.
+Done when the reviewer approved the proposal and the gate commit is on the branch. When the project merges through pull requests, push the gate commit too.

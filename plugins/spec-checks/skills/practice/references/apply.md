@@ -20,7 +20,7 @@ The reviewer approved `design.md` at the gate. A design rewritten in place leave
 
 1. Leave the text of `design.md` as it is.
 2. Add the change at the end of `design.md`, under `## Changed during apply`, as a heading `### <date>: <the decision that changed>`, with the reason.
-3. Commit and push. Then stop, and report the change to the reviewer.
+3. Commit. When the project merges through pull requests, push too. Then stop, and report the change to the reviewer.
 
 The reviewer takes the change to the person who made the decision, when it touches one. Otherwise the reviewer answers, and you go on.
 

@@ -41,6 +41,7 @@ const AGENT_RULES = [
   { id: 'rule-issues', what: 'issues go through backlog:practice', test: /backlog:practice/ },
   { id: 'rule-affected', what: 'the affected list and the affected verify', test: /--affected --list/ },
   { id: 'rule-worktrees', what: 'worktrees go in .claude/worktrees/', test: /\.claude\/worktrees/ },
+  // rule-merges is read with namesMerges in agentFilesPart.
   { id: 'rule-characters', what: 'invisible characters are written as braced escapes', test: /braced escape|\\u\{/ },
   // rule-words is built from the glossary file name in agentFilesPart.
 ];
@@ -129,14 +130,68 @@ function toolsPart(env) {
   return checks;
 }
 
+/** The text of AGENTS.md and CLAUDE.md, where the rules live. */
+function agentText(repo) {
+  return `${read(join(repo, 'AGENTS.md')) ?? ''}\n${read(join(repo, 'CLAUDE.md')) ?? ''}`;
+}
+
+/** Up to three words between "merge" and the way it merges. They stop at punctuation and at a negation. */
+const FILL = String.raw`(?: (?!(?:not|never|no)\b)[^\s.,;:!?()]+){0,3}`;
+const LOCAL_MERGE = new RegExp(String.raw`\bmerge[sd]?${FILL} locally\b`, 'gi');
+const PR_MERGE = new RegExp(String.raw`\bmerge[sd]?${FILL} (?:through|via|with|in) (?:a |an |its |their )?(?:GitHub |GitLab )?(?:pull requests?|PRs?|merge requests?)\b`, 'gi');
+/** The sentence of the AGENTS.md template that tells how to move to pull requests. */
+const MOVE_TO_PRS = /with the rule that branches merge through pull requests/gi;
+
+/** Whether the text holds a match of `pattern` that no negation, such as "not" or "never", shortly before negates. */
+function holds(text, pattern) {
+  for (const match of text.matchAll(pattern)) {
+    const before = text.slice(Math.max(0, match.index - 25), match.index);
+    if (!/\b(?:not|never|no|nobody|don't|do not)\b[^.,;:!?\n]*$/i.test(before)) return true;
+  }
+  return false;
+}
+
+/**
+ * How the agent files say branches merge: 'local', 'pr' for pull requests, or
+ * null when they do not say, or say both. A negated phrase, such as "never
+ * merge locally", does not count. Nor does the template's sentence on how to
+ * move to pull requests.
+ */
+export function mergeStyle(text) {
+  const rule = text.replace(MOVE_TO_PRS, '');
+  const local = holds(rule, LOCAL_MERGE);
+  const pr = holds(rule, PR_MERGE);
+  if (local === pr) return null;
+  return local ? 'local' : 'pr';
+}
+
+/** Whether the agent files name how branches merge, even when they name both ways. */
+function namesMerges(text) {
+  const rule = text.replace(MOVE_TO_PRS, '');
+  return holds(rule, LOCAL_MERGE) || holds(rule, PR_MERGE);
+}
+
+/** The base ref that fits each merge style. Local merges land on main before origin/main has them. */
+const BASE_OF = { local: 'main', pr: 'origin/main' };
+
+/** Whether `ref`, the base that `where` compares with, fits how branches merge. */
+function baseCheck(where, ref, style) {
+  if (ref == null) return check('base-ref', 'info', `could not read the base ref of ${where}`);
+  if (style == null) return check('base-ref', 'info', `${where} compares with ${ref}. The agent files do not say how branches merge, or say both ways.`);
+  const how = style === 'local' ? 'locally' : 'through pull requests';
+  if (ref === BASE_OF[style]) return check('base-ref', 'ok', `${where} compares with ${ref}, as branches merge ${how}`);
+  return check('base-ref', 'differs', `${where} compares with ${ref}, but branches merge ${how}, so it should compare with ${BASE_OF[style]}`);
+}
+
 function gitPart(repo) {
   const checks = [];
   const branch = run('git', ['branch', '--show-current'], repo);
   checks.push(check('branch', 'info', `on branch ${branch || '(detached)'}`));
   const dirty = (run('git', ['status', '--porcelain'], repo) ?? '').split('\n').filter(Boolean).length;
   checks.push(dirty === 0 ? check('clean', 'ok', 'the tree is clean') : check('clean', 'warn', `${dirty} changed or untracked files. Commit or stash them before an update.`));
-  const base = run('git', ['rev-parse', '--verify', '--quiet', 'origin/main'], repo);
-  checks.push(base ? check('base', 'ok', 'origin/main exists') : check('base', 'info', 'no origin/main. The spec checks and the affected verify compare with it.'));
+  const ref = BASE_OF[mergeStyle(agentText(repo)) ?? 'local'];
+  const base = run('git', ['rev-parse', '--verify', '--quiet', ref], repo);
+  checks.push(base ? check('base', 'ok', `${ref} exists`) : check('base', 'info', `no ${ref}. The spec checks and the affected verify compare with it.`));
   return checks;
 }
 
@@ -173,10 +228,11 @@ function agentFilesPart(repo) {
   else if (existsSync(join(repo, glossary))) checks.push(check('glossary', 'ok', named ? `${glossary}, named in openspec/checks.json` : glossary));
   else checks.push(check('glossary', 'missing', glossary));
 
-  const text = `${agents ?? ''}\n${claude ?? ''}`;
+  const text = agentText(repo);
   for (const rule of AGENT_RULES) {
     checks.push(rule.test.test(text) ? check(rule.id, 'ok', `rule: ${rule.what}`) : check(rule.id, 'missing', `rule: ${rule.what}`));
   }
+  checks.push(namesMerges(text) ? check('rule-merges', 'ok', 'rule: how branches merge, locally or through pull requests') : check('rule-merges', 'missing', 'rule: how branches merge, locally or through pull requests'));
   const words = new RegExp(glossary.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   checks.push(words.test(text) ? check('rule-words', 'ok', `rule: the words in ${glossary} are binding`) : check('rule-words', 'missing', `rule: the words in ${glossary} are binding`));
   return checks;
@@ -256,6 +312,12 @@ function specChecksPart(repo, env) {
   else if (!plugin) checks.push(check('vendored', 'info', `tools/spec-checks/ is ${vendored}. The plugin version is unknown.`));
   else if (compareVersions(vendored, plugin) < 0) checks.push(check('vendored', 'old', `tools/spec-checks/ is ${vendored}, the plugin is ${plugin}. Run spec-checks vendor.`));
   else checks.push(check('vendored', 'ok', `tools/spec-checks/ is ${vendored}`));
+  // A checks.json without baseRefs takes the spec-checks default, origin/main.
+  // A release branch can come first, so the check reads the first ref of main
+  // or origin/main, and else the first ref.
+  const baseRefs = (Array.isArray(config.baseRefs) ? config.baseRefs : ['origin/main']).filter((ref) => typeof ref === 'string');
+  const baseRef = baseRefs.find((ref) => Object.values(BASE_OF).includes(ref)) ?? baseRefs[0] ?? null;
+  checks.push(baseCheck('openspec/checks.json', baseRef, mergeStyle(agentText(repo))));
   return checks;
 }
 
@@ -289,6 +351,8 @@ function affectedTestsPart(repo) {
   }
   const verify = read(join(scripts, 'verify.mjs'));
   checks.push(verify.includes('--list') ? check('list', 'ok', 'verify.mjs has --list') : check('list', 'old', 'verify.mjs has no --list, so the affected verify has no gate'));
+  const base = /^\s*base:\s*['"]([^'"]+)['"]/m.exec(verify);
+  checks.push(baseCheck('scripts/verify.mjs', base ? base[1] : null, mergeStyle(agentText(repo))));
   return checks;
 }
 

@@ -37,6 +37,10 @@ A branch or a worktree that another session made is a claim, and so is an open t
 
 Done when `git status --ignored`, `git branch` and `git worktree list` show nothing from this round except the change and what your report names. The scratchpad holds no file from this round except the files your report names.
 
+## Branches
+
+Do each piece of work on its own branch, in its own worktree. Merge the branch locally into the base branch, such as `main`, with `git merge --no-ff <branch>`. Open a pull request only when the repo has a reason for one, such as a CI pipeline that must pass before a merge. A project's `AGENTS.md` that says how its branches merge overrides this default.
+
 ## Commits
 
 Commit to a GitHub repository with the noreply address `643266+forsmark@users.noreply.github.com`. When `git config user.email` shows another address, set the noreply address in the repository before you commit.

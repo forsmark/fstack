@@ -40,7 +40,7 @@ The board and the web view show a claimed task from its branch, but a change mad
 - **Title**: the task in plain words, short enough to scan in a list: "Reword the login errors".
 - **Description**: why the work matters, in a few sentences. Quote the user or the bug report word for word, and add the link to the source with `--ref`.
 - **Acceptance criteria**: one to five results that a person or a test can observe.
-- **Size**: one task is one task branch, one pull request and one context window. Split larger work into subtasks with `-p <parent>`, or put the tasks under one milestone.
+- **Size**: one task is one task branch, one merge and one context window. Split larger work into subtasks with `-p <parent>`, or put the tasks under one milestone.
 - **Owner**: one assignee.
 
 When you file work for someone else, state the problem and leave the solution open. The session that takes the task rewrites it as a task before it writes the plan.
@@ -51,7 +51,7 @@ The orchestrator, or the owner, files tasks and drafts on the base and commits t
 
 ## Link an OpenSpec change
 
-Decide whether the task carries an OpenSpec change, as the `spec-checks:practice` skill says. When it does, the task holds the why and the acceptance, and the change holds the spec, the design and the steps. A task carries one change, and one pull request carries the change from proposal to archive, as the project's `AGENTS.md` states.
+Decide whether the task carries an OpenSpec change, as the `spec-checks:practice` skill says. When it does, the task holds the why and the acceptance, and the change holds the spec, the design and the steps. A task carries one change, and one task branch carries the change from proposal to archive, as the project's `AGENTS.md` states.
 
 - Link the change: `backlog task edit <ID> --add-ref openspec/changes/<change>`.
 - Name the task ID in the proposal's Why section.
@@ -99,7 +99,7 @@ To tell a stalled claim from a live one, read `git worktree list` for the worktr
 The worker does these steps in its worktree. A subagent's shell can go back to the main checkout between calls, so start each shell command with `cd <worktree> &&`. Then each `backlog` command changes the task on your branch, and the hook finds your branch.
 
 1. Mark the start: `backlog task edit <ID> -s "In Progress" -a @<assignee name>`. Commit the task file. The board then shows the task In Progress.
-2. Follow `backlog instructions task-execution`. When the task carries an OpenSpec change, the owner answers the proposal gate and the sync question before archive. At each gate, commit and push your work, report the question, and stop. Work that falls outside the acceptance criteria is follow-up work: list it in the task's final summary and in your final report, where the orchestrator reads it and files it.
+2. Follow `backlog instructions task-execution`. When the task carries an OpenSpec change, the owner answers the proposal gate and the sync question before archive. At each gate, commit your work, report the question, and stop. When the project merges through pull requests, push before you stop. Work that falls outside the acceptance criteria is follow-up work: list it in the task's final summary and in your final report, where the orchestrator reads it and files it.
 3. Check each outcome criterion as soon as evidence shows it, such as a test that passes or a run that you watched: `backlog task edit <ID> --check-ac <n> --append-notes "<the evidence>"`. Commit the task file with the work of each step, so the board counts the progress. Backlog.md's guide checks criteria only at the end, and this rule replaces that.
 4. Commit the last code, so the tree is clean, and run the project's checks before any `backlog task edit`. An edit changes the task file, and a check run on a dirty tree records no pass. Then follow `backlog instructions task-finalization`: check the criteria that are left and the Definition of Done against that evidence, write the final summary and set the task Done. The review before the merge is the user review that the guide asks for.
 5. Commit the task file. This commit changes only the task file, so the code that merges is the code the checks ran on.
@@ -108,21 +108,21 @@ Done when the task is Done on the task branch and `git status` shows a clean tre
 
 ## Bring the base into a task branch
 
-When the base moves on while a task runs, such as when another task merges a change to the same spec requirement, the worker merges the base into its task branch before its sync gate. With a forge, pull requests merge on the forge, so fetch first: `git fetch && git merge origin/<base>`. Without one, merges land on the base branch in the main checkout, which the worktree shares: `git merge <base>`.
+When the base moves on while a task runs, such as when another task merges a change to the same spec requirement, the worker merges the base into its task branch before its sync gate. By default, task branches merge locally, so the merges land on the base branch in the main checkout, which the worktree shares: `git merge <base>`. When the project merges through pull requests, they merge on the forge, so fetch first: `git fetch && git merge origin/<base>`.
 
 - The merge brings the base's copies of other tasks' files. Bringing them is no write by this branch, so leave those files as they are. The one-writer rule covers the changes a branch makes.
-- When what landed changes a requirement that your change also changes, reconcile the two. A MODIFIED requirement keeps every scenario that the base's spec now holds, because OpenSpec refuses to drop or rename a scenario of a main spec. A reconcile changes what the owner approved at the proposal gate, so treat it as the spec-checks practice treats a changed design decision: record it under `## Changed during apply` in `design.md`, commit, push, stop, and report it. When the reconcile rewords a requirement, run `spec-checks claims <change>` again and update `## Claims checked` in `proposal.md`.
+- When what landed changes a requirement that your change also changes, reconcile the two. A MODIFIED requirement keeps every scenario that the base's spec now holds, because OpenSpec refuses to drop or rename a scenario of a main spec. A reconcile changes what the owner approved at the proposal gate, so treat it as the spec-checks practice treats a changed design decision: record it under `## Changed during apply` in `design.md`, commit, stop, and report it. When the project merges through pull requests, push before you stop. When the reconcile rewords a requirement, run `spec-checks claims <change>` again and update `## Claims checked` in `proposal.md`.
 - The hook runs after the merge. Commit the task file when it changed.
 
 ## After the merge
 
 The board shows a task Done as soon as its branch commits Done, before the merge. A task is in when the base's own copy shows it Done. That test also holds after a squash merge, which git does not count as merged.
 
-In a project with a forge such as GitHub, the task branch merges through its pull request, after the owner's review. In a project without one, the orchestrator reviews the task branch and merges it in the main checkout: `git merge --no-ff task-12`.
+By default, the orchestrator reviews the task branch and merges it locally, in the main checkout: `git merge --no-ff task-12`. A project merges through pull requests only for a reason, such as a CI pipeline that must pass before the merge. Then the task branch merges through its pull request, after the owner's review.
 
 The orchestrator releases each claim in the main checkout:
 
-1. Pull the base, so its copy holds the merges.
+1. When the project merges through pull requests, pull the base, so its copy holds the merges. A local merge is in the base already.
 2. For each task branch, run `backlog task view <ID>`. When it shows Done, remove the worktree, then delete the branch:
 
    ```bash
@@ -143,4 +143,4 @@ At the end of each batch, after the claims are released, the orchestrator cleans
 
 ## What the project states
 
-The project's `AGENTS.md` states the base, the worktree folder and who reviews a plan. Ask when it does not say.
+The project's `AGENTS.md` states the base, the worktree folder, how branches merge and who reviews a plan. Ask when it does not say.

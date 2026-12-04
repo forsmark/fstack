@@ -63,6 +63,8 @@ Show the audit. Then ask the owner in one message which parts to adopt. List onl
 
 For each `differs` line, ask what the owner wants: keep the repo's form, or move to the practice's form. Also ask for the purpose and the stack when `AGENTS.md` is missing and the README does not say them.
 
+When the `rule-merges` line is `missing`, ask how branches merge. The default is a local merge into `main`. Pull requests fit a repo that has a reason for them, such as a CI pipeline that must pass before a merge. Name the repo's CI, if it has one. The answer sets the rule and the base ref of each `base-ref` line.
+
 Then check the tools part for the parts the owner picked. OpenSpec and the spec checks need `openspec`, `spec-checks` and the spec-checks plugin. Backlog.md needs `backlog` and the backlog plugin. A `missing` or `old` line for one of them stops the update: give the owner the command from the audit line.
 
 ### 3. Make a branch
@@ -87,6 +89,7 @@ Adopt the parts the owner picked, in the order of step 2. Commit each part on it
 - **No `AGENTS.md`, and `CLAUDE.md` holds the instructions.** Ask the owner before you move them. When the owner says yes, move the text of `CLAUDE.md` into `AGENTS.md`, and make `CLAUDE.md` the one line `@AGENTS.md`. Other tools read `AGENTS.md`, and Claude Code reads it through the import.
 - **No `AGENTS.md` and no `CLAUDE.md`.** Copy the template. Fill in `{{NAME}}`, `{{PURPOSE}}` and `{{STACK}}` from the owner's answers.
 - **`CLAUDE.md` without the import.** Add `@AGENTS.md` as its first line.
+- **A missing `rule-merges` line.** Copy the section "Branches and merges" from the template. For pull requests, replace its two lines on the local merge with the rule that branches merge through pull requests. When `AGENTS.md` already has a section on branches, add the rule there instead.
 - **A `missing` line that starts with `rule:`.** When `AGENTS.md` has a section on the same subject, add the missing words to that section. For example, add the name `spec-checks:practice` to the repo's own OpenSpec rule. Otherwise copy the rule's section from the template into `AGENTS.md`. The rules about the affected verify and the spec-checks command wait for their parts, because the commands must exist first.
 - **No glossary.** Copy `GLOSSARY.md`.
 - **`CONTEXT.md` holds the words.** The owner chose in step 2. To move to the practice, rename the file to `GLOSSARY.md` with `git mv`, and change each mention of `CONTEXT.md` in the agent files and `openspec/config.yaml`. To keep `CONTEXT.md`, leave the `differs` line: the audit reads the rules against `CONTEXT.md`. With the spec checks, also set the `glossary` field of `openspec/checks.json` to `CONTEXT.md`. The `claims` check reads `**Term**:` lines, so tell the owner when the file has another form.
@@ -111,12 +114,14 @@ Then run `git status --short --ignored`. A tracked file must not turn up as igno
 - **No `openspec/checks.json`.** Follow [references/adopt-checks.md](references/adopt-checks.md). A repo with code has gaps, so the baselines start with today's gaps.
 - **A missing baseline.** Copy it from the spec-checks templates, then run that check with `--write`.
 - **An old vendored CLI.** Run `spec-checks vendor`.
+- **A `base-ref` line that differs.** In `baseRefs` of `openspec/checks.json`, replace `main` or `origin/main` with the ref the line names: `main` for local merges, `origin/main` for pull requests. Keep the other refs, such as a release branch.
 
 #### affected-tests
 
 - **No `scripts/verify.mjs`.** Follow "Set up a project" in the `affected-tests` skill. The repo's stack decides CONFIG and the layout. Then add the affected-tests commands to `AGENTS.md`, as that skill's step 7 shows.
 - **An `old` or `differs` file.** Follow the affected-tests skill: merge the new code of each template into the repo's copy, and keep CONFIG and the layout. `diff -r ${CLAUDE_PLUGIN_ROOT}/skills/affected-tests/templates/ scripts/` shows each file. Merge all of them together, because the tests fail when only some change.
 - **No `--list`.** It comes with the merge above.
+- **A `base-ref` line that differs.** Set `base` in CONFIG of `scripts/verify.mjs` to the ref the line names. Change the base in the affected-tests commands of `AGENTS.md` to match.
 
 #### backlog
 
@@ -141,6 +146,6 @@ Also run the repo's own verify command, from `AGENTS.md` or `package.json`.
 
 ### 6. Report
 
-Show `git log --oneline <start branch>..HEAD` and the audit from step 5. Name each part the owner skipped, and each `differs` line the owner kept. Do not push. The owner merges the branch, or opens a pull request for it.
+Show `git log --oneline <start branch>..HEAD` and the audit from step 5. Name each part the owner skipped, and each `differs` line the owner kept. Do not push. The owner merges the branch locally, or opens a pull request for it when the repo merges through pull requests.
 
 Done when the branch holds one commit for each adopted part, every check of step 5 passes, and the owner has the report.
