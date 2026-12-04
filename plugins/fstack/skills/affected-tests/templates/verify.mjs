@@ -27,7 +27,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { holdHeavyLock } from './heavy-lock.mjs';
-import { PACKAGE, ruleOf, SCRIPTS_DIR, scopeOf } from './verify/affected.mjs';
+import { packageOf, PROJECTS, ruleOf, SCRIPTS_DIR, scopeOf } from './verify/affected.mjs';
 import { recordOf, snapshot, writeRecord } from './verify/record.mjs';
 
 const CONFIG = {
@@ -59,7 +59,9 @@ const CONFIG = {
    * `...[<commit>]` for the packages changed since that commit and their
    * dependents, or a package name. turbo and `pnpm --filter` read the same syntax.
    * verify/record.test.mjs checks for this syntax. A project that passes no
-   * filters changes that check too.
+   * filters changes that check too. With PROJECTS set in verify/affected.mjs,
+   * each filter is the name of a project, and a runner such as Vitest selects
+   * it with `--project=<name>`. references/vitest.md in the skill shows how.
    */
   testFiltered: (filters) => [
     'pnpm',
@@ -132,7 +134,16 @@ function changes() {
 
 /** One line that says what an affected run tests. */
 function describeScope(scope, files) {
-  const changed = [...new Set(files.map((file) => PACKAGE.exec(file)?.[0]).filter(Boolean))];
+  if (PROJECTS) {
+    const projects =
+      scope.packages === 'all'
+        ? 'every project'
+        : scope.extra.length
+          ? `the projects ${scope.extra.join(', ')}`
+          : 'no project';
+    return `verify: affected since ${base}: ${projects}. Script tests: ${scope.scripts ? 'yes' : 'no'}.`;
+  }
+  const changed = [...new Set(files.map((file) => packageOf(file)).filter(Boolean))];
   const packages =
     scope.packages === 'all'
       ? 'every package'
@@ -146,7 +157,8 @@ function describeScope(scope, files) {
 /** What one changed file runs, in words, from `ruleOf`. */
 function describeFile(file, found) {
   if (found.rule === 'root') {
-    return `${file}: every test, as a file outside the packages can change any of them`;
+    const where = PROJECTS ? 'the project folders' : 'the packages';
+    return `${file}: every test, as a file outside ${where} can change any of them`;
   }
   const added = [
     ...found.extra.map((name) => `the tests of ${name}`),
@@ -155,14 +167,18 @@ function describeFile(file, found) {
   const own =
     found.rule === 'package'
       ? `the tests of ${found.package} and of each package that depends on it`
-      : found.rule === 'scripts'
-        ? 'the script tests'
-        : null;
+      : found.rule === 'project' && found.projects.length > 0
+        ? `the tests of the projects ${found.projects.join(', ')}`
+        : found.rule === 'scripts'
+          ? 'the script tests'
+          : null;
   const plus = added.length ? `, plus ${added.join(', ')}, from EXTRA_TESTS` : '';
   if (own) return `${file}: ${own}${plus}`;
+  const none =
+    found.rule === 'project' ? `PROJECTS runs none for ${found.folder}` : 'NO_TESTS matches it';
   return added.length
     ? `${file}: ${added.join(', ')}, from EXTRA_TESTS`
-    : `${file}: no tests, as NO_TESTS matches it`;
+    : `${file}: no tests, as ${none}`;
 }
 
 /** A command as one shell line. An argument that a shell would change goes in quotes. */
@@ -191,6 +207,7 @@ if (scope.packages !== 'none') {
         CONFIG.testFiltered([`...[${mergeBase}]`, ...scope.extra]),
   );
 } else if (scope.extra.length > 0) {
+  // With PROJECTS set, the projects to test.
   commands.push(CONFIG.testFiltered(scope.extra));
 }
 if (scope.scripts) commands.push(CONFIG.testScripts);
