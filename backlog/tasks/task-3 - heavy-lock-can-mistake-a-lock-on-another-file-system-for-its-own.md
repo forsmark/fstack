@@ -1,9 +1,11 @@
 ---
 id: TASK-3
 title: heavy-lock can mistake a lock on another file system for its own
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@worker-3'
 created_date: '2026-12-04T17:42:55Z'
+updated_date: '2026-12-04T17:46:22Z'
 labels:
   - affected-tests
 dependencies: []
