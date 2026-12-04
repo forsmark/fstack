@@ -1,9 +1,11 @@
 ---
 id: TASK-2
 title: The affected-tests guard misses bare reads when tests run from the repo root
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@worker-2'
 created_date: '2026-12-04T17:42:54Z'
+updated_date: '2026-12-04T17:45:11Z'
 labels:
   - affected-tests
 dependencies: []
