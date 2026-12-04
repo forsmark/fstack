@@ -1,9 +1,11 @@
 ---
 id: TASK-4
 title: The vendored spec-checks CLI writes NUL as a four-digit escape
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@worker-4'
 created_date: '2026-12-04T17:42:55Z'
+updated_date: '2026-12-04T17:45:11Z'
 labels:
   - spec-checks
 dependencies: []
