@@ -33,8 +33,9 @@ const CALL =
 
 // A climb is a path with a `..` in it, such as `'../a'` or `'./src/../../web'`.
 // It opens a string, or follows `${__dirname}/`. In a bare call it starts from
-// the working directory: the package's folder or the repository root, as
-// TESTS_RUN_FROM says. Any other climb starts from the file's own folder.
+// the working directory: for a package, its folder or the repository root, as
+// TESTS_RUN_FROM says; for a script test, the root. Any other climb starts from
+// the file's own folder.
 const CLIMB = new RegExp(
   `(?:${CALL})?(?:['"\`]|\\}\\/)((?:[\\w.@+-]+\\/)*\\.\\.(?:\\/[^'"\`\\s$]*)?)`,
   'g',
@@ -73,11 +74,16 @@ const inside = (path, folder) => path === folder || path.startsWith(`${folder}/`
 const isOutside = (path, home) =>
   !path.startsWith('..') && !inside(path, home) && !/(^|\/)\.env$/.test(path);
 
-/** The folder a bare call starts from, by its path from the repository. The root is ''. */
+/**
+ * The folder a bare call starts from, by its path from the repository. The root
+ * is ''. `node --test` runs the script tests from the root, whatever
+ * TESTS_RUN_FROM says of the packages' runner.
+ */
 function workingFolder(home, testsRunFrom) {
-  if (testsRunFrom === 'package') return home;
-  if (testsRunFrom === 'root') return '';
-  throw new Error(`TESTS_RUN_FROM is '${testsRunFrom}'. Set it to 'package' or 'root'.`);
+  if (testsRunFrom !== 'package' && testsRunFrom !== 'root') {
+    throw new Error(`TESTS_RUN_FROM is '${testsRunFrom}'. Set it to 'package' or 'root'.`);
+  }
+  return testsRunFrom === 'package' && home !== SCRIPTS_DIR ? home : '';
 }
 
 /**

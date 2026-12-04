@@ -191,6 +191,26 @@ describe('the guard on reads across packages', () => {
     assert.deepEqual(missingEntries([{ file, text }], SAMPLE, SAMPLE_EXTRA, 'package'), []);
   });
 
+  it('starts a bare read in a script test at the repository root, in both settings', () => {
+    // `node --test` runs the script tests from the root, whatever TESTS_RUN_FROM says.
+    const file = `${SCRIPTS_DIR}/release.test.mjs`;
+    for (const mode of ['package', 'root']) {
+      const reads = (text) => readsIn(file, text, mode).reads;
+      assert.deepEqual(missingEntries([{ file, text: `readFileSync('docs/changelog.md')` }], SAMPLE, SAMPLE_EXTRA, mode), [
+        `${file} reads docs/changelog.md, and no entry in EXTRA_TESTS runs it`,
+      ], mode);
+      assert.deepEqual(reads(`existsSync('apps/web/index.html')`), ['apps/web/index.html'], mode);
+      // A read of its own folder is no read across, and a climb from the root leaves the repository.
+      assert.deepEqual(reads(`readFileSync('${SCRIPTS_DIR}/fixtures/a.json')`), [], mode);
+      assert.deepEqual(reads(`resolve('../docs/a.md')`), [], mode);
+      // A climb from the file's own folder still starts there.
+      assert.deepEqual(reads(`join(import.meta.dirname, '../docs/a.md')`), ['docs/a.md'], mode);
+      // A script test that reads the root lists its own reads, so it needs no READS_THE_WHOLE_REPO.
+      assert.equal(readsIn(file, `readdirSync('.')`, mode).climbsToRoot, true, mode);
+      assert.deepEqual(missingEntries([{ file, text: `readdirSync('.')` }], SAMPLE, SAMPLE_EXTRA, mode), [], mode);
+    }
+  });
+
   it('passes a bare read from the root when an entry runs the reader', () => {
     const file = 'apps/api/src/og.ts';
     const text = `readFileSync('./apps/web/public/fonts/a.woff2')`;
