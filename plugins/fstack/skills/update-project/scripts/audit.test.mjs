@@ -279,6 +279,9 @@ test('a layout with PROJECTS but without packageOf and runsOf is old, and names 
   assert.match(check.detail, /lacks packageOf, runsOf,/);
   writeFileSync(file, text.replace(/^export function runsOf\b/m, 'function runsOf'));
   assert.match(audit(dir, env()).parts.find((p) => p.name === 'affected-tests').checks.find((c) => c.id === 'projects').detail, /lacks runsOf,/);
+  // The guard imports TEST_FILE too.
+  writeFileSync(file, text.replace(/^export const TEST_FILE\b/m, 'const TEST_FILE'));
+  assert.match(audit(dir, env()).parts.find((p) => p.name === 'affected-tests').checks.find((c) => c.id === 'projects').detail, /lacks TEST_FILE,/);
   // A comment or an indent before a declaration keeps it.
   writeFileSync(file, text.replace(/^export const PROJECTS\b/m, '/* layout */ export const PROJECTS').replace(/^export function runsOf\b/m, '  export function runsOf'));
   assert.equal(audit(dir, env()).parts.find((p) => p.name === 'affected-tests').checks.find((c) => c.id === 'projects').state, 'ok');

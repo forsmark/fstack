@@ -70,24 +70,26 @@ A file that climbs to the repository root can read anything, and the guard canno
 
 In a workspace, each package has a `package.json`. The guard reads each package's name and dependencies from it, and the runner's filter, such as turbo's `...[<commit>]`, selects the changed packages and their dependents. Leave PROJECTS in `verify/affected.mjs` at `null` there.
 
-A repo of one package can split its tests into projects with no `package.json` of their own, such as Vitest projects under `src/client` and `src/server` in one root config. Name those projects in PROJECTS. Each entry names a folder and the projects that a change in that folder runs:
+A repo of one package can split its tests into projects with no `package.json` of their own, such as Vitest projects under `src/client` and `src/server` in one root config. Name those projects in PROJECTS. Each entry names a folder and the projects that a change in that folder runs. It may also name the projects that run the folder's tests:
 
 ```js
 export const PROJECTS = [
   { folder: 'src/client', runs: ['client'] },
   { folder: 'src/server', runs: ['server'] },
   // Both projects load the shared code, and the server project holds its tests.
-  { folder: 'src/shared', runs: ['client', 'server'] },
+  { folder: 'src/shared', runs: ['client', 'server'], tests: ['server'] },
 ];
 ```
 
 - `runs` holds the names that the runner selects projects by, such as Vitest's `--project <name>`. List the project whose tests sit in the folder, and each project whose tests load its code. The guard fails on an entry without a name in `runs`.
 - A name that no project has selects no tests, and the runner may not say so. Check each name once by hand, such as with `vitest list --project=<name>` for Vitest, which fails on a name that no project has.
+- `tests` holds the projects of `runs` that run the tests in the folder. Set it when fewer projects run the folder's tests than load its code, such as `src/shared` above: both projects load it, and only the server project's `include` holds `src/shared/**/*.test.ts`. Without `tests`, they are the projects of `runs`. The guard fails on a `tests` that is empty, is no list, or names a project that `runs` lacks.
 - The deepest folder that holds a file decides.
 - A file in no folder of PROJECTS, such as the root config, runs every project. NO_TESTS and SCRIPTS_DIR still apply.
 - PROJECTS takes the place of PACKAGE, and EXTRA_TESTS names projects in place of packages.
 - verify passes the names of the projects to run to `CONFIG.testFiltered`. Write `testFiltered` so that it selects projects by name. [references/vitest.md](references/vitest.md) shows it for Vitest.
-- The guard asks that a change to what a file reads runs each project that a change to the file runs. A read of a deeper project folder inside the file's own, such as `src/client/legacy` from `src/client`, counts as a read across.
+- The guard asks that a change to what a test file reads runs each project of its folder's `tests`. A change to what any other file in the folder reads must run each project of `runs`, because each of them loads that code. A read of a deeper project folder inside the file's own, such as `src/client/legacy` from `src/client`, counts as a read across.
+- TEST_FILE in `verify/affected.mjs` tells a test file from other code by its path. Its default matches Vitest's default names, `*.{test,spec}.?(c|m)[jt]s?(x)`. When the runner names its tests otherwise, such as with its own `include`, write a RegExp that matches those names. A test helper that TEST_FILE does not match, such as `test-utils.ts`, is held to `runs`.
 - The guard also reads the code in no project folder, such as a setup file that every project loads. Its reads must run every project, so a change to what it reads in a project folder needs an EXTRA_TESTS entry that names every project. A file outside the scripts folder and NO_TESTS that no test loads, such as a build config, is held to the same rule. Give its read the entry, or move the file into NO_TESTS when a change to it can change no test.
 
 ## Set up a project

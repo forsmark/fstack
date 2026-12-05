@@ -594,8 +594,8 @@ function affectedTestsPart(repo) {
   if (layout != null) {
     // The new verify.mjs and verify/reads-across.mjs import these from verify/affected.mjs.
     const exported = exportedNames(layout);
-    const lacks = ['PROJECTS', 'packageOf', 'runsOf'].filter((name) => !exported.has(name));
-    checks.push(lacks.length === 0 ? check('projects', 'ok', 'verify/affected.mjs has PROJECTS, packageOf and runsOf, for test projects without a package.json') : check('projects', 'old', `verify/affected.mjs lacks ${lacks.join(', ')}, which the new verify.mjs and verify/reads-across.mjs import`));
+    const lacks = ['PROJECTS', 'packageOf', 'runsOf', 'TEST_FILE'].filter((name) => !exported.has(name));
+    checks.push(lacks.length === 0 ? check('projects', 'ok', 'verify/affected.mjs has PROJECTS, packageOf, runsOf and TEST_FILE, for test projects without a package.json') : check('projects', 'old', `verify/affected.mjs lacks ${lacks.join(', ')}, which the new verify.mjs and verify/reads-across.mjs import`));
   }
   if (layout != null) checks.push(/\bTESTS_RUN_FROM\b/.test(layout) ? check('runs-from', 'ok', 'verify/affected.mjs says where the test runner runs') : check('runs-from', 'old', 'verify/affected.mjs has no TESTS_RUN_FROM, so the guard cannot see a bare read from the repository root'));
   const base = /^\s*base:\s*['"]([^'"]+)['"]/m.exec(verify);
