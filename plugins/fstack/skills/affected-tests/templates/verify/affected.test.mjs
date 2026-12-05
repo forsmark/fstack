@@ -10,7 +10,7 @@
  * it to tell this copy from an older one. The line is a hash of the
  * template's code, without its comments. When you merge in a newer template,
  * take its line too.
- * fstack template a8d9c9584173
+ * fstack template a338e69c86ce
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -300,13 +300,49 @@ describe('the guard on reads across packages', () => {
       `this.stat('docs/a.md')`,
       `page.access('docs/a.md')`,
       `client.readFile('docs/a.md')`,
+      `window\n  .open('docs/help')`,
+      `window?.open('docs/help')`,
+      `Promise.resolve('docs/a.md')`,
     ]) {
       assert.deepEqual(root(text), [], text);
     }
-    // A call of fs, bare or through fs, fsp, promises or fs.promises, still reads.
-    for (const call of ['open', 'fs.open', 'fsp.open', 'promises.open', 'fs.promises.open', 'fs.readFileSync']) {
-      assert.deepEqual(root(`await ${call}('docs/help')`), ['docs/help'], call);
+    // A path that climbs still counts, from the file's own folder.
+    assert.deepEqual(readsIn('apps/api/src/a.test.ts', `window.open('../../web/help')`, 'package', null).reads, [
+      'apps/web/help',
+    ]);
+  });
+
+  it('sees a call made on fs or path under any name, or on the result of a call', () => {
+    const file = 'apps/api/src/server.ts';
+    const root = (text) => readsIn(file, text, 'root', null).reads;
+    for (const call of [
+      'open',
+      'fs.open',
+      'fsp.open',
+      'promises.open',
+      'fs.promises.open',
+      'fs.readFileSync',
+      "require('fs').readFileSync",
+      "require('node:fs').readFileSync",
+      "(await import('fs')).readFileSync",
+      'fs\n  .readFileSync',
+      'fs\n  .promises.readFile',
+      'fs.default.readFileSync',
+      'fs?.readFileSync',
+      'this.fs.readFile',
+      'nodeFs.readFileSync',
+      'fsPromises.readFile',
+      '_fs.readFileSync',
+      'fse.readFileSync',
+      'memfs.readFileSync',
+      'path.resolve',
+      'path.posix.resolve',
+      'path.win32.resolve',
+    ]) {
+      assert.deepEqual(root(`await ${call}('docs/a.md')`), ['docs/a.md'], call);
     }
+    // A bare climb in such a call starts from the working folder.
+    assert.deepEqual(readsIn(file, `path.posix.resolve('../web/a.json')`, 'package', null).reads, ['apps/web/a.json']);
   });
 
   it('follows a climb that is not at the start of the path', () => {

@@ -28,13 +28,20 @@ const joinArguments = (text) => {
 };
 
 // The calls that take a path from the working directory, sync or async. A call
-// is bare, such as `readFile(`, or made on fs, as `fs.`, `fsp.`, `promises.` or
-// `fs.promises.`, or on path, as `path.resolve(`. A call on any other object,
-// such as `window.open(` or `router.open(`, reads no file. `require.resolve`
-// and `import.meta.resolve` find a module from the file, so they are no such
-// call either. A bare `open(` stays a read: `fs/promises` exports `open`.
+// counts when it is bare, such as `readFile(`, or made on fs or path under any
+// name: `fs.`, `fsp.`, `path.`, `promises.`, a name that starts with fs, such
+// as `fsPromises.` or `fse.`, or ends with it, such as `nodeFs.` or `this.fs.`.
+// A `default.`, `promises.`, `posix.` or `win32.` may follow that name, and the
+// dot may be `?.` or stand on its own line. A call on the result of a call,
+// such as `require('fs').readFileSync(`, counts too. A call on any other
+// object, such as `window.open(` or `router.open(`, reads no file.
+// `require.resolve` and `import.meta.resolve` find a module from the file, so
+// they are no such call either. A bare `open(` stays a read: `fs/promises`
+// exports `open`.
+const DOT = '\\s*\\??\\.\\s*';
+const FS_OR_PATH = '(?:\\)|(?<![\\w$])(?:path|promises|(?:fs|Fs)[\\w$]*|[\\w$]*(?:fs|Fs|FS)))';
 const CALL =
-  '(?:(?<![\\w$.])|(?<=(?<![\\w$.])(?:fs|fsp|path)\\.)|(?<=(?<![\\w$.])(?:fs\\.)?promises\\.))' +
+  `(?:(?<![\\w$])(?<!\\.\\s*)|(?<=${FS_OR_PATH}${DOT}(?:(?:default|promises|posix|win32)${DOT})*))` +
   '(resolve|read\\w*Sync|readFile|readdir|readlink|existsSync|l?stat(?:Sync)?|access(?:Sync)?|open(?:Sync)?|opendir(?:Sync)?|createReadStream)\\(\\s*';
 
 // A climb is a path with a `..` in it, such as `'../a'` or `'./src/../../web'`.
