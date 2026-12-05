@@ -10,7 +10,7 @@
  * it to tell this copy from an older one. The line is a hash of the
  * template's code, without its comments. When you merge in a newer template,
  * take its line too.
- * fstack template a338e69c86ce
+ * fstack template 337a409d2b0f
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -51,9 +51,12 @@ const SAMPLE_EXTRA = [{ path: /^apps\/web\/public\/fonts\//, tests: ['@acme/api'
 const SAMPLE_PROJECTS = [
   { folder: 'src/client', runs: ['client'] },
   { folder: 'src/server', runs: ['server'] },
-  { folder: 'src/shared', runs: ['client', 'server'] },
+  { folder: 'src/shared', runs: ['client', 'server'], tests: ['server'] },
   { folder: 'src/client/legacy', runs: ['legacy'] },
 ];
+
+/** The sample projects without `tests`, so the tests of each folder run in each project of `runs`. */
+const SAMPLE_PROJECTS_RUNS_ONLY = SAMPLE_PROJECTS.map(({ folder, runs }) => ({ folder, runs }));
 
 /** A sample map for the projects: the server's tests read the client's icons. */
 const SAMPLE_PROJECT_EXTRA = [{ path: /^src\/client\/public\//, tests: ['server'] }];
@@ -388,6 +391,22 @@ describe('the guard on reads across packages', () => {
     assert.deepEqual(missingEntries([{ file, text: root }], SAMPLE, SAMPLE_EXTRA, 'package', null), []);
   });
 
+  it('names a file outside every package, as no filter can select it', () => {
+    const file = 'tools/x.test.ts';
+    assert.deepEqual(
+      missingEntries([{ file, text: `readFileSync('apps/web/a.png')` }], SAMPLE, SAMPLE_EXTRA, 'root', null),
+      [
+        `${file} reads apps/web/a.png, and ${file} is in no package, so no filter selects it. ` +
+          'Move it into a package, or name the test projects in PROJECTS.',
+      ],
+    );
+    // A read of a root file runs every test, so it needs no package.
+    assert.deepEqual(
+      missingEntries([{ file, text: `readFileSync('tsconfig.base.json')` }], SAMPLE, SAMPLE_EXTRA, 'root', null),
+      [],
+    );
+  });
+
   it('starts a bare read of a file outside every package at the repository root', () => {
     for (const mode of ['package', 'root']) {
       assert.deepEqual(
@@ -500,12 +519,39 @@ describe('the guard on reads across test projects that have no package.json', ()
     assert.deepEqual(missing(file, `readFileSync('src/shared/fixtures/dates.json')`), []);
   });
 
-  it('asks that a change to the read runs every project that runs the reader', () => {
-    // A change to src/shared runs client and server, so both must run on a change to what it reads.
+  it('asks that a change to the read runs every project that runs the tests of the reader', () => {
+    // Without tests, the tests of src/shared run in client and server, so both must run.
     const file = 'src/shared/load.ts';
-    assert.deepEqual(missing(file, `readFileSync('src/client/public/icon.png')`), []);
-    assert.deepEqual(missing(file, `readFileSync('src/server/schema.sql')`), [
+    const runsOnly = (text) =>
+      missingEntries([{ file, text }], null, SAMPLE_PROJECT_EXTRA, 'root', SAMPLE_PROJECTS_RUNS_ONLY);
+    assert.deepEqual(runsOnly(`readFileSync('src/client/public/icon.png')`), []);
+    assert.deepEqual(runsOnly(`readFileSync('src/server/schema.sql')`), [
       `${file} reads src/server/schema.sql, and no entry in EXTRA_TESTS runs it`,
+    ]);
+  });
+
+  it('holds a file only to the projects that tests names for its folder', () => {
+    // src/shared runs client and server, and only server runs its tests.
+    const file = 'src/shared/date.test.ts';
+    assert.deepEqual(missing(file, `readFileSync('src/server/fixtures/a.json')`), []);
+    assert.deepEqual(
+      missingEntries(
+        [{ file, text: `readFileSync(join(__dirname, '../server/fixtures/a.json'))` }],
+        null,
+        [],
+        'root',
+        SAMPLE_PROJECTS,
+      ),
+      [],
+    );
+    // A change to src/client runs only client, which runs no test of src/shared.
+    assert.deepEqual(missing(file, `readFileSync('src/client/fixtures/a.json')`), [
+      `${file} reads src/client/fixtures/a.json, and no entry in EXTRA_TESTS runs it`,
+    ]);
+    // A folder without tests still holds its files to each project of runs.
+    const client = 'src/client/src/schema.test.ts';
+    assert.deepEqual(missing(client, `readFileSync('src/server/fixtures/a.json')`), [
+      `${client} reads src/server/fixtures/a.json, and no entry in EXTRA_TESTS runs it`,
     ]);
   });
 
@@ -640,6 +686,19 @@ describe('a test in this repository that reads across packages', () => {
       assert.ok(
         Array.isArray(runs) && runs.length > 0 && runs.every((run) => typeof run === 'string' && run),
         `the entry of ${folder} in PROJECTS needs runs: a list of the project names that a change there runs`,
+      );
+    }
+  });
+
+  it('names in tests only projects that the entry runs', () => {
+    for (const { folder, runs, tests } of PROJECTS ?? []) {
+      if (tests === undefined) continue;
+      assert.ok(
+        Array.isArray(tests) &&
+          tests.length > 0 &&
+          tests.every((test) => Array.isArray(runs) && runs.includes(test)),
+        `the entry of ${folder} in PROJECTS has tests ${JSON.stringify(tests)}. Leave tests out, or make it ` +
+          `a list of the projects of runs that run the tests in ${folder}.`,
       );
     }
   });

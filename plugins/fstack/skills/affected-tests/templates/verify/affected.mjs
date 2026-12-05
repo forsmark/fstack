@@ -41,6 +41,12 @@ export const TESTS_RUN_FROM = 'package';
  * folder that holds a file decides. With PROJECTS set, it takes the place of
  * PACKAGE, and verify passes the project names to CONFIG.testFiltered.
  *
+ * An entry may also name in `tests` the projects that run the tests in its
+ * folder, when they are fewer than `runs`. Each must be in `runs`. Without
+ * `tests`, they are the projects of `runs`. The guard in affected.test.mjs
+ * holds each file in the folder to those projects: a change to what the file
+ * reads must run them.
+ *
  * Null in a workspace with a package.json in each package, as under turbo:
  * PACKAGE finds the packages, and the runner's filter follows their dependencies.
  */
@@ -49,7 +55,7 @@ export const PROJECTS = null;
 //   { folder: 'src/client', runs: ['client'] },
 //   { folder: 'src/server', runs: ['server'] },
 //   // Both projects load the shared code, and the server project holds its tests.
-//   { folder: 'src/shared', runs: ['client', 'server'] },
+//   { folder: 'src/shared', runs: ['client', 'server'], tests: ['server'] },
 // ];
 
 /**

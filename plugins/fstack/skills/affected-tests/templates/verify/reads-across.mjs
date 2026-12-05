@@ -171,10 +171,20 @@ const asChange = (path) => (/\.\w+$/.test(path) ? path : `${path}/`);
 const allProjects = (projects) => [...new Set(projects.flatMap(({ runs }) => runs ?? []))];
 
 /**
+ * The project names that run the tests in `folder`, a folder of PROJECTS: the
+ * `tests` of its entry, or its `runs` when the entry has no `tests`.
+ */
+const testsOf = (folder, projects) => {
+  const named = projects.filter((project) => project.folder === folder && project.tests !== undefined);
+  return named.length > 0 ? [...new Set(named.flatMap(({ tests }) => tests))].sort() : runsOf(folder, projects);
+};
+
+/**
  * Whether a change to `path` runs the tests that run `file`. With PROJECTS set,
- * those are each project that a change to the file runs: every project, for a
- * file in no project folder. Otherwise they are the tests of its package, named
- * by `name` from its package.json.
+ * those are the projects that run the tests in the file's folder: the `tests`
+ * of its entry, which default to its `runs`, and every project for a file in no
+ * project folder. Otherwise they are the tests of its package, named by `name`
+ * from its package.json.
  */
 function runsWhenChanged(path, file, name, manifests, extraTests, projects) {
   const scope = scopeOf([asChange(path)], extraTests, projects);
@@ -182,7 +192,7 @@ function runsWhenChanged(path, file, name, manifests, extraTests, projects) {
   if (scope.packages === 'all') return true;
   if (projects) {
     const home = homeOf(file, projects);
-    const runs = home === '' ? allProjects(projects) : runsOf(home, projects);
+    const runs = home === '' ? allProjects(projects) : testsOf(home, projects);
     return runs.every((run) => scope.extra.includes(run));
   }
   if (scope.extra.includes(name)) return true;
@@ -210,13 +220,15 @@ export function missingEntries(
       (path) => !runsWhenChanged(path, file, name, manifests, extraTests, projects),
     );
     // Without a package.json, the reader's package has no name that a filter selects.
+    // A file in no package has no package to select at all.
     const nameless = !projects && !isTestOfScripts(file) && name === undefined;
+    const why =
+      home === undefined
+        ? `${file} is in no package, so no filter selects it. Move it into a package`
+        : `${home} has no package.json, so no filter selects its tests. Give it one`;
     const scanned =
       nameless && unrun.length > 0
-        ? [
-            `${file} reads ${unrun.join(', ')}, and ${home} has no package.json, so no filter ` +
-              'selects its tests. Give it one, or name the test projects in PROJECTS.',
-          ]
+        ? [`${file} reads ${unrun.join(', ')}, and ${why}, or name the test projects in PROJECTS.`]
         : unrun.map((path) => `${file} reads ${path}, and no entry in EXTRA_TESTS runs it`);
     // A script test finds its own scripts from the root, so only its literal paths count.
     return climbsToRoot && !isTestOfScripts(file) && !READS_THE_WHOLE_REPO.includes(file)

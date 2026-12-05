@@ -59,6 +59,7 @@ testFiltered: (names) => ['pnpm', 'vitest', 'run', ...names.map((name) => `--pro
 - A project's name is `test.name` in its config. Without one, Vitest 5.1.0 takes the `name` of a `package.json` in the project's folder, then the folder's own name. The function `resolveProjectName` in its built code shows this.
 - Vitest stops with "No projects matched the filter" when no project has a name it was given. A name in PROJECTS that no project has fails the run only when it is the only name. Otherwise the run passes without that project's tests. Check each name in PROJECTS once, and again when a project is renamed: `pnpm vitest list --project=<name>` fails on a name that no project has.
 - A project can take its tests from more than one folder, such as a server project whose `include` also holds `src/shared/**/*.test.ts`. Name that project in the entry of each such folder.
+- A folder whose code more projects load than run its tests, such as `src/shared` that the client and the server load, takes both in `runs`. Name in `tests` the projects whose `include` holds the folder's tests, such as `tests: ['server']`. Then a shared test that reads a server fixture needs no EXTRA_TESTS entry that runs the client project.
 
 ## `--since-last-run`
 
