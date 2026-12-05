@@ -1,10 +1,11 @@
 ---
 id: TASK-10
 title: The read guard holds a test to every project that a change in its folder runs
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@worker-10'
 created_date: '2026-12-05T15:49:19Z'
-updated_date: '2026-12-05T15:50:05Z'
+updated_date: '2026-12-05T15:59:49Z'
 labels:
   - affected-tests
 dependencies:
