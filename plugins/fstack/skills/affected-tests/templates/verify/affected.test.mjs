@@ -609,13 +609,13 @@ describe('the guard on reads across test projects that have no package.json', ()
     const file = 'src/shared/date.test.ts';
     assert.deepEqual(
       missingEntries(
-          [{ file, text: `readFileSync('src/server/fixtures/a.json')` }],
-          null,
-          [],
-          'root',
-          projects,
-          SAMPLE_TEST_FILE,
-        ),
+        [{ file, text: `readFileSync('src/server/fixtures/a.json')` }],
+        null,
+        [],
+        'root',
+        projects,
+        SAMPLE_TEST_FILE,
+      ),
       [`${file} reads src/server/fixtures/a.json, and no entry in EXTRA_TESTS runs it`],
     );
   });
