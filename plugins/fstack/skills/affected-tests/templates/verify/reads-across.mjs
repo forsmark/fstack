@@ -27,11 +27,15 @@ const joinArguments = (text) => {
   return joined;
 };
 
-// The calls that take a path from the working directory, sync or async, also
-// as `fs.promises.readFile` or `fsp.stat`. `require.resolve` and
-// `import.meta.resolve` find a module from the file, so they are no such call.
+// The calls that take a path from the working directory, sync or async. A call
+// is bare, such as `readFile(`, or made on fs, as `fs.`, `fsp.`, `promises.` or
+// `fs.promises.`, or on path, as `path.resolve(`. A call on any other object,
+// such as `window.open(` or `router.open(`, reads no file. `require.resolve`
+// and `import.meta.resolve` find a module from the file, so they are no such
+// call either. A bare `open(` stays a read: `fs/promises` exports `open`.
 const CALL =
-  '(?<![\\w$]|require\\.|meta\\.)(resolve|read\\w*Sync|readFile|readdir|readlink|existsSync|l?stat(?:Sync)?|access(?:Sync)?|open(?:Sync)?|opendir(?:Sync)?|createReadStream)\\(\\s*';
+  '(?:(?<![\\w$.])|(?<=(?<![\\w$.])(?:fs|fsp|path)\\.)|(?<=(?<![\\w$.])(?:fs\\.)?promises\\.))' +
+  '(resolve|read\\w*Sync|readFile|readdir|readlink|existsSync|l?stat(?:Sync)?|access(?:Sync)?|open(?:Sync)?|opendir(?:Sync)?|createReadStream)\\(\\s*';
 
 // A climb is a path with a `..` in it, such as `'../a'` or `'./src/../../web'`.
 // It opens a string, or follows `${__dirname}/`. In a bare call it starts from
@@ -93,13 +97,14 @@ const isOutside = (path, home, projects) => {
 /**
  * The folder a bare call starts from, by its path from the repository. The root
  * is ''. `node --test` runs the script tests from the root, whatever
- * TESTS_RUN_FROM says of the packages' runner.
+ * TESTS_RUN_FROM says of the packages' runner. A file outside every package
+ * has no home, so its bare calls start at the root too.
  */
 function workingFolder(home, testsRunFrom) {
   if (testsRunFrom !== 'package' && testsRunFrom !== 'root') {
     throw new Error(`TESTS_RUN_FROM is '${testsRunFrom}'. Set it to 'package' or 'root'.`);
   }
-  return testsRunFrom === 'package' && home !== SCRIPTS_DIR ? home : '';
+  return testsRunFrom === 'package' && home !== SCRIPTS_DIR ? (home ?? '') : '';
 }
 
 /**

@@ -10,7 +10,7 @@
  * it to tell this copy from an older one. The line is a hash of the
  * template's code, without its comments. When you merge in a newer template,
  * take its line too.
- * fstack template 2808d15f17a5
+ * fstack template a8d9c9584173
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -290,6 +290,25 @@ describe('the guard on reads across packages', () => {
     assert.deepEqual(readsIn(file, `readFile('../web/a.png')`, 'package', null).reads, ['apps/web/a.png']);
   });
 
+  it('takes a call on another object, such as window.open, for no read', () => {
+    const file = 'apps/api/src/server.ts';
+    const root = (text) => readsIn(file, text, 'root', null).reads;
+    for (const text of [
+      `window.open('docs/help')`,
+      `router.open('x')`,
+      `dialog.open('docs/a.md')`,
+      `this.stat('docs/a.md')`,
+      `page.access('docs/a.md')`,
+      `client.readFile('docs/a.md')`,
+    ]) {
+      assert.deepEqual(root(text), [], text);
+    }
+    // A call of fs, bare or through fs, fsp, promises or fs.promises, still reads.
+    for (const call of ['open', 'fs.open', 'fsp.open', 'promises.open', 'fs.promises.open', 'fs.readFileSync']) {
+      assert.deepEqual(root(`await ${call}('docs/help')`), ['docs/help'], call);
+    }
+  });
+
   it('follows a climb that is not at the start of the path', () => {
     const file = 'apps/api/src/server.ts';
     for (const mode of ['package', 'root']) {
@@ -331,6 +350,16 @@ describe('the guard on reads across packages', () => {
     // A read of a root file runs every test, so it needs no name.
     const root = `readFileSync(join(__dirname, '../../../tsconfig.base.json'))`;
     assert.deepEqual(missingEntries([{ file, text: root }], SAMPLE, SAMPLE_EXTRA, 'package', null), []);
+  });
+
+  it('starts a bare read of a file outside every package at the repository root', () => {
+    for (const mode of ['package', 'root']) {
+      assert.deepEqual(
+        readsIn('tools/x.test.ts', `readFileSync('a.json')`, mode, null),
+        { reads: ['a.json'], climbsToRoot: false },
+        mode,
+      );
+    }
   });
 
   it('refuses a TESTS_RUN_FROM it does not know', () => {
