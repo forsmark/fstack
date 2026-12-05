@@ -126,18 +126,38 @@ function ancestors(pid, sys) {
 }
 
 /**
+ * Whether the text of /proc/<pid>/fdinfo/<fd> shows a flock on inode `ino`.
+ * The kernel writes a `lock:` line, in the format of /proc/locks, only for the
+ * open file that holds the lock, not for another open file of the same inode.
+ * The inode of that line is the open file's own, also where its device number
+ * differs from stat's.
+ */
+export function fdinfoLocks(fdinfo, ino) {
+  return fdinfo.split('\n').some((line) => {
+    const fields = line.trim().split(/\s+/);
+    if (fields[0] !== 'lock:' || fields[2] !== 'FLOCK' || fields.length < 7) return false;
+    const inode = fields[6].split(':')[2];
+    return /^\d+$/.test(inode ?? '') && BigInt(inode) === BigInt(ino);
+  });
+}
+
+/**
  * Whether process `pid` holds a flock on the lock file through a file it has
- * open. `file` is the lock file's stat. The open file must have the same device
- * and inode. /proc/<pid>/fdinfo/<fd> shows a `lock:` line only for the open
- * file that holds the lock, not for another open file of the same inode.
+ * open. `file` is the lock file's stat. The open file must hold a flock on the
+ * same inode, and stat must give it the same device.
+ *
+ * The fdinfo comes first, because reading it does not touch the open file.
+ * stat on /proc/<pid>/fd/<fd> follows the link into the file's own file
+ * system, and a hung NFS, sshfs or FUSE mount blocks it. So stat runs only on
+ * an open file that holds a flock on the lock file's inode.
  */
 function holdsThroughOpenFile(pid, file, sys) {
   try {
     return sys.readdirSync(`/proc/${pid}/fd`).some((fd) => {
       try {
+        if (!fdinfoLocks(sys.readFileSync(`/proc/${pid}/fdinfo/${fd}`, 'utf8'), file.ino)) return false;
         const open = sys.statSync(`/proc/${pid}/fd/${fd}`, { bigint: true });
-        if (open.dev !== file.dev || open.ino !== file.ino) return false;
-        return /^lock:\s.*\bFLOCK\b/m.test(sys.readFileSync(`/proc/${pid}/fdinfo/${fd}`, 'utf8'));
+        return open.dev === file.dev && open.ino === file.ino;
       } catch {
         return false;
       }
@@ -160,6 +180,8 @@ const SYSTEM = { readFileSync, readdirSync, statSync };
  * with the same inode number is not this lock. The open files of the ancestors
  * are checked also when /proc/locks names no holder: on some file systems, such
  * as a btrfs subvolume, stat gives another device number than /proc/locks.
+ * That check reads only fdinfo until an open file holds a flock on the lock
+ * file's inode, so it does not stat the other open files of the ancestors.
  */
 export function heldAbove(env = process.env, lockFile = LOCK_FILE, sys = SYSTEM) {
   if (env[HELD] === lockFile) return true;
