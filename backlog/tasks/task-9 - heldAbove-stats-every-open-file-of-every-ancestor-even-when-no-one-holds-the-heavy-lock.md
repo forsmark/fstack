@@ -7,7 +7,7 @@ status: Done
 assignee:
   - '@worker-9'
 created_date: '2026-12-05T15:49:19Z'
-updated_date: '2026-12-05T15:52:09Z'
+updated_date: '2026-12-05T15:55:02Z'
 labels:
   - affected-tests
 dependencies: []
@@ -35,6 +35,8 @@ Approach: read /proc/<pid>/fdinfo/<fd> first and stat only an fd whose fdinfo ha
 AC2 evidence: stand-in tests 'is true when the holder in /proc/locks is gone and the parent holds the lock through its open file', 'is true through the open file where /proc/locks shows another device than stat, as on a btrfs subvolume' and 'finds the btrfs holder in the grandparent, and stats only its open file that holds the lock' pass. Real run on ext4/tmpfs: node heavy-lock.mjs env HEAVY_LOCK_HELD= HEAVY_LOCK_WAIT_SECONDS=0 node heavy-lock.mjs sh -c 'echo inner ran' printed 'inner ran', exit 0; a separate non-ancestor holder gives exit 75. Not run on a real btrfs subvolume.
 
 AC3 evidence: templates copied into a scratch repo's scripts/: node --test scripts/ -> 121 pass, 0 fail. node --test plugins/fstack/skills/update-project/scripts/audit.test.mjs -> 37 pass, 0 fail.
+
+Verifier fix: lockHolders counted POSIX and OFDLCK lines of /proc/locks as holders, so an ancestor with a POSIX lock on the lock file made heldAbove true. It now counts only FLOCK lines; a '->' waiter line fails the same test. New stand-in tests 'is false when the parent holds a POSIX lock on the lock file' and 'is false when the parent holds an OFD lock on the lock file'; the lockHolders fixture gained POSIX and OFDLCK lines on the same inode, and 'names the process that holds a flock on the file, and not one that waits for it or holds a POSIX or OFD lock' still expects [4242]. On the code before the fix, the POSIX test and the lockHolders test fail. After: templates in a scratch repo's scripts/, node --test scripts/ -> 123 pass, 0 fail; audit.test.mjs -> 37 pass, 0 fail.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
