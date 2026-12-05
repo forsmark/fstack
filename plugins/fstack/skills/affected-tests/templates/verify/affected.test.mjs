@@ -10,7 +10,7 @@
  * it to tell this copy from an older one. The line is a hash of the
  * template's code, without its comments. When you merge in a newer template,
  * take its line too.
- * fstack template 337a409d2b0f
+ * fstack template 0cc7a0ac218f
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -553,6 +553,34 @@ describe('the guard on reads across test projects that have no package.json', ()
     assert.deepEqual(missing(client, `readFileSync('src/server/fixtures/a.json')`), [
       `${client} reads src/server/fixtures/a.json, and no entry in EXTRA_TESTS runs it`,
     ]);
+  });
+
+  it('holds a file to runs when tests is empty or no list', () => {
+    // The repository group refuses such a tests. The guard alone still asks for every project of runs.
+    const file = 'src/shared/date.test.ts';
+    for (const tests of [[], 'server']) {
+      const projects = SAMPLE_PROJECTS.map((entry) => (entry.folder === 'src/shared' ? { ...entry, tests } : entry));
+      assert.deepEqual(
+        missingEntries([{ file, text: `readFileSync('src/server/fixtures/a.json')` }], null, [], 'root', projects),
+        [`${file} reads src/server/fixtures/a.json, and no entry in EXTRA_TESTS runs it`],
+        JSON.stringify(tests),
+      );
+    }
+  });
+
+  it('takes the tests of each entry of a folder, and its runs when it has no tests', () => {
+    // Two entries share src/shared, and only the second names tests.
+    const projects = [
+      { folder: 'src/client', runs: ['client'] },
+      { folder: 'src/server', runs: ['server'] },
+      { folder: 'src/shared', runs: ['client'] },
+      { folder: 'src/shared', runs: ['server'], tests: ['server'] },
+    ];
+    const file = 'src/shared/date.test.ts';
+    assert.deepEqual(
+      missingEntries([{ file, text: `readFileSync('src/server/fixtures/a.json')` }], null, [], 'root', projects),
+      [`${file} reads src/server/fixtures/a.json, and no entry in EXTRA_TESTS runs it`],
+    );
   });
 
   it('passes a read of a file in no project, which runs every project', () => {

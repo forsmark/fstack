@@ -171,12 +171,17 @@ const asChange = (path) => (/\.\w+$/.test(path) ? path : `${path}/`);
 const allProjects = (projects) => [...new Set(projects.flatMap(({ runs }) => runs ?? []))];
 
 /**
- * The project names that run the tests in `folder`, a folder of PROJECTS: the
- * `tests` of its entry, or its `runs` when the entry has no `tests`.
+ * The project names that run the tests in `folder`, a folder of PROJECTS: for
+ * each entry of the folder, its `tests`, or its `runs` when its `tests` is
+ * missing, empty or no list. So the guard never passes a read for want of a
+ * project to ask for.
  */
 const testsOf = (folder, projects) => {
-  const named = projects.filter((project) => project.folder === folder && project.tests !== undefined);
-  return named.length > 0 ? [...new Set(named.flatMap(({ tests }) => tests))].sort() : runsOf(folder, projects);
+  const entries = projects.filter((project) => project.folder === folder);
+  const named = entries.flatMap((entry) =>
+    Array.isArray(entry.tests) && entry.tests.length > 0 ? entry.tests : runsOf(folder, [entry]),
+  );
+  return [...new Set(named)].sort();
 };
 
 /**
