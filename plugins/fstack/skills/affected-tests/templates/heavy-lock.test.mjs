@@ -47,11 +47,13 @@ describe('lockHolders', () => {
     '1: FLOCK  ADVISORY  WRITE 4242 103:02:917504 0 EOF',
     '1: -> FLOCK  ADVISORY  WRITE 5151 103:02:917504 0 EOF',
     '2: POSIX  ADVISORY  WRITE 777 103:02:12 0 EOF',
+    '4: POSIX  ADVISORY  WRITE 8383 103:02:917504 0 EOF',
+    '5: OFDLCK ADVISORY  READ  -1 103:02:917504 0 EOF',
     '3: FLOCK  ADVISORY  WRITE 6262 00:2e:917504 0 EOF',
     '',
   ].join('\n');
 
-  it('names the process that holds the file, and not one that waits for it', () => {
+  it('names the process that holds a flock on the file, and not one that waits for it or holds a POSIX or OFD lock', () => {
     assert.deepEqual(lockHolders(locks, disk, 917504n), [4242]);
   });
 
@@ -180,6 +182,22 @@ describe('heldAbove on a stand-in /proc', () => {
       fds: { 3: hung },
     });
     assert.equal(heldAbove({}, lockFile, sys), true);
+  });
+
+  it('is false when the parent holds a POSIX lock on the lock file', () => {
+    const sys = system({
+      locks: `1: POSIX  ADVISORY  WRITE ${parent} 103:02:917504 0 EOF\n`,
+      fds: { 3: { fdinfo: fdinfo(`1: POSIX  ADVISORY  WRITE ${parent} 103:02:917504 0 EOF`), stat: { dev: disk, ino } } },
+    });
+    assert.equal(heldAbove({}, lockFile, sys), false);
+  });
+
+  it('is false when the parent holds an OFD lock on the lock file', () => {
+    const sys = system({
+      locks: '1: OFDLCK ADVISORY  WRITE -1 103:02:917504 0 EOF\n',
+      fds: { 3: { fdinfo: fdinfo('1: OFDLCK ADVISORY  WRITE -1 103:02:917504 0 EOF'), stat: { dev: disk, ino } } },
+    });
+    assert.equal(heldAbove({}, lockFile, sys), false);
   });
 
   it('is true when the holder in /proc/locks is gone and the parent holds the lock through its open file', () => {

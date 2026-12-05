@@ -89,14 +89,15 @@ export function deviceNumber(major, minor) {
  * The PIDs that hold a lock on the file with device number `dev` and inode
  * `ino`, read from the text of /proc/locks. Its `MAJ:MIN:INODE` field gives the
  * major and minor in hex, and the inode in decimal. An inode number names a
- * file only on one device, so both must match. A line with `->` is a process
- * that still waits, not a holder.
+ * file only on one device, so both must match. Only a FLOCK line counts. A
+ * POSIX or OFDLCK line is another kind of lock, and a line with `->` is a
+ * process that still waits, not a holder.
  */
 export function lockHolders(procLocks, dev, ino) {
   return procLocks
     .split('\n')
     .map((line) => line.trim().split(/\s+/))
-    .filter((fields) => fields[1] !== '->' && fields.length >= 6)
+    .filter((fields) => fields[1] === 'FLOCK' && fields.length >= 6)
     .filter((fields) => {
       const [major, minor, inode] = fields[5].split(':');
       if (!/^[0-9a-f]+$/i.test(major) || !/^[0-9a-f]+$/i.test(minor) || !/^\d+$/.test(inode)) return false;
