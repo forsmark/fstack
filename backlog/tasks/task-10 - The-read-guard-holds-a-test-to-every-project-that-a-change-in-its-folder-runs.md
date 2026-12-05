@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@worker-10'
 created_date: '2026-12-05T15:49:19Z'
-updated_date: '2026-12-05T16:04:41Z'
+updated_date: '2026-12-05T16:11:25Z'
 labels:
   - affected-tests
 dependencies:
@@ -38,6 +38,8 @@ AC2, refusal: the repository test 'names in tests only projects that the entry r
 AC3: SKILL.md lines 73-92 (sample with tests, a bullet on when and how to set it, the guard's rule and its blind spot), references/vitest.md line 62, the commented sample and the doc comment of PROJECTS in affected.mjs. The test file's fingerprint is 337a409d2b0f; affected.mjs changed only in comments and keeps 6986e883d951.
 Template tests in a scratch git repo with the templates in scripts/: 129 of 129 pass with PROJECTS null under 'package' and 'root'. With sieve-like PROJECTS, 126 pass under each setting; the 3 that fail are end-to-end tests of record.test.mjs that follow the template's package layout, and they fail the same way on main with PROJECTS set (sieve edits them for its layout). node --test plugins/fstack/skills/update-project/scripts/audit.test.mjs: 37 pass, 0 fail.
 Extra fix: missingEntries printed 'undefined has no package.json' for a file outside every package when PROJECTS was null, such as tools/x.test.ts reading apps/web/a.png. It now prints 'tools/x.test.ts reads apps/web/a.png, and tools/x.test.ts is in no package, so no filter selects it. Move it into a package, or name the test projects in PROJECTS.' Test: 'names a file outside every package, as no filter can select it' (affected.test.mjs line 394), which fails on main.
+
+Review fix (commit 2abdc36): testsOf in reads-across.mjs now picks the projects one entry at a time. It takes an entry's tests when that is a non-empty list, and otherwise its runs. Before, an empty or non-list tests made the guard pass every read of its folder, and an entry with tests hid the runs of another entry for the same folder. New tests in affected.test.mjs: 'holds a file to runs when tests is empty or no list' and 'takes the tests of each entry of a folder, and its runs when it has no tests'. Both failed before the fix, and the run went from 57 pass, 2 fail to 59 pass, 0 fail. The fingerprint of affected.test.mjs is now 0cc7a0ac218f. Template tests in a scratch git repo: 131 pass, 0 fail with PROJECTS null under 'package' and under 'root'. With sieve-like PROJECTS: 128 pass, 3 fail under each setting, and the 3 are the record.test.mjs layout tests noted above. audit.test.mjs: 37 pass, 0 fail. Non-test code in a folder with tests is still held to tests (option A), until the owner decides.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
