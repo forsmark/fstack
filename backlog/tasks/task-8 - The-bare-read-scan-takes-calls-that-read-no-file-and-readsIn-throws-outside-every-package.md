@@ -3,9 +3,11 @@ id: TASK-8
 title: >-
   The bare-read scan takes calls that read no file, and readsIn throws outside
   every package
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@worker-8'
 created_date: '2026-12-05T15:49:19Z'
+updated_date: '2026-12-05T15:49:59Z'
 labels:
   - affected-tests
 dependencies: []
