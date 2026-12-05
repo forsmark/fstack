@@ -3,9 +3,11 @@ id: TASK-9
 title: >-
   heldAbove stats every open file of every ancestor, even when no one holds the
   heavy lock
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@worker-9'
 created_date: '2026-12-05T15:49:19Z'
+updated_date: '2026-12-05T15:49:58Z'
 labels:
   - affected-tests
 dependencies: []
