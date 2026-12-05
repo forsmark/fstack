@@ -4,7 +4,7 @@ title: The read guard holds a test to every project that a change in its folder 
 status: To Do
 assignee: []
 created_date: '2026-12-05T15:49:19Z'
-updated_date: '2026-12-05T15:49:23Z'
+updated_date: '2026-12-05T15:50:05Z'
 labels:
   - affected-tests
 dependencies:
@@ -24,3 +24,9 @@ The code review of the sieve fstack update (2026-12-05) found this in templates/
 - [ ] #2 A layout like sieve's (src/shared runs client and server, its tests run in server) passes the guard for a src/shared test that reads src/server, with no EXTRA_TESTS entry
 - [ ] #3 The template tests, the SKILL.md and the vitest reference say how a project names that
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Owner decision (2026-12-05): a PROJECTS entry gets an optional field tests, the projects that hold the folder's tests, such as { folder: 'src/shared', runs: ['client', 'server'], tests: ['server'] }. It defaults to runs, so existing layouts keep working. The guard holds a reader to the projects of tests.
+<!-- SECTION:NOTES:END -->
