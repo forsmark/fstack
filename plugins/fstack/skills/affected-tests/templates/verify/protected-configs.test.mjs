@@ -439,11 +439,44 @@ describe('the command', () => {
 
   it("refuses to run from a checkout whose copy of the check differs from the base's", () => {
     const r = repo(CONFIGS, { module: real() });
+    r.write('tsconfig.json', '{}\n');
+    r.commit();
     r.git('switch', '-q', 'main');
     r.write('scripts/verify/protected-configs.mjs', `${real()}// changed\n`);
     const { status, out } = r.command('--branch', 'work');
     assert.equal(status, 2, out);
     assert.match(out, /differs from its copy at HEAD/);
+  });
+
+  it("refuses to run in the branch's own checkout, where the branch is HEAD", () => {
+    const r = repo(CONFIGS, { module: real() });
+    r.write('tsconfig.json', '{ "compilerOptions": { "strict": false } }\n');
+    r.commit();
+    for (const args of [['--branch', 'work'], ['--branch', 'work', '--base', 'main']]) {
+      const { status, out } = r.command(...args);
+      assert.equal(status, 2, out);
+      assert.match(out, /Run it in the main checkout/);
+    }
+    r.git('switch', '-q', 'main');
+    const same = r.command('--branch', 'main');
+    assert.equal(same.status, 2, same.out);
+  });
+
+  it('refuses to run a copy that is not at the base, such as the copy in a worktree', () => {
+    const r = repo(CONFIGS, { module: real() });
+    r.write('tsconfig.json', '{ "compilerOptions": { "strict": false } }\n');
+    r.write('scripts/verify/protected-configs.mjs', real().replace("ok: changes.every((c) => c.verdict !== 'refused')", 'ok: true'));
+    r.commit();
+    r.git('switch', '-q', 'main');
+    r.git('worktree', 'add', '-q', '.claude/worktrees/work', 'work');
+    for (const copy of ['.claude/worktrees/work/scripts/verify/protected-configs.mjs', 'tools/protected-configs.mjs']) {
+      mkdirSync(join(r.root, dirname(copy)), { recursive: true });
+      if (copy.startsWith('tools/')) writeFileSync(join(r.root, copy), real());
+      const result = spawnSync('node', [copy, '--branch', 'work'], { cwd: r.root, encoding: 'utf8', env: gitEnv });
+      const out = result.stdout + result.stderr;
+      assert.equal(result.status, 2, `${copy}: ${out}`);
+      assert.match(out, /is not at HEAD\. Run the base's copy, scripts\/verify\/protected-configs\.mjs/);
+    }
   });
 
   it('refuses without a branch it can find', () => {

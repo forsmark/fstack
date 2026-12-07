@@ -68,7 +68,7 @@ verify reads the list as it is at the merge base, so a branch that shortens the 
 
 ### The check runs the base's code
 
-verify runs the merge base's copy of `verify/protected-configs.mjs`, from a temporary copy, so a branch that changes the check does not change its own run. Only a merge base without the module runs the branch's copy, on the branch that adopts the check.
+verify runs the merge base's copy of `verify/protected-configs.mjs`, from a temporary copy, so a branch that changes the check does not change its own run. Only a merge base without the module at the running copy's path runs the branch's copy, as on the branch that adopts the check.
 
 `verify.mjs` itself is the branch's own, and a branch can change it to pass. So before each `git merge`, the session that merges runs the check from the base, in the main checkout:
 
@@ -76,7 +76,7 @@ verify runs the merge base's copy of `verify/protected-configs.mjs`, from a temp
 node scripts/verify/protected-configs.mjs --branch <branch>
 ```
 
-It reads the branch's last commit, with the main checkout's copy of the code and the list at the merge base. It refuses to run when that copy differs from the base's. It exits 0 when the branch passes, 1 when the branch changes a protected config without approval, and 2 when it cannot check. Run it also when a pass record exists, because the record comes from the branch's own code. `--base <ref>` sets another base than HEAD.
+It reads the branch's last commit, with the main checkout's copy of the code and the list at the merge base. It refuses to run when that copy differs from the base's, when the copy is not at the base, such as a worktree's copy, and when the branch is the checked-out HEAD or the base, as in the branch's own worktree. It exits 0 when the branch passes, 1 when the branch changes a protected config without approval, and 2 when it cannot check. Run it also when a pass record exists, because the record comes from the branch's own code. `--base <ref>` sets another base than HEAD.
 
 A full or an affected verify fails when the base does not resolve or has no common commit with HEAD, because it cannot compare. In CI, fetch the whole history, such as with `fetch-depth: 0`.
 
@@ -98,7 +98,7 @@ The project's `.claude/settings.json` holds ask rules for the approvals file, `E
 
 - A write through Bash or a script, such as `echo >>` or `node -e`, matches no ask rule, in any mode. Only the Claude Code sandbox with `sandbox.filesystem.denyWrite` on the file stops that. Without the sandbox, the rule and the prompt keep an honest agent from approving itself, and the approval line in the diff shows a dishonest one at the review before the merge.
 - A session started in a subfolder of the repo does not load the project's `.claude/settings.json`, so the ask rules do not apply there.
-- A merge without the command run from the base trusts the branch's own `verify.mjs`, which the branch can change to pass. A merge script or the session that merges must run the command. Nothing runs it by itself.
+- The branch's verify is the branch's own: the branch can change `verify.mjs` to pass, or replace it, such as by a copy of `scripts/` in `tools/` whose `tools/verify.mjs` finds no module at the base's path and runs the branch's copy. The command from the base refuses both. A merge without that command trusts the branch's own verify. A merge script or the session that merges must run the command. Nothing runs it by itself.
 - The check covers config files only. An inline `eslint-disable`, `@ts-ignore`, `@ts-expect-error` or `@ts-nocheck` in the code loosens a check too, and only the review sees it.
 - A file that the list does not name can change unseen, such as a file that a config imports, or a test runner's config.
 - A new workspace package with no `lint` script is never linted, and the check does not see it: no protected key changed.

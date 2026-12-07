@@ -331,10 +331,23 @@ function main(args) {
   const baseCommit = git(root, ['rev-parse', '--verify', '--quiet', `${baseRef}^{commit}`])?.trim();
   if (!commit) return fail(`found no branch ${branchRef}.`);
   if (!baseCommit) return fail(`found no base ${baseRef}.`);
+  // In the branch's own checkout, HEAD is the branch, and the check would compare the branch with itself.
+  const head = git(root, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'])?.trim();
+  if (commit === baseCommit || commit === head) {
+    return fail(`${branchRef} is the checked-out HEAD or the base. Run it in the main checkout, on the base, before the merge.`);
+  }
   // This file must be the base's copy, so the code that checks is code the branch did not change.
   const self = relative(realpathSync(root), realpathSync(fileURLToPath(import.meta.url))).split('\\').join('/');
-  const atBase = textAt(root, baseCommit, self);
-  if (atBase !== null && atBase !== readFileSync(fileURLToPath(import.meta.url), 'utf8')) {
+  const atBase = self.startsWith('../') ? null : textAt(root, baseCommit, self);
+  if (atBase === null) {
+    // A copy that the base does not hold, such as a worktree's, could be any code. The base's own copy decides.
+    const copies = (git(root, ['ls-tree', '-r', '-z', '--name-only', baseCommit]) ?? '')
+      .split('\0')
+      .filter((path) => path === 'protected-configs.mjs' || path.endsWith('/protected-configs.mjs'));
+    if (copies.length > 0) {
+      return fail(`${self} is not at ${baseRef}. Run the base's copy, ${copies.join(' or ')}, in the main checkout.`);
+    }
+  } else if (atBase !== readFileSync(fileURLToPath(import.meta.url), 'utf8')) {
     return fail(`${self} differs from its copy at ${baseRef}. Run it from a clean checkout of the base.`);
   }
   const mergeBase = git(root, ['merge-base', baseCommit, commit])?.trim();
