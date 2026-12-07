@@ -1,10 +1,11 @@
 ---
 id: TASK-11
 title: Nothing measures whether Claude follows the rules in global/CLAUDE.md
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@worker-11'
 created_date: '2026-12-07T10:07:54Z'
-updated_date: '2026-12-07T10:19:35Z'
+updated_date: '2026-12-07T11:06:51Z'
 labels:
   - global-claude-md
 dependencies: []
