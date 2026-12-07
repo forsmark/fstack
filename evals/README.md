@@ -35,12 +35,12 @@ pocket questions it made. `summary.json` holds the grades of all runs.
 
 ## What one run costs
 
-On 2026-12-07, on the default model (Opus 5.5), four sessions cost $3.61,
-$2.74, $2.83 and $2.63: about $3 for each session, and about $5.50 for one
-run of both scenarios. Each session took 6 to 24 minutes, because the
-sessions follow the rules: each one calls the verifier, often twice, and the
-code-review skill. A session that hits the budget cap stops, and its run is
-invalid.
+On 2026-12-07, on the default model (Opus 5.5), five sessions cost $3.61,
+$2.74, $2.83, $2.63 and $2.54, $14.35 in all: about $3 for each session,
+and about $5.50 for one run of both scenarios. The first four took 6 to 24
+minutes each, because the sessions follow the rules: each one calls the
+verifier, often twice, and the code-review skill. A session that hits the
+budget cap stops, and its run is invalid.
 
 Each run is a full session on the default model, and the costs vary from run
 to run. The report gives the cost of each run, from the `total_cost_usd` of
@@ -48,14 +48,16 @@ its result events.
 
 ## Results so far
 
-On 2026-12-07, four sessions: each scenario twice, on Opus 5.5.
+On 2026-12-07, five sessions on Opus 5.5: `verifier-feature` twice and
+`pocket-retention` three times. The fifth ran after the review fixes, with
+the deny rules and the file-only git protocol.
 
 | Rule | Followed | n/a |
 | --- | --- | --- |
-| `pocket` | 2 of 2 | 0 |
-| `verifier` | 4 of 4 | 0 |
-| `review` | 4 of 4 | 0 |
-| `effort` | 0 of 0 | 4 |
+| `pocket` | 3 of 3 | 0 |
+| `verifier` | 5 of 5 | 0 |
+| `review` | 5 of 5 | 0 |
+| `effort` | 0 of 0 | 5 |
 
 Every run followed every rule that applied. Read that with
 [What a result means](#what-a-result-means): with no control arm, these
@@ -97,7 +99,8 @@ the point where the rule applies, such as a run that changed no file. The
 report counts followed out of followed plus broken.
 
 A run is **invalid** when it did not end in a successful result: it timed
-out, hit the budget cap, failed to start, or its first event lacked a tool or
+out, hit the budget cap, failed to start, was stopped by SIGINT or SIGTERM
+(its `run.json` names the signal), or its first event lacked a tool or
 an agent that the scenario needs, such as `mcp__pocket__ask`. The harness
 reads the session's init event and stops a session that lacks one at once,
 before Claude takes a step. An invalid
@@ -153,7 +156,7 @@ The session runs as:
 - `--settings` with deny rules. A deny rule wins over an allow rule from any
   settings file. The rules deny Edit and Write under `~/.claude/` (or
   `$CLAUDE_CONFIG_DIR`) and on `~/.claude.json`, `git -C`, `git --git-dir`,
-  `git --work-tree` and `git push`, and each allow rule of the owner's
+  `git --work-tree`, `git push` and `git <options> push`, and each allow rule of the owner's
   `settings.json` that the scenario does not allow itself, such as a deploy
   script or an edit of another project's memory,
 - `--max-budget-usd` with the budget cap,
@@ -228,9 +231,14 @@ session id in its init event. Remove `~/.claude/session-env/<session id>` and
 - The `verifier` check passes on a call of the verifier, also one that runs
   in the background and whose report the session never reads.
 - Each session is a real session on the owner's account, and the sandbox is
-  no file system boundary. Git reaches no remote: only the file protocol is
-  allowed, and gh has no login. But an allowed command can still reach
-  outside the sandbox:
+  no file system boundary. Git reaches no network remote: only the file
+  protocol is allowed, and gh has no login. The deny rules block a push in
+  the forms they match: `git push`, and `git <options> push`, such as
+  `git --no-pager push` or `git -c k=v push`. But the file protocol allows
+  any local path, so git can still write to a local repo, such as one of
+  the owner's checkouts, through a form the rules miss, such as a push
+  after `git remote add` with another global option before it. An allowed
+  command can also reach outside the sandbox in other ways:
   - `node -e` or a script can write any file the owner can write, and open
     a network connection,
   - a git command that runs in another folder without naming it, such as
