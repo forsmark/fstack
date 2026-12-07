@@ -3,11 +3,11 @@ id: TASK-15
 title: >-
   No deny rule keeps sessions from reading credentials or piping a download into
   a shell
-status: In Progress
+status: Done
 assignee:
   - '@worker-15'
 created_date: '2026-12-07T10:08:07Z'
-updated_date: '2026-12-07T10:40:05Z'
+updated_date: '2026-12-07T10:40:12Z'
 labels:
   - security
 dependencies: []
@@ -58,3 +58,9 @@ AC3: global/deny-rules.sh install|remove [file]; install.sh calls it after the C
 
 AC4: the For agents table has a Deny list row: needs bash and jq; before an install, show the user the list and take out rules that block their work, as install.sh adds the whole file each run. The 'Do not run install.sh as is' list, Install one part and Check the result name the deny list too.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+fstack now holds a deny list, global/deny-rules.json, with Read deny rules for key and cloud credential files in the home folder and for .env files under the session folder (.env.example, .env.sample and .env.template stay readable), and Bash deny rules for sh, bash or zsh that reads a pipe, so curl <url> | bash stops whatever downloads. global/deny-rules.sh installs the list into a settings file, or removes it, and keeps every other key and rule; install.sh runs it. The README has a Deny list section that says what the rules stop and what they do not (grep -r, scripts that open files, /bin/bash, bash <(curl), sending data out), and the For agents parts name it. Verified with scripts/deny-rules.test.mjs and three claude -p --model haiku sessions in default and auto mode. Not in the list: ecc's ssh, scp and nc rules, left out as normal work; the owner decides whether to add them. Follow-up: a sandbox setup, for limits that hold whatever the command text.
+<!-- SECTION:FINAL_SUMMARY:END -->
