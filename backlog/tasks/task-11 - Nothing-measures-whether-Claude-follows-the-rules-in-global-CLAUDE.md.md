@@ -4,6 +4,7 @@ title: Nothing measures whether Claude follows the rules in global/CLAUDE.md
 status: To Do
 assignee: []
 created_date: '2026-12-07T10:07:54Z'
+updated_date: '2026-12-07T10:19:35Z'
 labels:
   - global-claude-md
 dependencies: []
@@ -32,3 +33,9 @@ Source: the comparison of ecc (github.com/affaan-m/ecc at commit 4adeee6) on 202
 - [ ] #3 No run changes the fstack checkout, the user's settings or memory, or any remote
 - [ ] #4 The README says how to run it, what one run costs, and what a result means when every scenario passes or every scenario fails
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Owner decision (2026-12-07): while building the harness, the worker may run at most 6 live claude -p sessions, on the default model. That is about one run of each scenario, enough to show the harness works for the verifier rule and the pocket rule. Not chosen: at most 2 sessions, or a dry run only.
+<!-- SECTION:NOTES:END -->
