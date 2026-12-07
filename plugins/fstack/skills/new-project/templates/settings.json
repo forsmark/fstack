@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "ask": [
+      "Edit(scripts/verify/config-approvals.txt)",
+      "Edit(**/scripts/verify/config-approvals.txt)"
+    ]
+  }
+}

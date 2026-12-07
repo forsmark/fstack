@@ -1,0 +1,370 @@
+#!/usr/bin/env node
+/**
+ * The protected configs: verify fails when a branch changes a lint, format or
+ * compiler config, or the guard itself, without the owner's approval. An agent
+ * whose change fails lint or typecheck could otherwise loosen the config
+ * instead of fixing the code.
+ *
+ *   node scripts/verify/protected-configs.mjs --branch <branch> [--base <ref>]
+ *
+ * checks a branch from a clean checkout of the base, with the base's copy of
+ * this code and of the list. The base defaults to HEAD. The session that
+ * merges runs it before each `git merge`, also when a pass record exists: the
+ * branch's own verify runs the branch's own code, and a branch can change it.
+ * It exits 0 when the branch passes, 1 when it changes a protected config
+ * without approval, and 2 when it cannot check.
+ *
+ * protected-configs.txt lists the protected files. The check reads the list as
+ * it is at the merge base, so a branch that shortens the list changes nothing
+ * for its own run. The list names itself, so a change to it waits for the
+ * owner too. A merge base without the list checks nothing: that branch adopts
+ * the check.
+ *
+ * The check refuses every edit, delete, rename or mode change of a protected
+ * file that exists at the merge base, a tightening too. A new protected file
+ * passes only while the merge base holds no protected file other than the
+ * guard's own files: those are the repo's first configs. Later, a new config
+ * waits too, because a nearer config replaces or extends the one above it.
+ *
+ * The owner approves a change with a line in config-approvals.txt that the
+ * branch adds:
+ *
+ *   <hash> <path> <date> <reason>
+ *
+ * For a whole file the hash is `git hash-object <path>` of the approved
+ * content. For a file that the list protects by key, such as package.json, it
+ * is a hash of the protected keys' values, so a change to another key keeps
+ * the approval. It is `deleted` for a deleted file. The check prints the line
+ * to fill in. A later change voids the approval. Only the approvals that the
+ * branch adds count, by hash and path, so an old approval cannot pass a return
+ * to old content. Only the session that talks with the owner writes a line,
+ * after the owner said yes to that file.
+ *
+ * The project edits protected-configs.txt and config-approvals.txt. It keeps
+ * this file as it is: the fstack audit compares it with the template.
+ */
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+
+/**
+ * The paths of the guard's files from the root of the checkout, for the guard
+ * in `folder`: the list, the approvals, this module and verify.mjs in the
+ * folder above. A new file among them never counts as a config of the repo.
+ */
+export function guardPaths(root, folder = HERE) {
+  const from = (file) => relative(root, join(folder, file)).split('\\').join('/');
+  return {
+    list: from('protected-configs.txt'),
+    approvals: from('config-approvals.txt'),
+    guard: [from('protected-configs.mjs'), from('protected-configs.txt'), from('../verify.mjs')],
+  };
+}
+
+function git(root, args) {
+  const result = spawnSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28 });
+  return result.status === 0 ? result.stdout : null;
+}
+
+/** A file's text at a commit, or null when the commit lacks it. */
+const textAt = (root, commit, path) => git(root, ['show', `${commit}:${path}`]);
+
+/**
+ * A glob as a RegExp on a path from the root. `*` matches within one folder,
+ * `**` across folders, `?` one character. A glob without a `/` matches the
+ * file's name at any depth, as in .gitignore. A glob with one matches from the
+ * root.
+ */
+export function globToRegExp(glob) {
+  const anchored = glob.includes('/');
+  let out = '';
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i];
+    if (c === '*' && glob[i + 1] === '*') {
+      i++;
+      if (glob[i + 1] === '/') {
+        i++;
+        out += '(?:.*/)?';
+      } else out += '.*';
+    } else if (c === '*') out += '[^/]*';
+    else if (c === '?') out += '[^/]';
+    else out += c.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+  }
+  const body = anchored ? out.replace(/^\//, '') : out;
+  return new RegExp(anchored ? `^${body}$` : `(?:^|/)${body}$`);
+}
+
+/**
+ * The entries of protected-configs.txt. A line is a glob, and may name keys
+ * after it, such as `package.json scripts.lint`: then only those keys of the
+ * JSON file are protected. `#` starts a comment.
+ */
+export function parseList(text) {
+  return text
+    .split('\n')
+    .map((line) => line.replace(/(^|\s)#.*$/, '').trim())
+    .filter(Boolean)
+    .map((line) => {
+      const [glob, ...keys] = line.split(/\s+/);
+      return { glob, keys, test: globToRegExp(glob) };
+    });
+}
+
+/**
+ * What the list protects of one path, from every entry that matches it:
+ * `{ keys: [] }` for the whole file, when any matching entry names no keys;
+ * otherwise the union of their keys, sorted. Null when no entry matches.
+ */
+export function protectionOf(list, path) {
+  const entries = list.filter((entry) => entry.test.test(path));
+  if (entries.length === 0) return null;
+  if (entries.some((entry) => entry.keys.length === 0)) return { keys: [] };
+  return { keys: [...new Set(entries.flatMap((entry) => entry.keys))].sort() };
+}
+
+/** The approvals of config-approvals.txt, one for each line `<hash> <path> <date> <reason>`. */
+export function parseApprovals(text) {
+  return text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith('#'))
+    .map((line) => {
+      const [hash, path, date = '', ...reason] = line.split(/\s+/);
+      return { hash, path, date, reason: reason.join(' ') };
+    })
+    .filter(({ hash, path }) => hash && path);
+}
+
+/** The value at a dotted key such as `scripts.lint`, as JSON text, or undefined. */
+function valueAt(json, key) {
+  let at = json;
+  for (const part of key.split('.')) {
+    if (at === null || typeof at !== 'object' || !Object.hasOwn(at, part)) return undefined;
+    at = at[part];
+  }
+  return JSON.stringify(at);
+}
+
+function parseJson(text) {
+  if (text == null) return {};
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The keys of `keys` whose values differ between two texts of a JSON file. A
+ * file that is missing counts as one without the keys. A file that does not
+ * parse changes every key.
+ */
+export function changedKeys(before, now, keys) {
+  const a = parseJson(before);
+  const b = parseJson(now);
+  if (a === null || b === null) return keys;
+  return keys.filter((key) => valueAt(a, key) !== valueAt(b, key));
+}
+
+/**
+ * The hash that approves the protected keys of a JSON text: a hash of each
+ * key's value, so a change to another key keeps it. A text that does not
+ * parse hashes as a whole.
+ */
+export function keysHash(text, keys) {
+  const json = parseJson(text);
+  const values = json === null ? text : JSON.stringify(keys.map((key) => [key, valueAt(json, key) ?? null]));
+  return createHash('sha256').update(values).digest('hex').slice(0, 40);
+}
+
+/** The keys of `keys` that a JSON text holds. */
+const heldKeys = (text, keys) => {
+  const json = parseJson(text);
+  return json === null ? keys : keys.filter((key) => valueAt(json, key) !== undefined);
+};
+
+/** The changes of a `git diff --raw -z` output, each with its modes and its blob at the base. */
+function rawChanges(raw) {
+  const parts = (raw ?? '').split('\0');
+  const changes = [];
+  for (let i = 0; i < parts.length - 1; i += 2) {
+    const [oldMode, newMode, oldBlob, , status] = parts[i].slice(1).split(' ');
+    changes.push({ path: parts[i + 1], status, oldMode, newMode, oldBlob });
+  }
+  return changes;
+}
+
+/**
+ * How the check reads the branch: from the working tree of `root`, or, with
+ * `commit`, from that commit. `changes` lists the files changed since the
+ * merge base, a moved file at both paths. The working tree adds its untracked
+ * files.
+ */
+export function branchReader(root, commit = null) {
+  if (commit) {
+    return {
+      text: (path) => textAt(root, commit, path),
+      blob: (path) => git(root, ['rev-parse', '--verify', '--quiet', `${commit}:${path}`])?.trim() ?? null,
+      changes: (mergeBase) =>
+        rawChanges(git(root, ['diff', '--raw', '--no-abbrev', '--no-renames', '-z', mergeBase, commit])),
+    };
+  }
+  const exists = (path) => existsSync(join(root, path));
+  return {
+    text: (path) => (exists(path) ? readFileSync(join(root, path), 'utf8') : null),
+    blob: (path) => (exists(path) ? (git(root, ['hash-object', '--', path])?.trim() ?? null) : null),
+    changes: (mergeBase) => {
+      const tracked = rawChanges(git(root, ['diff', '--raw', '--no-abbrev', '--no-renames', '-z', mergeBase]));
+      const untracked = (git(root, ['ls-files', '--others', '--exclude-standard', '-z']) ?? '')
+        .split('\0')
+        .filter(Boolean)
+        .map((path) => ({ path, status: 'A', oldMode: '000000', newMode: null, oldBlob: null }));
+      return [...tracked, ...untracked];
+    },
+  };
+}
+
+/**
+ * Checks the changes since `mergeBase` against the list and the approvals.
+ * The branch is the working tree of `root`, or `commit` when given. Returns
+ * `{ adopting, ok, changes }`. `adopting` is true when the merge base has no
+ * list. Each change has `path`, `kind` (`changed`, `deleted`, `new` or
+ * `mode`), `keys` for a file protected by key, `hash`, and `verdict`:
+ * `approved` with its `approval`, `first` for a first config, or `refused`.
+ */
+export function checkProtectedConfigs({ root, mergeBase, paths = guardPaths(root), commit = null }) {
+  const listText = textAt(root, mergeBase, paths.list);
+  if (listText === null) return { adopting: true, ok: true, changes: [] };
+  const list = parseList(listText);
+  const branch = branchReader(root, commit);
+
+  // Whether the merge base holds a config of the repo, apart from the guard's own files.
+  const atBase = (git(root, ['ls-tree', '-r', '-z', '--name-only', mergeBase]) ?? '')
+    .split('\0')
+    .filter((path) => path && !paths.guard.includes(path));
+  const hasConfig = atBase.some((path) => {
+    const protection = protectionOf(list, path);
+    if (!protection) return false;
+    return protection.keys.length === 0 || heldKeys(textAt(root, mergeBase, path), protection.keys).length > 0;
+  });
+
+  // Only the approvals that the branch adds count, by hash and path.
+  const id = ({ hash, path }) => `${hash} ${path}`;
+  const before = new Set(parseApprovals(textAt(root, mergeBase, paths.approvals) ?? '').map(id));
+  const approvals = parseApprovals(branch.text(paths.approvals) ?? '').filter((a) => !before.has(id(a)));
+
+  const changes = [];
+  for (const { path, status, oldMode, newMode, oldBlob } of branch.changes(mergeBase)) {
+    const protection = protectionOf(list, path);
+    if (!protection) continue;
+    const now = branch.text(path);
+    const byKey = protection.keys.length > 0;
+    let keys;
+    if (byKey) {
+      keys = changedKeys(textAt(root, mergeBase, path), now, protection.keys);
+      if (keys.length === 0) continue;
+    }
+    const exists = now !== null;
+    const blob = exists ? branch.blob(path) : null;
+    const onlyMode = status === 'M' && oldMode !== newMode && oldBlob === blob;
+    const kind = !exists ? 'deleted' : status === 'A' ? 'new' : onlyMode ? 'mode' : 'changed';
+    const hash = !exists ? 'deleted' : byKey ? keysHash(now, protection.keys) : blob;
+    const change = { path, kind, hash, ...(keys ? { keys } : {}) };
+    const approval = approvals.find((a) => a.path === path && a.hash === hash);
+    if (approval) change.verdict = 'approved';
+    else if (kind === 'new' && !hasConfig) change.verdict = 'first';
+    else change.verdict = 'refused';
+    if (approval) change.approval = approval;
+    changes.push(change);
+  }
+  return { adopting: false, ok: changes.every((c) => c.verdict !== 'refused'), changes };
+}
+
+/** The lines that verify and the command print for a result. */
+export function describeProtected(result, paths) {
+  if (result.adopting) {
+    return [
+      `verify: protected configs: the merge base has no ${paths.list}, so this branch adopts the check and no config change is checked.`,
+    ];
+  }
+  if (result.changes.length === 0) return ['verify: protected configs: no protected file changed.'];
+  const lines = ['verify: protected configs changed since the merge base:'];
+  for (const change of result.changes) {
+    const what = change.keys ? `${change.kind} keys ${change.keys.join(', ')}` : change.kind;
+    if (change.verdict === 'approved') {
+      const { date, reason } = change.approval;
+      lines.push(`  ${change.path}: ${what}, approved on this branch${date ? ` on ${date}` : ''}${reason ? `: ${reason}` : ''}`);
+    } else if (change.verdict === 'first') {
+      lines.push(`  ${change.path}: ${what}, passes as a first config of the repo`);
+    } else {
+      lines.push(`  ${change.path}: ${what}, not approved. Fix the code instead, or ask the owner. The approval line: ${change.hash} ${change.path} <date> <reason>`);
+    }
+  }
+  if (!result.ok) {
+    lines.push(
+      `verify: a protected config changed without the owner's approval, so the check fails. Only the session that talks with the owner adds an approval to ${paths.approvals}, after the owner said yes to that file.`,
+    );
+  }
+  return lines;
+}
+
+/** The command: checks `--branch` against `--base` with this checkout's copy of the code and the list. */
+function main(args) {
+  const valueOf = (flag) => {
+    const joined = args.find((arg) => arg.startsWith(`${flag}=`));
+    return joined ? joined.slice(flag.length + 1) : args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined;
+  };
+  const branchRef = valueOf('--branch');
+  const baseRef = valueOf('--base') ?? 'HEAD';
+  const fail = (message) => {
+    console.error(`protected-configs: ${message}`);
+    return 2;
+  };
+  if (!branchRef || branchRef.startsWith('--')) return fail('--branch needs a branch, such as --branch task-12.');
+  const root = git(process.cwd(), ['rev-parse', '--show-toplevel'])?.trim();
+  if (!root) return fail('run it in the checkout of the base.');
+  const commit = git(root, ['rev-parse', '--verify', '--quiet', `${branchRef}^{commit}`])?.trim();
+  const baseCommit = git(root, ['rev-parse', '--verify', '--quiet', `${baseRef}^{commit}`])?.trim();
+  if (!commit) return fail(`found no branch ${branchRef}.`);
+  if (!baseCommit) return fail(`found no base ${baseRef}.`);
+  // In the branch's own checkout, HEAD is the branch, and the check would compare the branch with itself.
+  const head = git(root, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'])?.trim();
+  if (commit === baseCommit || commit === head) {
+    return fail(`${branchRef} is the checked-out HEAD or the base. Run it in the main checkout, on the base, before the merge.`);
+  }
+  // This file must be the base's copy, so the code that checks is code the branch did not change.
+  const self = relative(realpathSync(root), realpathSync(fileURLToPath(import.meta.url))).split('\\').join('/');
+  const atBase = self.startsWith('../') ? null : textAt(root, baseCommit, self);
+  if (atBase === null) {
+    // A copy that the base does not hold, such as a worktree's, could be any code. The base's own copy decides.
+    const copies = (git(root, ['ls-tree', '-r', '-z', '--name-only', baseCommit]) ?? '')
+      .split('\0')
+      .filter((path) => path === 'protected-configs.mjs' || path.endsWith('/protected-configs.mjs'));
+    if (copies.length > 0) {
+      return fail(`${self} is not at ${baseRef}. Run the base's copy, ${copies.join(' or ')}, in the main checkout.`);
+    }
+  } else if (atBase !== readFileSync(fileURLToPath(import.meta.url), 'utf8')) {
+    return fail(`${self} differs from its copy at ${baseRef}. Run it from a clean checkout of the base.`);
+  }
+  const mergeBase = git(root, ['merge-base', baseCommit, commit])?.trim();
+  if (!mergeBase) return fail(`${branchRef} has no common commit with ${baseRef}.`);
+  const paths = guardPaths(realpathSync(root), dirname(realpathSync(fileURLToPath(import.meta.url))));
+  const result = checkProtectedConfigs({ root, mergeBase, paths, commit });
+  console.log(`protected-configs: ${branchRef} against ${baseRef}, from the merge base ${mergeBase.slice(0, 12)}:`);
+  for (const line of describeProtected(result, paths)) console.log(line);
+  return result.ok ? 0 : 1;
+}
+
+/** Whether node runs this file as the command, not as a module that verify imports. */
+function invoked() {
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+if (invoked()) process.exitCode = main(process.argv.slice(2));

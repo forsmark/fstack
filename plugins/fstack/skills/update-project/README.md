@@ -12,7 +12,8 @@ it:
 `status` runs the audit and changes nothing. The audit compares the repo with
 the practice, part by part: the agent files, the ignored files, OpenSpec, the
 spec checks, affected tests and Backlog.md. It also reports the stack, but
-never changes it.
+never changes it. The affected-tests part covers the protected configs, and
+the ask rules in `.claude/settings.json` that guard their approvals.
 
 `/fstack:update-project` asks which parts to adopt. It adopts each one on the
 branch `chore/fstack-update`, with one commit per part, and adds to the repo's

@@ -1,0 +1,12 @@
+# The owner's approvals of changes to protected configs. See
+# protected-configs.mjs. One line for each approved file:
+#
+#   <hash> <path> <date> <reason>
+#
+# For a whole file the hash is `git hash-object <path>` of the approved
+# content. For a file that the list protects by key, such as package.json, it
+# is a hash of the protected keys' values, so a change to another key keeps
+# the approval. It is `deleted` for a deleted file. verify prints the line to
+# fill in. Only the approvals that a branch adds count. Only the session that
+# talks with the owner adds a line, after the owner said yes to that file. A
+# worker never adds one.

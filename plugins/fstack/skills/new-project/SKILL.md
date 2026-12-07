@@ -22,6 +22,7 @@ The result:
   openspec/                 config.yaml, specs/, changes/, checks.json, the baselines
   e2e/coverage/not-yet.txt  the coverage map's list, empty
   scripts/                  verify.mjs, verify/, heavy-lock.mjs, from affected-tests
+  .claude/settings.json     asks the owner before an edit of the config approvals
   tools/spec-checks/        the vendored spec-checks CLI
   .agents/skills/, .claude/skills/   OpenSpec skills, only while no global skills exist
 ```
@@ -125,6 +126,15 @@ mkdir -p scripts
 cp -r ${CLAUDE_PLUGIN_ROOT}/skills/affected-tests/templates/. scripts/
 ```
 
+Then add the ask rules for the config approvals:
+
+```bash
+mkdir -p .claude
+cp ${CLAUDE_SKILL_DIR}/templates/settings.json .claude/settings.json
+```
+
+verify now checks the protected configs: it fails when a branch changes a lint, format or compiler config, or the guard itself, without the owner's approval. Leave `scripts/verify/protected-configs.txt` as it is. The repo has no config yet, so the first stack change adds its configs as first configs. The `AGENTS.md` template already holds the rule on approvals, and the rule that the session that merges runs `node scripts/verify/protected-configs.mjs --branch <branch>` before each merge.
+
 Leave CONFIG in `scripts/verify.mjs` as it is. Its base is `main`, for local merges. Do not add the spec checks to `CONFIG.checks`: the template's own end-to-end test runs verify in a copy without `tools/`, and fails on that command. AGENTS.md lists the spec checks as their own command. The first OpenSpec change fills in the lint, typecheck and test commands, because the stack does not exist yet. Until then the full `verify.mjs` stops at the test step.
 
 ### 9. Check
@@ -167,8 +177,11 @@ The remote changes nothing in how branches merge. They still merge locally into 
 Tell the owner the next step: the first task, which sets up the stack. File it on `main` and claim it as the `backlog:practice` skill says. It carries the first OpenSpec change. That change:
 
 - adds the package manager, the language tooling, the linter, the formatter and the test runner, each set to skip `.claude/worktrees/`;
+- adds its lint, format and compiler configs, which pass as the repo's first configs, and a line for each other config of the stack in `scripts/verify/protected-configs.txt`;
 - fills in CONFIG in `scripts/verify.mjs` and the layout in `scripts/verify/affected.mjs`, with TESTS_RUN_FROM set to where the test runner runs and PROJECTS set when the test projects have no `package.json` of their own, and changes the sample tests in `scripts/verify/affected.test.mjs` and the end-to-end test in `scripts/verify/record.test.mjs` to match, keeping the `fstack template` line of each of these four files, as the affected-tests skill says;
 - adds the test runners to `coverage.adapters` in `openspec/checks.json`;
 - lists the new commands in `AGENTS.md`.
+
+`scripts/verify.mjs` and `scripts/verify/protected-configs.txt` are protected configs, so the change needs two approvals of the owner, one for each file: verify prints each line, and after the owner says yes, the session that talks with the owner adds them to `scripts/verify/config-approvals.txt`.
 
 Done when the folder has one commit, every check in step 9 passes, and the owner knows the first change.

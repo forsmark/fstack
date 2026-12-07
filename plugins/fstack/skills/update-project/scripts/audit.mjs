@@ -40,6 +40,8 @@ const AGENT_RULES = [
   { id: 'rule-affected', what: 'the affected list and the affected verify', test: /--affected --list/ },
   { id: 'rule-worktrees', what: 'worktrees go in .claude/worktrees/', test: /\.claude\/worktrees/ },
   // rule-merges is read with namesMerges in agentFilesPart.
+  { id: 'rule-config-approvals', what: 'only the session that talks with the owner approves a protected config change', test: /config-approvals/ },
+  { id: 'rule-config-merge', what: 'the session that merges checks the protected configs from the base first', test: /protected-configs\.mjs --branch/ },
   { id: 'rule-characters', what: 'invisible characters are written as braced escapes', test: /braced escape|\\u\{/ },
   // rule-words is built from the glossary file name in agentFilesPart.
 ];
@@ -559,10 +561,20 @@ function contentOf(file) {
   return file.endsWith('.test.mjs') ? { what: 'tests', of: testTitles } : { what: 'names', of: moduleNames };
 }
 
+/**
+ * The templates that a project makes its own: the list of protected configs
+ * and the owner's approvals. The audit checks only that they exist.
+ */
+export const PROJECT_OWNED = ['verify/protected-configs.txt', 'verify/config-approvals.txt'];
+
+/** The ask rules that new-project writes into the project's .claude/settings.json. */
+export const SETTINGS_TEMPLATE = join(NEW_PROJECT_TEMPLATES, 'settings.json');
+
 /** The state of the repo's copy of one affected-tests template. */
 function templateCheck(file, theirs, template) {
   const id = `file-${file}`;
   if (theirs == null) return check(id, 'missing', `scripts/${file}`);
+  if (PROJECT_OWNED.includes(file)) return check(id, 'ok', `scripts/${file}, the project's own`);
   if (theirs === template) return check(id, 'ok', `scripts/${file} is the template`);
   if (withoutFormatting(theirs) === withoutFormatting(template)) return check(id, 'ok', `scripts/${file} is the template, formatted`);
   if (fingerprintIn(template)) {
@@ -598,9 +610,40 @@ function affectedTestsPart(repo) {
     checks.push(lacks.length === 0 ? check('projects', 'ok', 'verify/affected.mjs has PROJECTS, packageOf, runsOf and TEST_FILE, for test projects without a package.json') : check('projects', 'old', `verify/affected.mjs lacks ${lacks.join(', ')}, which the new verify.mjs and verify/reads-across.mjs import`));
   }
   if (layout != null) checks.push(/\bTESTS_RUN_FROM\b/.test(layout) ? check('runs-from', 'ok', 'verify/affected.mjs says where the test runner runs') : check('runs-from', 'old', 'verify/affected.mjs has no TESTS_RUN_FROM, so the guard cannot see a bare read from the repository root'));
+  checks.push(
+    existsSync(join(scripts, 'verify', 'protected-configs.mjs')) && loadsGuard(verify)
+      ? check('protected-configs', 'ok', 'verify checks the protected configs')
+      : check('protected-configs', 'missing', 'verify does not check the protected configs, so a branch can loosen a lint, format or compiler config unseen'),
+  );
+  checks.push(askRuleCheck(repo));
   const base = /^\s*base:\s*['"]([^'"]+)['"]/m.exec(verify);
   checks.push(baseCheck('scripts/verify.mjs', base ? base[1] : null, mergeStyle(agentText(repo))));
   return checks;
+}
+
+/** Whether the code of verify.mjs, without its comments, imports the check of the protected configs. */
+export function loadsGuard(text) {
+  const code = tokens(text)
+    .filter((t) => t.type !== 'comment')
+    .map((t) => t.text)
+    .join(' ');
+  return /\bimport \( ['"]\.\/verify\/protected-configs\.mjs['"] \)|\bfrom ['"]\.\/verify\/protected-configs\.mjs['"]/.test(code);
+}
+
+/** Whether the project's .claude/settings.json asks the owner before an edit of the approvals. */
+function askRuleCheck(repo) {
+  const wanted = JSON.parse(readFileSync(SETTINGS_TEMPLATE, 'utf8')).permissions.ask;
+  const text = read(join(repo, '.claude', 'settings.json'));
+  let ask = [];
+  try {
+    ask = text == null ? [] : (JSON.parse(text)?.permissions?.ask ?? []);
+  } catch {
+    return check('ask-rule', 'warn', '.claude/settings.json is no valid JSON');
+  }
+  const lacks = wanted.filter((rule) => !(Array.isArray(ask) && ask.includes(rule)));
+  return lacks.length === 0
+    ? check('ask-rule', 'ok', '.claude/settings.json asks the owner before an edit of the config approvals')
+    : check('ask-rule', 'missing', `.claude/settings.json lacks the ask rules ${lacks.join(', ')}, which ask the owner before an edit of the config approvals`);
 }
 
 /** The items of the definition_of_done list in backlog/config.yml, or null when it has none. */
