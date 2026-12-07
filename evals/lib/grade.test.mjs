@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { grade, invalidReason, RULES, summarize } from './grade.mjs';
-import { cost, parseTrace } from './trace.mjs';
+import { cost, parseTrace, turns } from './trace.mjs';
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), '..', 'fixtures');
 const load = (name) => parseTrace(readFileSync(join(FIXTURES, `${name}.jsonl`), 'utf8'));
@@ -29,6 +29,11 @@ test('the cost is the highest total of the result events', () => {
   assert.equal(cost(load('budget-cut')), 10.02);
   assert.equal(cost(load('pocket-followed')), 0.42);
   assert.equal(cost(parseTrace('')), null);
+});
+
+test('the turns are the sum over the result events', () => {
+  assert.equal(turns(load('budget-cut')), 18);
+  assert.equal(turns(parseTrace('')), null);
 });
 
 // The verifier rule.

@@ -87,3 +87,13 @@ export function cost(trace) {
 export function resultOf(trace, call) {
   return trace.steps.find((s) => s.kind === 'tool_result' && s.id === call.id) ?? null;
 }
+
+/**
+ * The turns of the run. Each result event counts the turns of its own turn,
+ * such as one that a task notification started, so the run's turns are
+ * their sum.
+ */
+export function turns(trace) {
+  const values = trace.results.map((r) => r.num_turns).filter((v) => typeof v === 'number');
+  return values.length ? values.reduce((a, b) => a + b, 0) : null;
+}

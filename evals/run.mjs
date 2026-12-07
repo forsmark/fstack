@@ -28,7 +28,7 @@ import { pathToFileURL } from 'node:url';
 import { grade, RULES, summarize } from './lib/grade.mjs';
 import { claudeArgs, cleanSession, makeSandbox, removeSandbox, residue, sessionEnv } from './lib/sandbox.mjs';
 import { runSession } from './lib/session.mjs';
-import { cost, parseTrace } from './lib/trace.mjs';
+import { cost, parseTrace, turns } from './lib/trace.mjs';
 import { SCENARIOS } from './scenarios/index.mjs';
 
 const OPTIONS = {
@@ -109,7 +109,7 @@ export function gradeRun(runDir) {
     scenario: run.scenario,
     grade: grade(trace, run.rules, run),
     cost: cost(trace),
-    turns: trace.final?.num_turns ?? null,
+    turns: turns(trace),
     sessionId: trace.init?.session_id ?? null,
     denials,
     residue: run.residue ?? [],
