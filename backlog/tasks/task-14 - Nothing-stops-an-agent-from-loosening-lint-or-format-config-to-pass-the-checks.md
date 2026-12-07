@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@worker-14'
 created_date: '2026-12-07T10:08:06Z'
-updated_date: '2026-12-07T11:01:20Z'
+updated_date: '2026-12-07T11:05:21Z'
 labels:
   - practice
 dependencies: []
@@ -33,6 +33,63 @@ Source: the comparison of ecc (github.com/affaan-m/ecc at commit 4adeee6) on 202
 - [ ] #3 When the guard is part of the project practice, new-project sets it up and the update-project audit reports a repo that lacks it
 - [ ] #4 The docs say which files the guard covers, and why tsconfig.json is in or out
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+The owner answers questions Q1 to Q5 before the build. Each question names the recommended option. The build steps after them assume the recommendations.
+
+Q1. How the owner approves a config change.
+- A (recommended): a hash-bound approvals file, scripts/verify/config-approvals.txt. Each line holds the git blob hash of the approved content, the path, the date and the reason. A changed protected file passes when a line names its path and its current hash. An approved file that changes again waits again. A deleted file is approved with "deleted" in place of the hash.
+- B: a commit trailer on the branch, "Config-Approved: <path> <hash>", as Spec-Gate does for a proposal. It binds the same way and adds no file. Nothing can keep an agent from writing a commit message, so B cannot get the permission prompt of A.
+- C: an approval that the owner signs: a signed commit or tag, checked with git verify-commit against an allowed-signers file at the base. It holds only when the key needs the owner's touch or passphrase each time, because an agent runs as the same user. Heavy to set up.
+- D: a verify flag or variable, such as --approve-config. Any agent can pass it.
+How an agent is kept from approving its own change:
+1. A rule in AGENTS.md: a worker never writes an approval. The session that talks with the owner writes it only after the owner's own message says yes to that file, and names it in its report. The global CLAUDE.md already says that no agent message is the owner's consent.
+2. Visibility: --list and verify print each protected change and its approval line. The approval is a line in the branch's diff, so the review before the merge sees it beside the config change.
+3. A permission prompt, in the project's .claude/settings.json: permissions.ask holds Edit(scripts/verify/config-approvals.txt). An Edit or Write of the file then asks the owner, also in auto mode (Claude Code docs: an explicit ask rule still forces a prompt in auto mode).
+How far it goes: a Bash write such as echo >> matches no Edit rule. Only the Claude Code sandbox, with sandbox.filesystem.denyWrite on the file, stops that. fstack sets up no sandbox (DRAFT-4). Without it, 1 to 3 keep an honest agent from approving itself and show a dishonest one at the merge review. With the sandbox, only the owner's answer to a prompt writes an approval. In bypassPermissions mode nothing but C with a hardware key holds.
+Recommendation: A with 1 and 2. new-project writes the ask rule of 3 into the project's .claude/settings.json, and update-project adds it when the owner says yes. The sandbox stays with DRAFT-4.
+
+Q2. Which files the check protects, and how a project changes the list.
+Default list, at any depth, tracked files only:
+- ESLint: eslint.config.* (also shared files such as eslint.config.base.mjs), .eslintrc*, .eslintignore.
+- Prettier: .prettierrc*, prettier.config.*, .prettierignore, .editorconfig (Prettier reads it).
+- TypeScript: tsconfig*.json, such as tsconfig.base.json and tsconfig.build.json.
+- The guard itself: scripts/verify.mjs (its CONFIG.checks runs lint and typecheck, so dropping a step is the same loosening), the check's module and the list file. scripts/verify/affected.mjs stays out: workers add EXTRA_TESTS entries there as routine work, and the full verify runs every test anyway.
+- package.json, by key only: eslintConfig, prettier, and the scripts lint, typecheck and format. Options: (a) these keys (recommended), because "lint": "eslint . || true" is the cheapest loosening; (b) leave package.json out, as ecc leaves out pyproject.toml, and name the gap in the docs. The whole file stays out, because dependencies change in most branches.
+- Out by default: turbo.json, Vite, Vitest, Jest and Playwright configs. Editing them is ordinary work. A project can add them.
+tsconfig.json: (a) in, the whole file (recommended). The typecheck is one of the checks verify runs, and strict: false, noImplicitAny: false, skipLibCheck or a wider exclude passes it without fixing the code. ecc leaves tsconfig out because its edits are ordinary work. The cost here: each edit of an existing tsconfig waits for the owner. (b) in, by key: compilerOptions, extends, include, exclude, files. Needs a JSONC parser in a template that uses no packages, for little gain. (c) out, as ecc.
+How a project changes the list: scripts/verify/protected-configs.txt, one glob per line, with # comments, and "<glob> <key> <key>" for a key-level entry. The check reads the list as it is at the merge base, not on the branch, so a branch that shortens the list changes nothing for its own run. The list protects itself, so a change to it waits for the owner too.
+
+Q3. Any change, or only a loosening one.
+- A (recommended): refuse every change to a protected file that exists at the merge base: an edit, a delete, a rename, a mode change. ESLint and Prettier configs are code. Telling a loosening from a tightening needs the resolved config of each file, from eslint --print-config or tsc --showConfig, with the tools installed, and still misses an ignore list or a plugin version. A tightening is rare and cheap for the owner to approve, and an agent cannot argue past a rule that does not classify.
+- B: tightening passes and loosening waits. Only tsconfig flags can be read with any confidence.
+- C: refuse known loosening text only, such as "off" or strict: false. Easy to miss.
+New protected files:
+- a (recommended): a new protected file passes when the merge base holds no file that the list protects. That covers the repo's first configs, such as the first change after new-project. Once the repo has one, a new protected file waits too: a nearer config replaces or extends the one above it. A new eslint.config.mjs in a package replaces the root config there under turbo, and a new package tsconfig.json can set strict: false. This reads criterion 2's "a first config" as the repo's first. Its cost: a new workspace package's configs wait for the owner.
+- b: every new file passes, as in ecc. A nearer config can then loosen one package unseen.
+
+Q4. Where the check lives.
+- A: inside verify.mjs. One file, but verify.mjs carries CONFIG and the template hash line, and grows hard to test alone.
+- B (recommended): its own template files in affected-tests: scripts/verify/protected-configs.mjs (the check), scripts/verify/protected-configs.test.mjs, the list scripts/verify/protected-configs.txt and the empty scripts/verify/config-approvals.txt. verify.mjs runs it first, before CONFIG.checks, in the full and the affected run. --list prints its result, so the list's hash, and with it the gate, covers it. Projects do not edit the module, so the audit compares it byte for byte, as it does heavy-lock.mjs. The list and the approvals are the project's own files: the audit checks only that they exist. A pass record is written only after the check passed, so a merge step that skips verify by the record stays covered.
+- C: spec-checks. It has baselineAtBase and baseRefs and vendors to tools/, but it is about OpenSpec and opts in through openspec/checks.json. A repo with verify and no OpenSpec would lack the guard, and the owner's decision says the affected verify fails.
+
+Q5. How a repo that adopts the practice starts.
+- A (recommended): when the merge base has no protected-configs.txt, the check passes and says so: "the base has no protected-config list: this branch adopts the check, so it checks no config change". This is the rule of baselineAtBase in spec-checks. Configs already in the repo are no change, so they never fail. Only edits after the adoption merges count. The adoption branch may itself change a config, such as adding .claude/worktrees/ to the ESLint ignores, and the update-project report names each such change for the owner. In new-project, the first commit holds the list and no config. The first stack change adds the configs as new files, which pass by Q3 rule a. A branch made before the adoption is checked once it merges the base in: verify records a pass only on a branch that holds the newest base commit.
+- B: the adoption branch writes an approval line for every existing config. Noise, and no gain: existing files are no change.
+- C: a one-off flag for the first run. Any later branch can pass it too.
+
+Build steps, after the answers:
+1. affected-tests templates: verify/protected-configs.mjs (parse the list at the merge base, find the protected files changed since it, match approvals by blob hash, the no-list and first-config rules, the package.json keys), the default protected-configs.txt, an empty config-approvals.txt with a header, and protected-configs.test.mjs: unit tests and runs in a temp git repo for an edit refused, an approved hash passing, an edit after the approval refused, a delete and a rename refused, a first config passing, a later new config waiting, a base without the list passing with its note, a branch's own list change not changing its run, and a package.json key change.
+2. verify.mjs runs the check first and prints it in the list. New fstack template line. record.test.mjs gets an end-to-end test of an unapproved config change failing verify and showing in --list, and its new line.
+3. affected-tests SKILL.md and README: a section on protected configs that says which files, why tsconfig.json is in, how the owner approves, how a project changes the list, and the limits: inline eslint-disable, @ts-ignore and @ts-nocheck in code, configs off the list, and a Bash write to the approvals file without the sandbox.
+4. new-project: SKILL.md step 8 and step 12, templates/AGENTS.md rule lines (a worker never writes an approval; when verify refuses a config change, fix the code or ask the owner), and the ask rule of Q1 in a project .claude/settings.json.
+5. update-project: audit.mjs reads the new templates (the module byte for byte, the list and the approvals present or missing) and an AGENTS.md rule line; audit.test.mjs covers each; SKILL.md says how an existing repo adopts the check, as in Q5.
+6. Checks: node --test plugins/fstack/skills/update-project/scripts/audit.test.mjs; the templates copied into a scratch git repo with node --test "scripts/**/*.test.mjs" there; node scripts/check-repo.mjs; node --test "scripts/**/*.test.mjs".
+
+Follow-up, outside this task: inline disables in code (eslint-disable, @ts-expect-error, @ts-nocheck) could get a count baseline; test configs that loosen a run (passWithNoTests, coverage thresholds); the sandbox of DRAFT-4.
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
