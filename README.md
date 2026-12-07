@@ -24,9 +24,10 @@ output-styles/  output styles, linked into ~/.claude/output-styles/
 global/         CLAUDE.md, linked to ~/.claude/CLAUDE.md
 statusline/     the status line script, which you link by hand
 install.sh      links and installs all of the above, except the status line
+scripts/        the check that holds this repo to its own rules
 ```
 
-Each plugin and skill has a README in its own folder.
+Each plugin, and each skill of the fstack plugin, has a README in its own folder.
 
 ## Install
 
@@ -196,7 +197,11 @@ To remove Context7, run `npx ctx7 remove --claude --mcp`.
   `new-project` and `update-project`. The update-project audit must find
   the new part, and its steps must say how an existing repo adopts it.
 
-Then run `install.sh`.
+Run `node scripts/check-repo.mjs` from the repo root. It checks each rule
+above except the last, and the frontmatter of each agent and skill. It also
+checks each file that git tracks or would add for a home path of a real user
+and for an invisible or bidirectional character. Each failure names the file
+and the rule. Then run `install.sh`.
 
 ## For agents
 
@@ -268,6 +273,9 @@ To set up Context7, follow the steps in [Context7](#context7).
 - For spec-checks development: `cd plugins/spec-checks && pnpm install && pnpm test`.
 - For backlog development: `cd plugins/backlog && pnpm test`. The end-to-end
   tests skip without the `backlog` CLI.
+- For a change to this repository: `node scripts/check-repo.mjs` from the
+  repo root, and for a change to the check itself,
+  `node --test "scripts/**/*.test.mjs"`.
 - For update-project development:
   `node --test plugins/fstack/skills/update-project/scripts/audit.test.mjs`.
 - For affected-tests development: copy `plugins/fstack/skills/affected-tests/templates/`
