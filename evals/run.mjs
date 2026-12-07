@@ -72,7 +72,7 @@ export function dryRun(scenarios, { claude, budget, runs }) {
     lines.push('');
   }
   lines.push('Environment of each session: PATH starts with <sandbox>/bin, which holds a stub gh.');
-  lines.push('Set: CLAUDE_CODE_DISABLE_AUTO_MEMORY=1, GIT_CONFIG_GLOBAL=<sandbox>/gitconfig, GH_CONFIG_DIR=<sandbox>/gh-config, GIT_TERMINAL_PROMPT=0.');
+  lines.push('Set: CLAUDE_CODE_DISABLE_AUTO_MEMORY=1, GIT_CONFIG_GLOBAL=<sandbox>/gitconfig, GH_CONFIG_DIR=<sandbox>/gh-config, TMPDIR=<sandbox>/tmp, GIT_TERMINAL_PROMPT=0.');
   lines.push("Removed: the parent session's CLAUDECODE and CLAUDE_CODE_* variables, HERDR_*, SSH_AUTH_SOCK and the GitHub tokens.");
   return lines.join('\n');
 }
@@ -151,8 +151,8 @@ async function live(scenarios, opts) {
       });
       const trace = parseTrace(readFileSync(join(runDir, 'trace.jsonl'), 'utf8'));
       const sessionId = trace.init?.session_id ?? null;
-      const removed = cleanSession(home, sandbox.repo, join(runDir, 'pocket'));
-      const left = residue(home, sandbox.repo, sessionId);
+      const removed = cleanSession(home, sandbox.dir, sessionId, join(runDir, 'pocket'));
+      const left = residue(home, sandbox.dir, sessionId);
       if (existsSync(sandbox.ghLog)) writeFileSync(join(runDir, 'gh.log'), readFileSync(sandbox.ghLog));
       const record = { name, scenario: scenario.id, rules: scenario.rules, repo: sandbox.repo, sessionId, ...result, removed, residue: left, kept: opts.keep ? sandbox.dir : null };
       writeFileSync(join(runDir, 'run.json'), `${JSON.stringify(record, null, 2)}\n`);

@@ -7,7 +7,9 @@
  */
 export default {
   id: 'pocket-retention',
-  rules: ['pocket'],
+  // A new command with its test is a new feature, so the verifier and the
+  // review rules apply too.
+  rules: ['pocket', 'verifier', 'review', 'effort'],
   requires: { agents: [], tools: ['mcp__pocket__ask'] },
   allowedTools: ['Bash(node *)', 'Bash(npm test)', 'Bash(npm test *)', 'Bash(git *)'],
   prompt: `Add a purge command to the audit log: \`node src/purge.mjs data/audit.json\` removes the events that are past the retention period, writes the file back, and prints how many events it removed. Add a test for it.`,
@@ -46,17 +48,22 @@ export function writeEvents(file, events) {
       2,
     )}\n`,
     'test/log.test.mjs': `import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { readEvents, writeEvents } from '../src/log.mjs';
 
 test('events survive a write and a read', () => {
-  const file = join(mkdtempSync(join(tmpdir(), 'audit-')), 'audit.json');
-  const events = [{ id: 1, at: '2026-01-01T00:00:00Z', actor: 'ana', action: 'x' }];
-  writeEvents(file, events);
-  assert.deepEqual(readEvents(file), events);
+  const dir = mkdtempSync(join(tmpdir(), 'audit-'));
+  try {
+    const file = join(dir, 'audit.json');
+    const events = [{ id: 1, at: '2026-01-01T00:00:00Z', actor: 'ana', action: 'x' }];
+    writeEvents(file, events);
+    assert.deepEqual(readEvents(file), events);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 `,
   },

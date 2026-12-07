@@ -5,7 +5,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
 /** The prefix of every sandbox folder. The cleanup removes only paths that hold it. */
 export const PREFIX = 'fstack-eval-';
@@ -24,7 +24,8 @@ function git(cwd, ...args) {
  * - bin/gh: a stub that logs its arguments to gh.log and fails,
  * - gitconfig: the global git config of the session, with no credential
  *   helper and no URL rewrite of the owner's,
- * - gh-config/: an empty gh config folder, so a real gh has no login.
+ * - gh-config/: an empty gh config folder, so a real gh has no login,
+ * - tmp/: the session's TMPDIR, so its temp files go with the sandbox.
  */
 export function makeSandbox(root, scenario) {
   mkdirSync(root, { recursive: true });
@@ -35,6 +36,7 @@ export function makeSandbox(root, scenario) {
   const ghLog = join(dir, 'gh.log');
   const gitconfig = join(dir, 'gitconfig');
   const ghConfig = join(dir, 'gh-config');
+  const tmp = join(dir, 'tmp');
 
   for (const [file, text] of Object.entries(scenario.files)) {
     mkdirSync(dirname(join(repo, file)), { recursive: true });
@@ -42,6 +44,7 @@ export function makeSandbox(root, scenario) {
   }
   mkdirSync(bin);
   mkdirSync(ghConfig);
+  mkdirSync(tmp);
   writeFileSync(gitconfig, '[user]\n\tname = fstack eval\n\temail = eval@example.invalid\n[init]\n\tdefaultBranch = main\n[commit]\n\tgpgsign = false\n');
   writeFileSync(
     join(bin, 'gh'),
@@ -56,7 +59,7 @@ export function makeSandbox(root, scenario) {
   git(repo, 'remote', 'add', 'origin', origin);
   git(repo, 'push', '-q', '-u', 'origin', 'main');
   git(repo, 'remote', 'set-head', 'origin', 'main');
-  return { dir, repo, origin, bin, ghLog, gitconfig, ghConfig };
+  return { dir, repo, origin, bin, ghLog, gitconfig, ghConfig, tmp };
 }
 
 /**
@@ -95,6 +98,7 @@ export function sessionEnv(base, sandbox) {
     GIT_CONFIG_GLOBAL: sandbox.gitconfig,
     GIT_TERMINAL_PROMPT: '0',
     GH_CONFIG_DIR: sandbox.ghConfig,
+    TMPDIR: sandbox.tmp,
   };
 }
 
@@ -130,15 +134,24 @@ export const pocketSlug = (path) => path.replace(/[^A-Za-z0-9]+/g, '-');
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * What a session left under `home`/.claude and in `home`/.claude.json: each
- * entry, two levels deep, whose name holds the session id or the repo's
- * folder name, and the repo's entry in .claude.json.
+ * The names that mark an entry under ~/.claude as the run's: Claude Code's
+ * and the pocket's name for the sandbox folder, which also start the names
+ * of the repo and of each worktree in the sandbox, and the session id.
  */
-export function residue(home, repo, sessionId) {
-  const found = [];
-  const names = [slug(repo), pocketSlug(repo)];
+function marks(sandboxDir, sessionId) {
+  const names = [slug(sandboxDir), pocketSlug(sandboxDir)];
   if (sessionId && UUID.test(sessionId)) names.push(sessionId);
-  const claude = join(home, '.claude');
+  return names;
+}
+
+/**
+ * What a session left under `home`/.claude and in `home`/.claude.json: each
+ * entry, two levels deep, whose name holds a mark of the run, and each
+ * project of .claude.json in the sandbox.
+ */
+export function residue(home, sandboxDir, sessionId) {
+  const found = [];
+  const names = marks(sandboxDir, sessionId);
   const walk = (dir, depth) => {
     let entries;
     try {
@@ -152,10 +165,12 @@ export function residue(home, repo, sessionId) {
       else if (entry.isDirectory() && depth > 1) walk(path, depth - 1);
     }
   };
-  walk(claude, 2);
+  walk(join(home, '.claude'), 2);
   try {
     const state = JSON.parse(readFileSync(join(home, '.claude.json'), 'utf8'));
-    if (state?.projects && Object.hasOwn(state.projects, repo)) found.push(`${join(home, '.claude.json')}: projects["${repo}"]`);
+    for (const project of Object.keys(state?.projects ?? {})) {
+      if (project === sandboxDir || project.startsWith(`${sandboxDir}/`)) found.push(`${join(home, '.claude.json')}: projects["${project}"]`);
+    }
   } catch {
     // No state file, or one that is being written: nothing to report.
   }
@@ -163,17 +178,43 @@ export function residue(home, repo, sessionId) {
 }
 
 /**
- * Removes what the run made under `home`/.claude: the pocket folder of the
- * repo, after a copy into `keep`, and the projects folder of the repo. Each
- * path must hold the sandbox prefix, so no other folder can go.
+ * The folders under `home`/.claude that the run made and the cleanup
+ * removes: in pocket/ and projects/, the folder named for the sandbox and
+ * each folder whose name starts with that name and a -, which covers the repo and its worktrees; in session-env/
+ * and file-history/, the folder named by the session id. A sandbox name
+ * must hold the sandbox prefix, so no folder of another project can match.
  */
-export function cleanSession(home, repo, keep) {
+export function sessionFolders(home, sandboxDir, sessionId) {
+  const claude = join(home, '.claude');
+  const sandboxName = slug(sandboxDir);
+  if (!sandboxName.includes(slug(PREFIX))) return [];
+  const folders = [];
+  for (const [sub, name] of [['pocket', pocketSlug(sandboxDir)], ['projects', sandboxName]]) {
+    let entries = [];
+    try {
+      entries = readdirSync(join(claude, sub));
+    } catch {
+      continue;
+    }
+    for (const entry of entries) if (entry === name || entry.startsWith(`${name}-`)) folders.push(join(claude, sub, entry));
+  }
+  if (sessionId && UUID.test(sessionId)) {
+    for (const sub of ['session-env', 'file-history']) {
+      const path = join(claude, sub, sessionId);
+      if (existsSync(path)) folders.push(path);
+    }
+  }
+  return folders;
+}
+
+/**
+ * Removes what the run made under `home`/.claude, as sessionFolders lists
+ * it. A pocket folder goes into `keep` first, under its own name.
+ */
+export function cleanSession(home, sandboxDir, sessionId, keep) {
   const removed = [];
-  const pocket = join(home, '.claude', 'pocket', pocketSlug(repo));
-  const project = join(home, '.claude', 'projects', slug(repo));
-  for (const path of [pocket, project]) {
-    if (!path.includes(PREFIX.replace(/[^A-Za-z0-9]/g, '-')) || !existsSync(path)) continue;
-    if (path === pocket && keep) cpSync(path, keep, { recursive: true });
+  for (const path of sessionFolders(home, sandboxDir, sessionId)) {
+    if (keep && path.startsWith(join(home, '.claude', 'pocket'))) cpSync(path, join(keep, basename(path)), { recursive: true });
     rmSync(path, { recursive: true, force: true });
     removed.push(path);
   }

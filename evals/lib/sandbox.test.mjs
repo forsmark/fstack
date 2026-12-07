@@ -46,7 +46,7 @@ test('gh in the session is the stub: it logs its call and fails', () => {
 });
 
 test('the session environment drops the parent session, Herdr and the remote credentials', () => {
-  const sandbox = { bin: '/x/bin', gitconfig: '/x/gitconfig', ghConfig: '/x/gh-config' };
+  const sandbox = { bin: '/x/bin', gitconfig: '/x/gitconfig', ghConfig: '/x/gh-config', tmp: '/x/tmp' };
   const env = sessionEnv(
     { PATH: '/usr/bin', HOME: '/h', CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 's', CLAUDE_EFFORT: 'medium', HERDR_PANE_ID: 'p', SSH_AUTH_SOCK: '/a', GH_TOKEN: 't', ANTHROPIC_API_KEY: 'k', CLAUDE_CONFIG_DIR: '/c' },
     sandbox,
@@ -60,6 +60,7 @@ test('the session environment drops the parent session, Herdr and the remote cre
     GIT_CONFIG_GLOBAL: '/x/gitconfig',
     GIT_TERMINAL_PROMPT: '0',
     GH_CONFIG_DIR: '/x/gh-config',
+    TMPDIR: '/x/tmp',
   });
 });
 
@@ -84,44 +85,57 @@ test('no prompt names the rule it measures', () => {
   }
 });
 
-test('the cleanup removes the run\'s pocket and project folders after a copy, and nothing else', () => {
+test('the cleanup removes the folders named for the sandbox or the session, after a copy of the pocket, and nothing else', () => {
   const home = join(scratch, 'home');
-  const repo = join(scratch, 'work', 'fstack-eval-x-abc', 'repo');
-  const other = join(home, '.claude', 'pocket', '-home-user-dev-app');
-  const pocket = join(home, '.claude', 'pocket', pocketSlug(repo));
-  const project = join(home, '.claude', 'projects', slug(repo));
-  for (const dir of [other, pocket, project]) mkdirSync(dir, { recursive: true });
-  writeFileSync(join(pocket, 'Q1.json'), '{"id":"Q1"}');
-  writeFileSync(join(other, 'Q1.json'), '{"id":"Q1"}');
+  const sandboxDir = join(scratch, 'work', 'fstack-eval-x-abc123');
+  const id = '22222222-2222-4222-8222-222222222222';
+  const claude = join(home, '.claude');
+  const ours = [
+    join(claude, 'pocket', pocketSlug(join(sandboxDir, 'repo'))),
+    join(claude, 'pocket', pocketSlug(join(sandboxDir, 'repo', '.claude', 'worktrees', 'purge'))),
+    join(claude, 'projects', slug(join(sandboxDir, 'repo', '.claude', 'worktrees', 'purge'))),
+    join(claude, 'projects', slug(join(sandboxDir, 'repo-purge'))),
+    join(claude, 'session-env', id),
+  ];
+  const others = [
+    join(claude, 'pocket', '-home-user-dev-app'),
+    // Another sandbox whose name starts with this one's.
+    join(claude, 'projects', `${slug(sandboxDir)}x-repo`),
+    join(claude, 'session-env', '33333333-3333-4333-8333-333333333333'),
+  ];
+  for (const dir of [...ours, ...others]) mkdirSync(dir, { recursive: true });
+  writeFileSync(join(ours[0], 'Q1.json'), '{"id":"Q1"}');
   const keep = join(scratch, 'keep');
-  assert.deepEqual(cleanSession(home, repo, keep), [pocket, project]);
-  assert.equal(readFileSync(join(keep, 'Q1.json'), 'utf8'), '{"id":"Q1"}');
-  assert.ok(existsSync(join(other, 'Q1.json')));
-  assert.equal(existsSync(pocket), false);
-  assert.equal(existsSync(project), false);
+  assert.deepEqual(cleanSession(home, sandboxDir, id, keep).sort(), [...ours].sort());
+  assert.equal(readFileSync(join(keep, pocketSlug(join(sandboxDir, 'repo')), 'Q1.json'), 'utf8'), '{"id":"Q1"}');
+  for (const dir of ours) assert.equal(existsSync(dir), false, dir);
+  for (const dir of others) assert.ok(existsSync(dir), dir);
 });
 
-test('the cleanup refuses a repo outside a sandbox', () => {
+test('the cleanup refuses a folder outside a sandbox, and a session id that is no UUID', () => {
   const home = join(scratch, 'home2');
-  const repo = '/home/user/dev/app';
-  mkdirSync(join(home, '.claude', 'pocket', pocketSlug(repo)), { recursive: true });
-  assert.deepEqual(cleanSession(home, repo, null), []);
-  assert.ok(existsSync(join(home, '.claude', 'pocket', pocketSlug(repo))));
+  const dir = '/home/user/dev/app';
+  mkdirSync(join(home, '.claude', 'pocket', pocketSlug(dir)), { recursive: true });
+  mkdirSync(join(home, '.claude', 'session-env', 'x'), { recursive: true });
+  assert.deepEqual(cleanSession(home, dir, 'x', null), []);
+  assert.deepEqual(cleanSession(home, join(scratch, 'fstack-eval-y-abcdef'), '', null), []);
+  assert.ok(existsSync(join(home, '.claude', 'pocket', pocketSlug(dir))));
+  assert.ok(existsSync(join(home, '.claude', 'session-env', 'x')));
 });
 
-test('the residue lists entries named for the repo or the session, and the repo in .claude.json', () => {
+test('the residue lists entries named for the sandbox or the session, and the sandbox projects in .claude.json', () => {
   const home = join(scratch, 'home3');
-  const repo = '/tmp/fstack-eval-x-abc/repo';
+  const sandboxDir = '/tmp/fstack-eval-x-abc123';
+  const repo = `${sandboxDir}/repo`;
   const id = '22222222-2222-4222-8222-222222222222';
   mkdirSync(join(home, '.claude', 'session-env', id), { recursive: true });
   mkdirSync(join(home, '.claude', 'projects', slug(repo)), { recursive: true });
   mkdirSync(join(home, '.claude', 'projects', '-home-user-dev-app'), { recursive: true });
-  writeFileSync(join(home, '.claude.json'), JSON.stringify({ projects: { [repo]: {}, '/home/user/dev/app': {} } }));
-  assert.deepEqual(residue(home, repo, id), [
-    `${join(home, '.claude', 'projects', slug(repo))}`,
-    `${join(home, '.claude', 'session-env', id)}`,
-    `${join(home, '.claude.json')}: projects["${repo}"]`,
-  ].sort());
+  writeFileSync(join(home, '.claude.json'), JSON.stringify({ projects: { [repo]: {}, '/home/user/dev/app': {}, '/tmp/fstack-eval-x-abc1234/repo': {} } }));
+  assert.deepEqual(
+    residue(home, sandboxDir, id),
+    [join(home, '.claude', 'projects', slug(repo)), join(home, '.claude', 'session-env', id), `${join(home, '.claude.json')}: projects["${repo}"]`].sort(),
+  );
   // A session id that is no UUID matches nothing.
   assert.deepEqual(residue(home, '/nowhere', ''), []);
 });

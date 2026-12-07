@@ -57,7 +57,10 @@ test('a live run grades the trace, reports each rule, keeps the pocket questions
   assert.match(call.env.PATH, /fstack-eval-pocket-retention-[^:]+\/bin:/);
   // The pocket question moved into the output, the sandbox is gone, and the summary holds the run.
   const runDir = join(r.out, 'pocket-retention-1');
-  assert.ok(existsSync(join(runDir, 'pocket', 'Q1.json')));
+  const [kept] = readdirSync(join(runDir, 'pocket'));
+  assert.match(kept, /fstack-eval-pocket-retention-.+-repo$/);
+  assert.ok(existsSync(join(runDir, 'pocket', kept, 'Q1.json')));
+  assert.match(call.env.TMPDIR, /fstack-eval-pocket-retention-[^/]+\/tmp$/);
   assert.deepEqual(readdirSync(join(r.home, '.claude', 'pocket')), []);
   assert.deepEqual(readdirSync(r.work), []);
   const summary = JSON.parse(readFileSync(join(r.out, 'summary.json'), 'utf8'));
