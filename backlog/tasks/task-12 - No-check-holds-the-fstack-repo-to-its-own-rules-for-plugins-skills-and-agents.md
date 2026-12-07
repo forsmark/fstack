@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@worker-12'
 created_date: '2026-12-07T10:07:54Z'
-updated_date: '2026-12-07T10:17:47Z'
+updated_date: '2026-12-07T10:19:24Z'
 labels:
   - repo-checks
 dependencies: []
@@ -40,3 +40,15 @@ Source: the comparison of ecc (github.com/affaan-m/ecc at commit 4adeee6) on 202
 - [ ] #3 It fails on a home path of a real user or an invisible or bidirectional Unicode character in a tracked file, and passes visible non-ASCII text such as emoji
 - [ ] #4 It passes on the current checkout, and the "For agents" section of README.md names it with the other development checks
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Add scripts/check-repo.mjs, run as node scripts/check-repo.mjs from the repo root. Node 22 built-ins only. It prints one line per failure: <file>: <rule>: <message>, and exits 1 on any failure.
+2. Rules from Add to the stack: each plugins/<name>/ has README.md, .claude-plugin/plugin.json whose name is <name>, and an entry in .claude-plugin/marketplace.json with that name and source ./plugins/<name>; each marketplace entry points at a plugin folder. Each plugins/fstack/skills/<name>/ has SKILL.md and README.md. Each agent plugins/<plugin>/agents/<name>.md is named as <plugin>:<name> in that plugin's README. output-styles/ holds only .md files. The practice rule (new-project and update-project change together) is not machine-checkable and stays out.
+3. Frontmatter: agents and every SKILL.md need name and description, and name equals the file or folder name (an fstack rule; Claude Code itself requires these only for agents). model must be a value the docs list: agents sonnet, opus, haiku, fable, inherit or a full claude- model ID; skills also take /model values best, opusplan and the [1m] suffix. effort must be low, medium, high, xhigh or max. Source: code.claude.com/docs/en/sub-agents, /skills and /model-config, read 2026-12-07.
+4. Tracked and untracked-not-ignored files: refuse a home path of a real user (/home/<name>, /Users/<name>, C:\Users\<name>, and the -home-<name>- form of Claude project folders), with a list of placeholder names that pass (user, you, test, u, example and like). Refuse invisible and bidirectional characters (zero-width, word joiner, BOM, bidi controls, tag characters, variation selectors, fillers). Emoji pass: VS15/VS16 right after an emoji or keycap base, and ZWJ between emoji parts.
+5. scripts/check-repo.test.mjs with node:test: one failing case per rule in a temp git repo, a pass on a clean fixture with emoji, and a pass on the real checkout.
+6. README.md: name the check in For agents with the other development checks, and in Add to the stack.
+7. Run the check, the new tests and the audit tests; fix any file the check finds broken.
+<!-- SECTION:PLAN:END -->
