@@ -30,7 +30,12 @@ pocket questions it made. `summary.json` holds the grades of all runs.
 
 ## What one run costs
 
-COST_PLACEHOLDER
+On 2026-12-07, on the default model (Opus 5.5), four sessions cost $3.61,
+$2.74, $2.83 and $2.63: about $3 for each session, and about $5.50 for one
+run of both scenarios. Each session took 6 to 24 minutes, because the
+sessions follow the rules: each one calls the verifier, often twice, and the
+code-review skill. A session that hits the budget cap stops, and its run is
+invalid.
 
 Each run is a full session on the default model, and the costs vary from run
 to run. The report gives the cost of each run, from the `total_cost_usd` of
@@ -122,7 +127,25 @@ Code session (`CLAUDECODE`, `CLAUDE_CODE_SESSION_ID` and the like), the
 
 ## What a run leaves behind
 
-LEFT_PLACEHOLDER
+The session writes some files under `~/.claude` even with
+`--no-session-persistence`. After each run the harness removes what is
+named for the run's sandbox or session id, and lists in the report what it
+finds left:
+
+| What | Where | After the run |
+| --- | --- | --- |
+| The run's pocket questions | `~/.claude/pocket/<sandbox repo>/` | Copied into the output folder, then removed. They never reach the pocket of a real project, because the pocket names its folder after the session's repo. |
+| Subagent metadata, for a session in a worktree | `~/.claude/projects/<sandbox repo>-...-worktrees-<name>/` | Removed. |
+| The session's environment folder | `~/.claude/session-env/<session id>/` | Removed. |
+| Its file history, when there is one | `~/.claude/file-history/<session id>/` | Removed. |
+| Its shell snapshot | `~/.claude/shell-snapshots/` | Claude Code removes it when the session ends. |
+| One entry for each folder the session worked in | `projects` in `~/.claude.json` | **Left.** The report lists it. The harness does not edit `~/.claude.json`, because Claude Code rewrites that file while other sessions run. Each entry is a few lines of defaults for a folder that no longer exists. |
+| The traces | the output folder | Kept. That is the result. Delete the folder when you are done. |
+
+The session writes no auto memory and no prompt history: the runs on
+2026-12-07 left no line in `~/.claude/history.jsonl`. A session's temp files
+go to its own `TMPDIR` in the sandbox, so they go with the sandbox. Every
+session also counts in the owner's usage windows.
 
 ## Limits
 
