@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@worker-11'
 created_date: '2026-12-07T10:07:54Z'
-updated_date: '2026-12-07T12:21:17Z'
+updated_date: '2026-12-07T12:21:26Z'
 labels:
   - global-claude-md
 dependencies: []
@@ -76,9 +76,9 @@ Live session 5 of 6 (2026-12-07): pocket-retention on the fixed harness, valid, 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Adds evals/, a harness that runs scenarios against rules of global/CLAUDE.md in real claude -p sessions and reports for each rule how many runs followed it. Each session runs in a temp git repo with a local bare origin, a stub gh, its own TMPDIR and git config, with the owner's CLAUDE.md and plugins, in acceptEdits mode with an allow list and no permission prompts. A plain-code grader reads the stream-json trace: verifier (fstack:verifier after the first change), review (code-review at high), effort (effort on each non-fstack agent call), pocket (mcp__pocket__ask accepted, then work). Two scenarios, verifier-feature and pocket-retention, name no rule. A dry run prints each prompt and command; --grade regrades saved traces.
+Adds evals/, a harness that runs scenarios against rules of global/CLAUDE.md in real claude -p sessions and reports for each rule how many runs followed it. Each session runs in a temp git repo with a local bare origin, a stub gh, its own TMPDIR and git config that allow only the file protocol, with the owner's CLAUDE.md and plugins, in acceptEdits mode with an allow list, deny rules that close the owner's own allow rules, the config folder, git on other folders and pushes, and no permission prompts. The session runs in its own process group, and cleanup runs after a normal end, an error or SIGINT and SIGTERM. A plain-code grader reads the stream-json trace: verifier (fstack:verifier after the first change), review (built-in code-review at high), effort (effort on each agent call except fstack agents and forks), pocket (an accepted mcp__pocket__ask, then work). Only a change tool or an agent that writes counts as work. Two scenarios, verifier-feature and pocket-retention, name no rule. A dry run prints each prompt and command; --grade regrades saved traces.
 
-Verification: 40 node:test tests on hand-written fixtures, sandbox tests and a fake claude, which start no session; node scripts/check-repo.mjs passes. 4 live sessions of the 6 allowed, $11.81 in total: every run followed every rule that applied (pocket 2/2, verifier 4/4, review 4/4, effort n/a 4 times).
+Verification: 59 node:test tests on fixtures, sandbox tests and a fake claude, which start no session; node scripts/check-repo.mjs passes; the dry run prints both scenarios. 5 live sessions of the 6 allowed, $14.35 in total: every run followed every rule that applied (pocket 3/3, verifier 5/5, review 5/5, effort n/a 5 times). The fifth ran on the fixed harness and still loaded the pocket tools and fstack:verifier.
 
-Risks and follow-ups: no control arm, so a pass does not show that the rule causes the behaviour (the GateGuard lesson); the effort check never applied; no scenario for the end-of-round cleanup rule; each run leaves a projects entry in ~/.claude.json; a background verifier whose report the session never reads still passes.
+Risks and follow-ups: no control arm, so a pass does not show that the rule causes the behaviour; the effort check never applied; no scenario for the end-of-round cleanup rule; each run adds a projects entry to ~/.claude.json (the owner accepts this); a background verifier whose report the session never reads still passes; the sandbox is no file system boundary (node -e, git after a cd).
 <!-- SECTION:FINAL_SUMMARY:END -->
