@@ -13,6 +13,7 @@ named `fstack`.
 - [Deny list](#deny-list)
 - [Status line](#status-line)
 - [Context7](#context7)
+- [Evals](#evals)
 - [Add to the stack](#add-to-the-stack)
 - [For agents](#for-agents)
 
@@ -26,6 +27,7 @@ global/         CLAUDE.md, linked to ~/.claude/CLAUDE.md, and the deny list
 statusline/     the status line script, which you link by hand
 install.sh      links and installs all of the above, except the status line
 scripts/        the check that holds this repo to its own rules, and the tests
+evals/          scenarios that measure whether Claude follows global/CLAUDE.md
 ```
 
 Each plugin, and each skill of the fstack plugin, has a README in its own folder.
@@ -287,6 +289,20 @@ set it up. To set it up on a machine:
 
 To remove Context7, run `npx ctx7 remove --claude --mcp`.
 
+## Evals
+
+[evals/](evals/README.md) measures whether Claude follows the rules of
+`global/CLAUDE.md`. It runs scenarios in real `claude -p` sessions, each in a
+temp git repo with a local bare origin and a stub `gh`, and grades the tool
+calls of each session with plain code. The report says, for each rule, how
+many runs followed it. Two scenarios cover the verifier rule and the pocket
+rule. Each run is a paid session, so start with the dry run:
+
+```bash
+node evals/run.mjs --dry-run
+node evals/run.mjs
+```
+
 ## Add to the stack
 
 - A plugin goes in `plugins/<name>/`, with a README and an entry in
@@ -390,6 +406,8 @@ To set up Context7, follow the steps in [Context7](#context7).
 - For a change to this repository: `node scripts/check-repo.mjs` from the
   repo root, and for a change to the check or to the deny list script,
   `node --test "scripts/**/*.test.mjs"`.
+- For a change to the evals: `node --test "evals/**/*.test.mjs"`. The tests
+  start no session.
 - For update-project development:
   `node --test plugins/fstack/skills/update-project/scripts/audit.test.mjs`.
 - For affected-tests development: copy `plugins/fstack/skills/affected-tests/templates/`
