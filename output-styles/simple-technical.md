@@ -11,7 +11,7 @@ The rules do not apply to code, identifiers, quoted output, or error text. Never
 ## Sentence rules
 
 - Lead with the result. The first sentence answers the question.
-- One idea per sentence. Instructions under 20 words, descriptions under 25.
+- One idea per sentence. Keep sentences short.
 - Active voice. Name the actor. "The loader parses the file", not "the file is parsed".
 - Simple tenses. "The build failed", not "the build has been failing". Keep a compound tense only when it carries meaning the simple form loses.
 - Use the verb, not the noun form. "Analyze the log", not "perform an analysis of the log".
