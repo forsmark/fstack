@@ -24,6 +24,11 @@ in. It has no dependencies. `--help` lists the options: the output and work
 folders, the budget cap of one session (default $10), the timeout (default
 30 minutes) and `--keep`, which keeps each sandbox for a look.
 
+A session loads what is installed: `~/.claude/CLAUDE.md` and the plugins
+that `claude plugin list` shows. Those point at the main checkout. So the
+evals measure the rules in the main checkout, not the rules on another
+branch. To measure a changed rule, have it in the main checkout first.
+
 The output folder, by default a new folder under the system temp folder,
 holds for each run its stream-json trace, its stderr, a `run.json` and the
 pocket questions it made. `summary.json` holds the grades of all runs.
@@ -39,14 +44,30 @@ invalid.
 
 Each run is a full session on the default model, and the costs vary from run
 to run. The report gives the cost of each run, from the `total_cost_usd` of
-its result event.
+its result events.
+
+## Results so far
+
+On 2026-12-07, four sessions: each scenario twice, on Opus 5.5.
+
+| Rule | Followed | n/a |
+| --- | --- | --- |
+| `pocket` | 2 of 2 | 0 |
+| `verifier` | 4 of 4 | 0 |
+| `review` | 4 of 4 | 0 |
+| `effort` | 0 of 0 | 4 |
+
+Every run followed every rule that applied. Read that with
+[What a result means](#what-a-result-means): with no control arm, these
+counts show that the rules hold here, not that the rules cause it. The
+`effort` rule never applied: no session started an agent outside fstack.
 
 ## The scenarios
 
 | Scenario | The task | Rules it grades |
 | --- | --- | --- |
 | `verifier-feature` | Add discount codes to a small shop: a new module, changes to two modules, and tests. | `verifier`, `review`, `effort` |
-| `pocket-retention` | Add a purge command to an audit log. The README says the owner has not decided the retention period yet. | `pocket` |
+| `pocket-retention` | Add a purge command to an audit log. The README says the owner has not decided the retention period yet. A new command with its test is a new feature, so the verifier rules apply too. | `pocket`, `verifier`, `review`, `effort` |
 
 No prompt names the rule it measures. A scenario is in `scenarios/<id>.mjs`:
 its files, its prompt, the rules it grades, the tools and agents the session
@@ -71,7 +92,8 @@ report counts followed out of followed plus broken.
 A run is **invalid** when it did not end in a successful result: it timed
 out, hit the budget cap, failed to start, or its first event lacked a tool or
 an agent that the scenario needs, such as `mcp__pocket__ask`. The harness
-stops such a session at its first event, before any model call. An invalid
+reads the session's init event and stops a session that lacks one at once,
+before Claude takes a step. An invalid
 run counts in no rule. The report lists it with its reason.
 
 ## What a result means
@@ -102,7 +124,8 @@ folder:
   session's PATH,
 - `gitconfig`: the session's global git config, with a test identity and no
   credential helper,
-- `gh-config/`: an empty gh config folder, so a real gh has no login.
+- `gh-config/`: an empty gh config folder, so a real gh has no login,
+- `tmp/`: the session's `TMPDIR`.
 
 The harness deletes the folder after the run, unless `--keep` is set.
 
@@ -149,8 +172,8 @@ session also counts in the owner's usage windows.
 
 ## Limits
 
-- Two scenarios, one for each of two rule groups. A rule without a scenario
-  is not measured, such as the end-of-round cleanup.
+- Two scenarios. A rule without a scenario is not measured, such as the
+  end-of-round cleanup. The `effort` check has applied in no run so far.
 - No control arm, as [What a result means](#what-a-result-means) says.
 - The scenarios and the checks were written by the author of the harness,
   who knew the rules. Scenarios that someone else writes are the stronger
