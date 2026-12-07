@@ -60,6 +60,7 @@ function fullRepo(vendored = '0.3.0') {
   write(dir, 'e2e/coverage/not-yet.txt', '# header\n');
   write(dir, 'tools/spec-checks/VERSION', `${vendored}\n`);
   cpSync(AFFECTED_TEMPLATES, join(dir, 'scripts'), { recursive: true });
+  write(dir, '.claude/settings.json', readFileSync(join(NEW_PROJECT_TEMPLATES, 'settings.json'), 'utf8'));
   write(dir, 'backlog/config.yml', 'remote_operations: false\ndefinition_of_done:\n  - "`node scripts/verify.mjs --affected` passes"\n');
   return dir;
 }
@@ -240,6 +241,45 @@ test('an older vendored CLI and an edited script are old', () => {
   assert.match(affectedCheck(result, 'file-verify.mjs').detail, /has no fstack template line/);
   assert.equal(affected.list, 'ok');
   assert.equal(affected['runs-from'], 'ok');
+});
+
+test('a repo without the protected-config check misses it', () => {
+  const dir = fullRepo();
+  for (const file of ['protected-configs.mjs', 'protected-configs.test.mjs', 'protected-configs.txt', 'config-approvals.txt']) rmSync(join(dir, 'scripts/verify', file));
+  rmSync(join(dir, '.claude/settings.json'));
+  edit(dir, 'AGENTS.md', (text) => text.replace(/## Protected configs\n[^]*?(?=\n## )/, ''));
+  const result = audit(dir, env());
+  const affected = states(result, 'affected-tests');
+  for (const id of ['protected-configs', 'ask-rule', 'file-verify/protected-configs.mjs', 'file-verify/protected-configs.test.mjs', 'file-verify/protected-configs.txt', 'file-verify/config-approvals.txt']) {
+    assert.equal(affected[id], 'missing', id);
+  }
+  assert.match(affectedCheck(result, 'protected-configs').detail, /can loosen a lint, format or compiler config unseen/);
+  assert.equal(states(result, 'agent-files')['rule-config-approvals'], 'missing');
+});
+
+test('a changed protected-config module is old, and an edited list or approvals file is not', () => {
+  const dir = fullRepo();
+  edit(dir, 'scripts/verify/protected-configs.mjs', (text) => text.replace("change.verdict = 'refused'", "change.verdict = 'approved'"));
+  edit(dir, 'scripts/verify/protected-configs.txt', (text) => `${text}turbo.json\n`);
+  edit(dir, 'scripts/verify/config-approvals.txt', (text) => `${text}0123abcd tsconfig.json 2026-12-07 the owner said yes\n`);
+  const result = audit(dir, env());
+  const affected = states(result, 'affected-tests');
+  assert.equal(affected['file-verify/protected-configs.mjs'], 'old');
+  assert.match(affectedCheck(result, 'file-verify/protected-configs.mjs').detail, /differs from the template/);
+  assert.equal(affected['file-verify/protected-configs.txt'], 'ok');
+  assert.equal(affected['file-verify/config-approvals.txt'], 'ok');
+  assert.equal(affected['protected-configs'], 'ok');
+});
+
+test('settings without the ask rule miss it, and settings that hold it among others have it', () => {
+  const dir = fullRepo();
+  write(dir, '.claude/settings.json', JSON.stringify({ permissions: { ask: ['Bash(git push *)'] } }));
+  assert.equal(states(audit(dir, env()), 'affected-tests')['ask-rule'], 'missing');
+  const wanted = JSON.parse(readFileSync(join(NEW_PROJECT_TEMPLATES, 'settings.json'), 'utf8')).permissions.ask;
+  write(dir, '.claude/settings.json', JSON.stringify({ model: 'x', permissions: { allow: ['Read'], ask: ['Bash(git push *)', ...wanted] } }));
+  assert.equal(states(audit(dir, env()), 'affected-tests')['ask-rule'], 'ok');
+  write(dir, '.claude/settings.json', '{');
+  assert.equal(states(audit(dir, env()), 'affected-tests')['ask-rule'], 'warn');
 });
 
 test('a layout without TESTS_RUN_FROM is old', () => {

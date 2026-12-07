@@ -12,6 +12,17 @@ a project's scripts folder, and the project owns them:
   another package with no entry that runs it.
 - A machine-wide lock, so only one heavy job runs at a time.
 - A record of a pass on a clean tree that holds the base, so a merge step skips a second run.
+- The protected configs: verify fails when a branch changes a lint, format or
+  compiler config, such as `eslint.config.mjs`, `.prettierrc` or
+  `tsconfig.json`, or the guard itself, without the owner's approval. The
+  owner approves one file at one content with a line in
+  `config-approvals.txt`. The project's `.claude/settings.json` asks the owner
+  before an edit of that file. A repo that adopts the check passes on the
+  branch that adds the list.
+
+A project also edits two files of its own, the list of protected configs and
+the approvals. The audit checks only that they exist, and compares
+`verify/protected-configs.mjs` with the template, apart from formatting.
 
 A project edits four templates for its layout: CONFIG in `verify.mjs`, the
 layout in `verify/affected.mjs`, and the tests that follow them in

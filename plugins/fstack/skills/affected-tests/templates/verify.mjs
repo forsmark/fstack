@@ -22,11 +22,16 @@
  * A run that passes on a clean tree leaves a record, so a later merge step can
  * skip its own run. See verify/record.mjs.
  *
+ * Before any command, a run checks the protected configs: it fails when the
+ * branch changes a lint, format or compiler config, or this guard, without the
+ * owner's approval. The list prints what changed and each approval. See
+ * verify/protected-configs.mjs.
+ *
  * A project edits CONFIG. Keep the rest, and keep the next line: the fstack
  * audit reads it to tell this copy from an older one. The line is a hash of
  * the template's code, without its comments. When you merge in a newer
  * template, take its line too.
- * fstack template a7812667e98a
+ * fstack template 219176e033aa
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -34,6 +39,7 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { holdHeavyLock } from './heavy-lock.mjs';
 import { packageOf, PROJECTS, ruleOf, SCRIPTS_DIR, scopeOf } from './verify/affected.mjs';
+import { checkProtectedConfigs, describeProtected, guardPaths } from './verify/protected-configs.mjs';
 import { recordOf, snapshot, writeRecord } from './verify/record.mjs';
 
 const CONFIG = {
@@ -111,6 +117,12 @@ const run = ([cmd, ...args]) => spawnSync(cmd, args, { cwd: TOP, stdio: 'inherit
 // lock. The tree can change while a run waits.
 const before = snapshot(process.cwd(), base);
 
+/** The merge base with `base`, or null when there is none. */
+function mergeBaseOf() {
+  const merged = spawnSync('git', ['merge-base', base, 'HEAD'], { encoding: 'utf8' });
+  return merged.status === 0 ? merged.stdout.trim() : null;
+}
+
 /**
  * The merge base with `base`, and the files changed since it: committed or
  * not, and untracked files too.
@@ -122,12 +134,11 @@ function changes() {
     spawnSync('git', [...cmd, '-z'], { cwd: TOP, encoding: 'utf8' })
       .stdout.split('\0')
       .filter(Boolean);
-  const merged = spawnSync('git', ['merge-base', base, 'HEAD'], { encoding: 'utf8' });
-  if (merged.status !== 0) {
+  const mergeBase = mergeBaseOf();
+  if (!mergeBase) {
     console.error(`verify: found no common commit with ${base}. Fetch it, or pass --base <ref>.`);
     process.exit(1);
   }
-  const mergeBase = merged.stdout.trim();
   // --no-renames lists a moved file at both paths, so the package it left still runs its tests.
   const files = [
     ...new Set([
@@ -218,6 +229,17 @@ if (scope.packages !== 'none') {
 }
 if (scope.scripts) commands.push(CONFIG.testScripts);
 
+/**
+ * The protected configs, checked in the full and the affected run. A full run
+ * with no common commit with the base, as in a shallow clone, checks nothing
+ * and says so.
+ */
+const guard = guardPaths(TOP);
+const protectedBase = affected ? mergeBase : mergeBaseOf();
+const configs = protectedBase
+  ? checkProtectedConfigs({ root: TOP, mergeBase: protectedBase, paths: guard })
+  : { adopting: false, ok: true, changes: [], noBase: true };
+
 // The list. An agent reads it before the run, and puts it in its report.
 const list = [];
 if (affected) {
@@ -231,6 +253,9 @@ if (affected) {
 } else {
   list.push('verify: full run: every check and every test.');
 }
+if (configs.noBase) {
+  list.push(`verify: protected configs: found no common commit with ${base}, so no config change is checked.`);
+} else list.push(...describeProtected(configs, guard));
 if (commands.length === 0) list.push('verify: this run starts no command.');
 else {
   list.push('verify: this run starts, in order:');
@@ -293,8 +318,9 @@ function isListed() {
 function verifyAll() {
   for (const line of list) console.log(line);
 
-  let status = 0;
-  for (const command of commands) {
+  // A refused config change fails the run before any command starts.
+  let status = configs.ok ? 0 : 1;
+  for (const command of status === 0 ? commands : []) {
     status = run(command);
     if (status !== 0) break;
   }

@@ -14,6 +14,13 @@ Stack: {{STACK}}
 
 The first OpenSpec change sets up the stack. It adds the lint, typecheck and test commands to CONFIG in `scripts/verify.mjs`, the test runners to `coverage.adapters` in `openspec/checks.json`, and the commands to this list.
 
+## Protected configs
+
+verify fails when a branch changes a lint, format or compiler config, or the guard itself, without the owner's approval. `scripts/verify/protected-configs.txt` lists the protected files, and verify reads it as it is on `main`.
+
+- When verify refuses a config change, fix the code instead. When the config must change, ask the owner, and name the file and the reason.
+- Only the session that talks with the owner approves a change. After the owner says yes to that file, it adds the line that verify prints to `scripts/verify/config-approvals.txt`, and names the line in its report. A worker never adds an approval.
+
 ## A change to behavior goes through OpenSpec
 
 The specs in `openspec/specs/` say what the system does. A change to what a spec says, or new behavior no spec describes, goes through an OpenSpec change: propose, apply, archive. Load the skill `spec-checks:practice` before each step.

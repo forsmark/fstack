@@ -17,6 +17,7 @@ Parallel agents that each run the full suite wait on each other and on the machi
 - A **full verify** is `node scripts/verify.mjs`. It runs the checks and every test.
 - A **batch** is the set of branches that ship together in one release.
 - A **heavy job** is a run that loads the machine, such as a verify, an e2e run or a build. Only one heavy job runs at a time on a machine.
+- A **protected config** is a file that `scripts/verify/protected-configs.txt` lists, such as an ESLint, Prettier or TypeScript config. verify fails when a branch changes one without the owner's approval. See [Protected configs](#protected-configs).
 
 A project can name these scripts in another way. Its `AGENTS.md` or `CLAUDE.md` says how.
 
@@ -25,10 +26,10 @@ A project can name these scripts in another way. Its `AGENTS.md` or `CLAUDE.md` 
 1. While you work, run only the test files that you changed or wrote, one at a time, with the runner's own command. Lint and typecheck only the packages that you touched.
 2. At the end of your work, bring in a fresh base as the project's practice says, and commit, so the tree is clean. Run the affected list, and read each line. A changed test that no listed command starts needs a run of its own. An e2e spec is such a test, in `e2e/` or in a package, because a package's test command does not start Playwright. [references/playwright.md](references/playwright.md) says how to run e2e. Done when you have the list, and each such test had its run.
 3. Run the affected verify once. Done when it exits 0.
-4. When it fails, repair the cause, commit, and run the affected verify again. When the repair changed the list, the gate refuses the run. Run the affected list again, read it, then run the affected verify.
+4. When it fails, repair the cause, commit, and run the affected verify again. When the repair changed the list, the gate refuses the run. Run the affected list again, read it, then run the affected verify. When verify refuses a protected config, fix the code instead, or report the config change that you need, as [Protected configs](#protected-configs) says.
 5. Report the affected list, each run of its own from step 2, and the last line of the affected verify. That line says whether verify recorded the pass.
 
-When the affected list runs tests instead of printing a list, the project's `verify.mjs` is older than `--list`. Count that run as the affected verify of step 3, and do not run it again. Tell the owner that the templates hold newer copies. The project owns its copies, so the owner merges the new code by hand into each file that differs from its template, and keeps CONFIG and the layout. It also takes the template's `fstack template` line, so the update-project audit sees the new version. `diff -r <the templates folder> scripts/` lists those files. Merge all of them together: the tests fail when only some change.
+When the affected list runs tests instead of printing a list, the project's `verify.mjs` is older than `--list`. Count that run as the affected verify of step 3, and do not run it again. Tell the owner that the templates hold newer copies. The project owns its copies, so the owner merges the new code by hand into each file that differs from its template, and keeps CONFIG and the layout. It also takes the template's `fstack template` line, so the update-project audit sees the new version. `verify.mjs` and `verify/protected-configs.mjs` are protected configs, so the owner approves the merge of each, as [Approve a change](#approve-a-change) says. `diff -r <the templates folder> scripts/` lists those files. Merge all of them together: the tests fail when only some change.
 
 A pass on a clean tree leaves a record, when the branch holds the newest commit of the base. A branch behind its base gets no record, because the merge would hold code that the run did not test. A merge step that finds the record skips its own run on the same tree and base.
 
@@ -41,6 +42,48 @@ node scripts/heavy-lock.mjs <command> [arguments]
 ```
 
 A job inside a job that holds the lock does not wait, so nesting cannot deadlock.
+
+## Protected configs
+
+An agent whose change fails lint or typecheck can loosen the config instead of fixing the code. So verify checks the protected configs first, in the full and the affected run, before any command. The list prints each protected file that the branch changed, and its approval. A refused change fails the run, and the run records no pass.
+
+The check refuses every edit, delete, rename or mode change of a protected file that exists at the merge base. It refuses a tightening too: telling a loosening from a tightening would need each tool's resolved config, and a tightening is cheap to approve. A new protected file passes only while the merge base holds no protected file apart from the guard's own files. Those are the repo's first configs. Once the repo has a config, a new one waits for the owner too, because a nearer config replaces or extends the one above it: a package's own `eslint.config.mjs` replaces the root config there, and a package's `tsconfig.json` can turn `strict` off.
+
+### What the default list protects
+
+- ESLint: `eslint.config.*`, shared configs such as `eslint.config.base.mjs`, `.eslintrc` and `.eslintrc.*`, and `.eslintignore`.
+- Prettier: `.prettierrc` and `.prettierrc.*`, `prettier.config.*`, `.prettierignore`, and `.editorconfig`, which Prettier reads.
+- TypeScript: `tsconfig*.json`, as whole files. `tsconfig.json` is in because typecheck is a check that verify runs: `"strict": false`, `skipLibCheck` or a wider `exclude` passes it without a fix to the code. The ecc hook that this follows leaves it out, because a tsconfig edit is ordinary work. Here that work costs one approval.
+- `package.json`, by key: `eslintConfig`, `prettier`, and the `lint`, `format` and `typecheck` scripts. The rest of the file changes with the dependencies, so it stays out.
+- The guard itself: `scripts/verify.mjs`, whose CONFIG.checks runs lint and typecheck, `scripts/verify/protected-configs.mjs` and the list.
+
+The list leaves out `turbo.json` and the configs of Vite, Vitest, Jest and Playwright, as their edits are ordinary work. It also leaves out `scripts/verify/affected.mjs`, where agents add EXTRA_TESTS entries. A project adds a line for any file it wants held.
+
+A glob without a `/` matches the file name at any depth. A glob with one matches from the root. Keys after a JSON file's glob protect only those keys.
+
+A later change to CONFIG in `scripts/verify.mjs`, and a merge of a newer template into `verify.mjs` or `verify/protected-configs.mjs`, waits for the owner like any other protected change. The first stack change after new-project adds its configs as first configs, and needs one approval: its CONFIG edit of `scripts/verify.mjs`.
+
+verify reads the list as it is at the merge base, so a branch that shortens the list changes nothing for its own run. The list protects itself, so a change to it waits for the owner too. A merge base without the list checks nothing: that branch adopts the check, and the list says so.
+
+### Approve a change
+
+The owner approves one file at one content. The approval is a line that the branch adds to `scripts/verify/config-approvals.txt`:
+
+```
+<blob hash> <path> <date> <reason>
+```
+
+verify prints the line to fill in, with the hash of the file as it is now: `git hash-object <path>`, or `deleted` for a deleted file. An approved file that changes again waits again. Only the lines that the branch adds count, so an old approval cannot pass a return to an old config.
+
+Only the session that talks with the owner writes an approval, after the owner's own message says yes to that file, and it names the line in its report. A worker never writes one. It fixes the code, or reports the config change it needs.
+
+The project's `.claude/settings.json` holds ask rules for the approvals file, `Edit(scripts/verify/config-approvals.txt)` and `Edit(**/scripts/verify/config-approvals.txt)`, the second for worktrees below the session's folder. Then each Edit or Write of the file asks the owner, also in auto mode.
+
+How far this holds:
+
+- An ask rule matches the Edit and Write tools. A Bash command that writes the file, such as `echo >>`, matches no such rule. Only the Claude Code sandbox with `sandbox.filesystem.denyWrite` on the file stops that.
+- So without the sandbox, the rule and the prompt keep an honest agent from approving itself, and the approval line in the diff shows a dishonest one at the review before the merge.
+- In `bypassPermissions` mode no prompt comes.
 
 ## Scope rules
 
@@ -112,31 +155,36 @@ export const PROJECTS = [
    | `verify/reads-across.mjs` | Finds the reads across folders for the guard. |
    | `verify/affected.test.mjs` | Tests the scope rules, and holds the guard. |
    | `verify/record.mjs` | Writes and finds the record of a pass. |
+   | `verify/protected-configs.mjs` | Checks the protected configs. The project keeps it as it is. |
+   | `verify/protected-configs.txt` | The list of protected configs. The project's own. |
+   | `verify/config-approvals.txt` | The owner's approvals of config changes, empty at the start. The project's own. |
    | `heavy-lock.mjs` | The machine-wide lock. |
    | `*.test.mjs` | The tests of the files above. |
 
-3. Edit CONFIG at the top of `verify.mjs`: the base, the test commands, and the lint and typecheck steps at the lines marked `PROJECT:`. The template sets the base to `main`, for local merges. Keep the rest of the file and its `fstack template` line.
-4. Edit the layout at the top of `verify/affected.mjs`: PACKAGE, SCRIPTS_DIR, TESTS_RUN_FROM, PROJECTS and NO_TESTS. Set TESTS_RUN_FROM to `'root'` when the test command in CONFIG starts one runner at the root, as the reference for the runner says. Set PROJECTS when the test projects have no `package.json` of their own, as [Test projects without a package.json](#test-projects-without-a-packagejson) says. The sample tests in `affected.test.mjs` name PROJECTS in each call, so they pass whatever PROJECTS says. When you change PACKAGE or SCRIPTS_DIR, change the sample tests to match. The end-to-end test in `verify/record.test.mjs` changes a file in `packages/core` and checks turbo's `--filter`. Change it where the layout and `testFiltered` differ. Keep each test, each top-level name of `verify/affected.mjs`, and the `fstack template` line of `verify.mjs`, `verify/affected.mjs`, `verify/affected.test.mjs` and `verify/record.test.mjs`. The update-project audit reads that line to tell an edited copy from an older one, and checks that the copy still holds the template's tests or names.
-5. Run the tests:
+3. Read `verify/protected-configs.txt`, and add a line for any other lint, format or compiler config that the project has. Change `scripts/` in its last lines when the scripts folder has another name. Add the ask rules of [Approve a change](#approve-a-change) to the project's `.claude/settings.json`, and keep the settings that are there.
+4. Edit CONFIG at the top of `verify.mjs`: the base, the test commands, and the lint and typecheck steps at the lines marked `PROJECT:`. The template sets the base to `main`, for local merges. Keep the rest of the file and its `fstack template` line.
+5. Edit the layout at the top of `verify/affected.mjs`: PACKAGE, SCRIPTS_DIR, TESTS_RUN_FROM, PROJECTS and NO_TESTS. Set TESTS_RUN_FROM to `'root'` when the test command in CONFIG starts one runner at the root, as the reference for the runner says. Set PROJECTS when the test projects have no `package.json` of their own, as [Test projects without a package.json](#test-projects-without-a-packagejson) says. The sample tests in `affected.test.mjs` name PROJECTS in each call, so they pass whatever PROJECTS says. When you change PACKAGE or SCRIPTS_DIR, change the sample tests to match. The end-to-end test in `verify/record.test.mjs` changes a file in `packages/core` and checks turbo's `--filter`. Change it where the layout and `testFiltered` differ. Keep each test, each top-level name of `verify/affected.mjs`, and the `fstack template` line of `verify.mjs`, `verify/affected.mjs`, `verify/affected.test.mjs` and `verify/record.test.mjs`. The update-project audit reads that line to tell an edited copy from an older one, and checks that the copy still holds the template's tests or names.
+6. Run the tests:
 
    ```sh
    node --test "scripts/**/*.test.mjs"
    ```
 
    The guard lists each read that lacks an entry. Read each test it names, and add the entry or the READS_THE_WHOLE_REPO line.
-6. Add `"verify": "node scripts/verify.mjs"` to the root `package.json`. When the project has CI, make CI run the full verify. CI needs the history down to the merge base.
-7. Tell the agents. Add lines like these to the project's `AGENTS.md`:
+7. Add `"verify": "node scripts/verify.mjs"` to the root `package.json`. When the project has CI, make CI run the full verify. CI needs the history down to the merge base.
+8. Tell the agents. Add lines like these to the project's `AGENTS.md`:
 
    ```markdown
    - `node scripts/verify.mjs --affected --list` prints each file changed since `main`, the rule it matched, and the commands that the affected verify starts. It runs nothing. Run it at the end of your work, and put its list in your report. The affected verify refuses to run until this command printed the same list.
    - `node scripts/verify.mjs --affected` runs the checks and the tests that the changes since `main` can reach. Run it once, at the end of your work, on a clean tree.
    - `node scripts/verify.mjs` runs everything. It runs once per batch, before a release.
    - Heavy jobs wait for one machine-wide lock. Start other heavy commands with `node scripts/heavy-lock.mjs <command>`.
+   - verify fails when a branch changes a protected config without the owner's approval. `scripts/verify/protected-configs.txt` lists them. Fix the code instead. Only the session that talks with the owner adds an approval to `scripts/verify/config-approvals.txt`, after the owner says yes to that file.
    ```
 
    Name the base that CONFIG sets: write `origin/main` in place of `main` when branches merge through pull requests.
 
-8. A merge script can skip its own verify when `findRecord` from `verify/record.mjs` finds a record. The comment at the top of that file shows how. A merge script that runs the affected verify runs the affected list first, as the gate asks.
+9. A merge script can skip its own verify when `findRecord` from `verify/record.mjs` finds a record. The comment at the top of that file shows how. A merge script that runs the affected verify runs the affected list first, as the gate asks.
 
 Done when the tests pass. An affected list for a change in one package names that package. It also names the command that tests the package and its dependents.
 
@@ -150,4 +198,7 @@ Done when the tests pass. An affected list for a change in one package names tha
 - `heavy-lock.mjs` needs `flock` from util-linux and reads `/proc`. Without `flock` it warns and runs the job with no lock. That is the case on macOS.
 - The gate keeps a hash of the last affected list in the file `verify-list` in the git folder of the checkout. Each worktree has its own git folder, so each has its own list, and the tree stays clean.
 - The lock and the records live under `~/.cache/<name>/`, where `<name>` is the folder name of the main checkout. `HEAVY_LOCK_FILE` and `VERIFY_RECORDS` set other paths. `HEAVY_LOCK_WAIT_SECONDS` sets another limit than two hours for the wait.
+- The protected configs cover config files only. An inline `eslint-disable`, `@ts-ignore`, `@ts-expect-error` or `@ts-nocheck` in the code loosens a check too, and only the review sees it.
+- A config that the list does not name, such as a test runner's, can change unseen. So can a tool's flag in a script that the list does not name.
+- The list matches paths as written, with case. On a file system that ignores case, `ESLINT.config.mjs` is the same file and is not matched.
 - The templates need Node 22 or later and use no packages.

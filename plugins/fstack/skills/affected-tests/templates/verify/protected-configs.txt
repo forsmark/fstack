@@ -1,0 +1,34 @@
+# The files that verify protects. A branch that changes one of them, or adds
+# one once the repo has a config, fails verify until the owner approves the
+# change in config-approvals.txt. verify reads this list as it is at the merge
+# base. See protected-configs.mjs.
+#
+# One glob for each line. `*` matches within one folder, `**` across folders.
+# A glob without a / matches the file name at any depth. After a JSON file's
+# glob, keys such as scripts.lint protect only those keys.
+
+# ESLint, with shared configs such as eslint.config.base.mjs, and its ignores.
+eslint.config.*
+.eslintrc
+.eslintrc.*
+.eslintignore
+
+# Prettier, and .editorconfig, which Prettier reads too.
+.prettierrc
+.prettierrc.*
+prettier.config.*
+.prettierignore
+.editorconfig
+
+# TypeScript, as whole files: strict false, skipLibCheck or a wider exclude
+# passes the typecheck without a fix to the code.
+tsconfig*.json
+
+# The lint, format and typecheck keys and scripts of each package.json. The
+# rest of the file changes with the dependencies.
+package.json eslintConfig prettier scripts.lint scripts.format scripts.typecheck
+
+# The guard itself, and verify.mjs, whose CONFIG.checks runs lint and typecheck.
+scripts/verify.mjs
+scripts/verify/protected-configs.mjs
+scripts/verify/protected-configs.txt

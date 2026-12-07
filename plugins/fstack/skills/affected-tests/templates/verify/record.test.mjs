@@ -8,7 +8,7 @@
  * differ, keep each test, and keep the next line: the fstack audit reads it to
  * tell this copy from an older one. The line is a hash of the template's code,
  * without its comments. When you merge in a newer template, take its line too.
- * fstack template 00e07ba8f315
+ * fstack template 0a1b1e68bb72
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -260,6 +260,7 @@ describe('verify.mjs', () => {
       join(scripts, 'heavy-lock.mjs'),
       join(HERE, 'affected.mjs'),
       join(HERE, 'record.mjs'),
+      join(HERE, 'protected-configs.mjs'),
     ]) {
       cpSync(file, join(work, relative(ROOT, file)));
     }
@@ -559,6 +560,53 @@ describe('verify.mjs', () => {
       git('branch', '-q', '-D', 'behind');
       git('branch', '-q', '-f', 'base', start);
     }
+  });
+
+  it('fails before any command on a protected config changed without approval, and passes with one', () => {
+    const list = relative(ROOT, join(HERE, 'protected-configs.txt'));
+    const approvals = relative(ROOT, join(HERE, 'config-approvals.txt'));
+    git('checkout', '-q', '-b', 'guarded');
+    try {
+      cpSync(join(HERE, 'protected-configs.txt'), join(work, list));
+      cpSync(join(HERE, 'config-approvals.txt'), join(work, approvals));
+      writeFileSync(join(work, 'tsconfig.json'), '{ "compilerOptions": { "strict": true } }\n');
+      git('add', '-A');
+      git('commit', '-q', '-m', 'Guard the configs');
+      git('branch', '-q', 'guarded-base');
+      writeFileSync(join(work, 'tsconfig.json'), '{ "compilerOptions": { "strict": false } }\n');
+      git('commit', '-q', '-am', 'Loosen the typecheck');
+
+      const listed = verify(['--affected', '--list', '--base', 'guarded-base']);
+      assert.equal(listed.status, 0, listed.out);
+      assert.match(listed.out, /^ {2}tsconfig\.json: changed, not approved\./m);
+      assert.match(listed.out, /so verify fails/);
+      const refused = verify(['--affected', '--base', 'guarded-base']);
+      assert.equal(refused.status, 1, refused.out);
+      assert.doesNotMatch(refused.out, /^ran /m);
+      assert.deepEqual(recorded(), []);
+      const full = verify(['--base', 'guarded-base']);
+      assert.equal(full.status, 1, full.out);
+      assert.doesNotMatch(full.out, /^ran /m);
+
+      const hash = git('hash-object', '--', 'tsconfig.json');
+      writeFileSync(
+        join(work, approvals),
+        `${readFileSync(join(work, approvals), 'utf8')}${hash} tsconfig.json 2026-12-07 the owner said yes\n`,
+      );
+      git('commit', '-q', '-am', 'Approve the tsconfig change');
+      const { status, out } = listThenVerify(['--affected', '--base', 'guarded-base']);
+      assert.equal(status, 0, out);
+      assert.match(out, /^ {2}tsconfig\.json: changed, approved on this branch on 2026-12-07: the owner said yes$/m);
+    } finally {
+      git('checkout', '-q', 'main');
+      git('branch', '-q', '-D', 'guarded', 'guarded-base');
+    }
+  });
+
+  it('adopts the check on a merge base without the list, and says so', () => {
+    const { status, out } = verify(['--affected', '--list', '--base', 'base']);
+    assert.equal(status, 0, out);
+    assert.match(out, /^verify: protected configs: the merge base has no \S+protected-configs\.txt, so this branch adopts the check/m);
   });
 
   it('runs every command from the root, also from a subfolder', { skip: SCRIPTS_DIR === null }, () => {

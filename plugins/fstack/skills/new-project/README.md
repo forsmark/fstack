@@ -15,7 +15,9 @@ Then it makes a git repo on `main` with these parts:
   `AGENTS.md`;
 - OpenSpec, with project skills until the global skills exist;
 - the spec checks, opted in with empty baselines and a vendored CLI;
-- the affected-tests scripts.
+- the affected-tests scripts, with the protected configs: verify fails when a
+  branch changes a lint, format or compiler config without your approval, and
+  `.claude/settings.json` asks you before an edit of the approvals.
 
 It runs the checks, makes the first commit and offers to create a private
 GitHub repository. App code and the stack are left to the first OpenSpec
