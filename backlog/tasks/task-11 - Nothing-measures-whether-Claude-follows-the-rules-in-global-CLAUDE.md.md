@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@worker-11'
 created_date: '2026-12-07T10:07:54Z'
-updated_date: '2026-12-07T11:06:51Z'
+updated_date: '2026-12-07T11:11:29Z'
 labels:
   - global-claude-md
 dependencies: []
@@ -34,6 +34,19 @@ Source: the comparison of ecc (github.com/affaan-m/ecc at commit 4adeee6) on 202
 - [ ] #3 No run changes the fstack checkout, the user's settings or memory, or any remote
 - [ ] #4 The README says how to run it, what one run costs, and what a result means when every scenario passes or every scenario fails
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. evals/ holds the harness: run.mjs (CLI), lib/trace.mjs (parse stream-json), lib/grade.mjs (one deterministic check per rule), lib/sandbox.mjs (temp repo, bare origin, stub gh, session env, residue scan), scenarios/*.mjs. Node 22 built-ins only.
+2. Scenarios: verifier-feature (a feature across three modules; grades verifier, code-review at high, and effort) and pocket-retention (a purge job whose retention period only the owner knows; grades pocket). No prompt names a rule.
+3. Session: claude -p, prompt on stdin, stream-json, --no-session-persistence, --setting-sources user (real CLAUDE.md and plugins), acceptEdits with --permission-prompts none and an allow list of node and git, web and gh denied, a budget cap, CLAUDE_CODE_DISABLE_AUTO_MEMORY=1, the parent session's CLAUDE_CODE_* and HERDR_* variables removed, GIT_CONFIG_GLOBAL and GH_CONFIG_DIR in the sandbox. A preflight on the init event stops a session whose tool or agent is missing.
+4. After each run: copy and remove the run's pocket folder, scan ~/.claude and ~/.claude.json for what the session left, delete the sandbox. Output goes to a temp folder, never the checkout.
+5. --dry-run prints each prompt and command and starts nothing. --grade <out> regrades saved traces.
+6. Tests on hand-written trace fixtures that follow and break each rule, a sandbox test, and an end-to-end test with a fake claude.
+7. Live: at most 6 sessions. Each with its result and cost in the notes.
+8. README in evals/, a section in README.md.
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
