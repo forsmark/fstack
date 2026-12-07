@@ -1,9 +1,11 @@
 ---
 id: TASK-13
 title: The 90% handoff has no section for what failed or for the next step
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@worker-13'
 created_date: '2026-12-07T10:08:06Z'
+updated_date: '2026-12-07T10:29:34Z'
 labels:
   - usage-limits
 dependencies: []
