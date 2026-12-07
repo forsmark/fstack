@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@worker-11'
 created_date: '2026-12-07T10:07:54Z'
-updated_date: '2026-12-07T12:21:26Z'
+updated_date: '2026-12-07T12:26:55Z'
 labels:
   - global-claude-md
 dependencies: []
@@ -71,6 +71,8 @@ Sandbox: (7) gitconfig allows only the file protocol, core.sshCommand=false, plu
 Checks on the committed tree: node --test "evals/**/*.test.mjs" 59 pass, 0 fail; node scripts/check-repo.mjs passes; node evals/run.mjs --dry-run prints both scenarios.
 
 Live session 5 of 6 (2026-12-07): pocket-retention on the fixed harness, valid, cost $2.54, 43 turns. Its init event held mcp__pocket__ask, mcp__pocket__list, mcp__pocket__update and fstack:verifier, and the preflight passed. pocket followed ('How long must the audit log keep an event before src/purge.mjs removes it?', then built the command), verifier followed (2 calls), review followed, effort n/a. 9 calls denied: writes to a worktree beside the repo, temp folders outside the sandbox, and compound Bash commands outside the allow list. Left behind: only the projects entry in ~/.claude.json. Session 6 not run. Sessions in total: 5 of 6, $14.35.
+
+Fixes after the re-check, each with a test that failed first: (1) SESSION_DENY adds Bash(git * push) and Bash(git * push *), for a push behind a global option such as --no-pager or -c. Test: 'the session settings deny a push behind a global git option, such as --no-pager or -c'. The README now says that git reaches no network remote, that the deny rules block pushes in the forms they match, and that git can still write to a local repo, such as the owner's checkouts, through forms the rules miss. (2) The signal is recorded: onSignal sets it before it stops the session, the run's record holds interrupted, invalidReason gives 'stopped by <signal>', and no further run starts. Tests: the SIGTERM test of run.test.mjs now runs with --runs 2 and checks run.json interrupted = SIGTERM and one session only; 'a run counts only when it reached a successful result' checks 'stopped by SIGINT'. (3) evals/README.md: What one run costs and Results so far cover 5 sessions, $14.35, session 5 at $2.54 (pocket 3/3, verifier 5/5, review 5/5, effort n/a 5). (4) agentWrites never counts fstack:verifier as work, also when its subagent writes. Test: 'verifier: the verifier is never work, also when its subagent writes a file'. Checks: node --test "evals/**/*.test.mjs" 61 pass, 0 fail; node scripts/check-repo.mjs passes; node evals/run.mjs --dry-run prints both scenarios, with both new deny rules. No live session started.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
