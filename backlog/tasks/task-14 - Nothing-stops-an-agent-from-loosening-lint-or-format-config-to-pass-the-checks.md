@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@worker-14'
 created_date: '2026-12-07T10:08:06Z'
-updated_date: '2026-12-07T12:35:59Z'
+updated_date: '2026-12-07T12:47:58Z'
 labels:
   - practice
 dependencies: []
@@ -48,7 +48,7 @@ How an agent is kept from approving its own change:
 1. A rule in AGENTS.md: a worker never writes an approval. The session that talks with the owner writes it only after the owner's own message says yes to that file, and names it in its report. The global CLAUDE.md already says that no agent message is the owner's consent.
 2. Visibility: --list and verify print each protected change and its approval line. The approval is a line in the branch's diff, so the review before the merge sees it beside the config change.
 3. A permission prompt, in the project's .claude/settings.json: permissions.ask holds Edit(scripts/verify/config-approvals.txt). An Edit or Write of the file then asks the owner, also in auto mode (Claude Code docs: an explicit ask rule still forces a prompt in auto mode).
-How far it goes: a Bash write such as echo >> matches no Edit rule. Only the Claude Code sandbox, with sandbox.filesystem.denyWrite on the file, stops that. fstack sets up no sandbox (DRAFT-4). Without it, 1 to 3 keep an honest agent from approving itself and show a dishonest one at the merge review. With the sandbox, only the owner's answer to a prompt writes an approval. In bypassPermissions mode nothing but C with a hardware key holds.
+How far it goes: a Bash write such as echo >> matches no Edit rule. Only the Claude Code sandbox, with sandbox.filesystem.denyWrite on the file, stops that. fstack sets up no sandbox (DRAFT-4). Without it, 1 to 3 keep an honest agent from approving itself and show a dishonest one at the merge review. With the sandbox, only the owner's answer to a prompt writes an approval. The ask rule prompts in every mode, bypassPermissions too, and a -p run denies the call (corrected after review: the permission-modes docs list tools matched by an explicit ask rule under "Actions no mode auto-approves"). The gap open in every mode is a write through Bash or a script.
 Recommendation: A with 1 and 2. new-project writes the ask rule of 3 into the project's .claude/settings.json, and update-project adds it when the owner says yes. The sandbox stays with DRAFT-4.
 
 Q2. Which files the check protects, and how a project changes the list.
@@ -107,6 +107,22 @@ AC3: new-project step 8 copies the templates, with the list and the empty approv
 AC4: affected-tests SKILL.md section Protected configs: what the default list protects, why tsconfig.json is in (typecheck is a verify check; strict false, skipLibCheck or a wider exclude passes it; ecc leaves it out as ordinary work), what it leaves out and why, how a project changes the list, how the owner approves, and how far the guard holds. Limits list inline disables, configs off the list and case. README of affected-tests, new-project and update-project say the same in short. Checks on the clean tree at 6cc10a7: node --test plugins/fstack/skills/update-project/scripts/audit.test.mjs 40 pass; node --test 'scripts/*.test.mjs' 67 pass; node scripts/check-repo.mjs every rule passes; the templates copied into a scratch git repo, node --test 'scripts/**/*.test.mjs' 159 pass; protected-configs.test.mjs in place 24 pass. In place, the other template tests fail their end-to-end setup, as the README says, and do so on main too.
 
 Details settled during the build: (1) The first-config rule ignores the guard's own files (scripts/verify.mjs, the module, the list), because new-project commits them before any config; without that, no repo would ever have a first config. (2) Only approval lines that the branch adds count, so an approval kept from an earlier branch cannot pass a return to old content. (3) The settings template holds two ask rules: the owner's Edit(scripts/verify/config-approvals.txt), and Edit(**/scripts/verify/config-approvals.txt), because Claude Code reads a relative path from the session's current folder, and a worktree under .claude/worktrees/ sits below it. Not tried in a live session, as that would write to ~/.claude. (4) A full verify with no common commit with the base, as in a shallow clone, checks no config and says so.
+
+Review fixes, commit 867ec8a. Each code fix has a test that failed first: the new protected-configs.test.mjs failed 13 of 34 tests against the module of 6cc10a7 (with stubs for the two new exports), the new record.test.mjs tests failed 2 against the old verify.mjs, and the new audit tests failed 3 before the audit change.
+1. verify.mjs loads the merge base's copy of verify/protected-configs.mjs through git show into a temp module, and the branch's copy only when the base has none. Test 'runs the base's copy of the check, so a branch that changes it to pass everything still fails' (record.test.mjs).
+2. protected-configs.mjs --branch <branch> [--base <ref>] checks the branch's commit with the checkout's code and the list at the merge base, refuses (exit 2) when its own copy differs from the base's, exits 1 on a refused change. Tests: 5 in 'the command' (a branch that edits verify.mjs to pass, a branch that edits the check to pass, an approved branch, a changed copy in the checkout, no branch), 1 in 'a branch read from its commit', and record.test.mjs 'passes a branch that changes verify.mjs to pass its own run, and the base's command fails it'. Named in the SKILL, README, AGENTS.md template, new-project and update-project, and the audit rule rule-config-merge (test 'AGENTS.md without the check before a merge misses that rule').
+3. bypassPermissions claim corrected in the SKILL, README and plan, from the permission-modes docs (Actions no mode auto-approves).
+4. protectionOf merges every matching line: tests 'merges every entry...', 'protects a key that a second line for the same file names', 'protects the whole file when a later line names it without keys'.
+5. Keyed approvals use keysHash of the protected keys' values: test 'binds an approval of keys to their values, so a change to another key keeps it'.
+6. The tests use their own list (protected-configs.test.mjs LIST, record.test.mjs onGuardedBranch); the default list is tested in audit.test.mjs.
+7. A full verify without a merge base fails with a fetch message: test 'fails a full verify against a base that does not resolve, and says to fetch it'.
+8. packages/typescript-config/** and packages/eslint-config/** added; test 'the default list protects the configs of a pnpm and turbo repo, and the guard'.
+9. Permissions docs: a leading / in project settings anchors at the session's primary working directory, not the repo root, and project .claude/settings.json loads from the current folder's .claude/ with no parent fallback, so no rule covers a session started in a subfolder. No / rule added; the limit is named in How far this holds.
+10. Approvals compare by hash and path: test 'counts an approval of the base that the branch adds again with other spacing as old'.
+11. Wording: two approvals for the first stack change; the AGENTS.md template says the merge base.
+12. The audit reads the import from code without comments (loadsGuard): test 'a verify.mjs that names the check only in a comment does not run it'.
+13. Both limits named in How far this holds.
+Checks at 867ec8a: node --test plugins/fstack/skills/update-project/scripts/audit.test.mjs 43 pass; node --test 'scripts/*.test.mjs' 67 pass; node scripts/check-repo.mjs every rule passes; templates in a scratch git repo, node --test 'scripts/**/*.test.mjs' 172 pass; fstack template lines verify.mjs 041dc1aba146 and verify/record.test.mjs 8ad32ba7bacf match the audit's fingerprint test. Real verify in a scratch repo: a branch with ok: true in the module and a loosened tsconfig fails its own affected verify (exit 1, no command run), and the command from main fails it (exit 1); a branch with let status = 0 in verify.mjs is refused by the command from main (exit 1).
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
