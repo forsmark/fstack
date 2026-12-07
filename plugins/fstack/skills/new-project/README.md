@@ -16,7 +16,8 @@ Then it makes a git repo on `main` with these parts:
 - OpenSpec, with project skills until the global skills exist;
 - the spec checks, opted in with empty baselines and a vendored CLI;
 - the affected-tests scripts, with the protected configs: verify fails when a
-  branch changes a lint, format or compiler config without your approval, and
+  branch changes a lint, format or compiler config without your approval, the
+  session that merges checks each branch from `main` first, and
   `.claude/settings.json` asks you before an edit of the approvals.
 
 It runs the checks, makes the first commit and offers to create a private

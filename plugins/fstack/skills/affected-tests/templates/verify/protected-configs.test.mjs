@@ -1,6 +1,7 @@
 /**
  * The protected configs. Each scenario runs in a scratch git repository with
- * the template's list, so no file of this repository changes.
+ * a list of its own, so no file of this repository changes, and a project
+ * that edits its list or names its scripts folder otherwise keeps these tests.
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -14,13 +15,28 @@ import {
   describeProtected,
   globToRegExp,
   guardPaths,
+  keysHash,
   parseApprovals,
   parseList,
+  protectionOf,
 } from './protected-configs.mjs';
 
-const LIST = readFileSync(join(import.meta.dirname, 'protected-configs.txt'), 'utf8');
+/** The module itself, for the scenarios that run it as a command. */
+const MODULE = join(import.meta.dirname, 'protected-configs.mjs');
 
-/** The guard's paths in a scratch repository with the template's layout. */
+/** The list of the scratch repositories. */
+const LIST = [
+  'eslint.config.*',
+  '.prettierrc',
+  'tsconfig*.json',
+  'package.json eslintConfig prettier scripts.lint scripts.format scripts.typecheck',
+  'scripts/verify.mjs',
+  'scripts/verify/protected-configs.mjs',
+  'scripts/verify/protected-configs.txt',
+  '',
+].join('\n');
+
+/** The guard's paths in a scratch repository. */
 const PATHS = {
   list: 'scripts/verify/protected-configs.txt',
   approvals: 'scripts/verify/config-approvals.txt',
@@ -46,7 +62,7 @@ let count = 0;
  * template's list unless `withList` is false, and an empty approvals file. The
  * checkout is on the branch `work`, made from `main`.
  */
-function repo(files, { withList = true } = {}) {
+function repo(files, { withList = true, list = LIST, module = '// the check\n' } = {}) {
   const root = join(scratch, `repo-${++count}`);
   mkdirSync(root);
   const git = (...args) => {
@@ -61,17 +77,23 @@ function repo(files, { withList = true } = {}) {
   write('README.md', 'A repo.\n');
   write('scripts/verify.mjs', '// verify\n');
   if (withList) {
-    write(PATHS.list, LIST);
+    write(PATHS.list, list);
     write(PATHS.approvals, '# approvals\n');
-    write('scripts/verify/protected-configs.mjs', '// the check\n');
+    write('scripts/verify/protected-configs.mjs', module);
   }
   for (const [path, text] of Object.entries(files)) write(path, text);
   git('init', '-q', '-b', 'main');
   git('add', '.');
   git('commit', '-q', '-m', 'Start');
   git('switch', '-q', '-c', 'work');
-  const check = () => checkProtectedConfigs({ root, mergeBase: git('merge-base', 'main', 'HEAD'), paths: PATHS });
+  const check = (commit = null) =>
+    checkProtectedConfigs({ root, mergeBase: git('merge-base', 'main', commit ?? 'HEAD'), paths: PATHS, commit });
   const hash = (path) => git('hash-object', '--', path);
+  /** The command, run in this repository. */
+  const command = (...args) => {
+    const result = spawnSync('node', ['scripts/verify/protected-configs.mjs', ...args], { cwd: root, encoding: 'utf8', env: gitEnv });
+    return { status: result.status, out: result.stdout + result.stderr };
+  };
   const approve = (path, hashOf = hash(path)) =>
     writeFileSync(
       join(root, PATHS.approvals),
@@ -81,7 +103,7 @@ function repo(files, { withList = true } = {}) {
     git('add', '-A');
     git('commit', '-q', '-m', message);
   };
-  return { root, git, write, check, hash, approve, commit };
+  return { root, git, write, check, hash, approve, commit, command };
 }
 
 const CONFIGS = {
@@ -125,18 +147,18 @@ describe('parseList, parseApprovals and changedKeys', () => {
     );
   });
 
-  it('protects the guard itself in the default list', () => {
-    const list = parseList(LIST);
-    for (const path of [...PATHS.guard, 'eslint.config.base.mjs', '.prettierrc.json', '.editorconfig', 'apps/web/tsconfig.json']) {
-      assert.ok(list.some((entry) => entry.test.test(path)), path);
-    }
-    assert.ok(!list.some((entry) => entry.test.test(PATHS.approvals)), 'the approvals are no config');
+  it('merges every entry that matches a path: the whole file wins, keys join', () => {
+    const list = parseList('package.json scripts.lint\npackage.json scripts.check prettier\ntsconfig*.json\napps/web/tsconfig.json\n');
+    assert.deepEqual(protectionOf(list, 'package.json'), { keys: ['prettier', 'scripts.check', 'scripts.lint'] });
+    assert.deepEqual(protectionOf(parseList('package.json scripts.lint\npackage.json\n'), 'package.json'), { keys: [] });
+    assert.deepEqual(protectionOf(list, 'apps/web/tsconfig.json'), { keys: [] });
+    assert.equal(protectionOf(list, 'README.md'), null);
   });
 
   it('reads an approval as hash, path, date and reason', () => {
     const [one, ...rest] = parseApprovals('# head\nabc123 tsconfig.json 2026-12-07 the owner said yes\n\n');
     assert.equal(rest.length, 0);
-    assert.deepEqual({ ...one, line: undefined }, { hash: 'abc123', path: 'tsconfig.json', date: '2026-12-07', reason: 'the owner said yes', line: undefined });
+    assert.deepEqual(one, { hash: 'abc123', path: 'tsconfig.json', date: '2026-12-07', reason: 'the owner said yes' });
   });
 
   it('names the keys whose values differ, and every key of a file that does not parse', () => {
@@ -300,7 +322,134 @@ describe('checkProtectedConfigs', () => {
     r.commit();
     const lines = describeProtected(r.check(), PATHS);
     assert.ok(lines.some((line) => line.includes(`The approval line: ${r.hash('tsconfig.json')} tsconfig.json <date> <reason>`)), lines.join('\n'));
-    assert.match(lines.at(-1), /without the owner's approval, so verify fails/);
+    assert.match(lines.at(-1), /without the owner's approval, so the check fails/);
+  });
+});
+
+describe('the lines a project adds to its list', () => {
+  it('protects a key that a second line for the same file names', () => {
+    const r = repo(CONFIGS, { list: `${LIST}package.json scripts.check\n` });
+    r.write('package.json', CONFIGS['package.json'].replace('"test": "node --test"', '"test": "node --test", "check": "true"'));
+    r.commit();
+    const result = r.check();
+    assert.deepEqual(verdicts(result), ['package.json changed refused']);
+    assert.deepEqual(result.changes[0].keys, ['scripts.check']);
+  });
+
+  it('protects the whole file when a later line names it without keys', () => {
+    const r = repo(CONFIGS, { list: `${LIST}package.json\n` });
+    r.write('package.json', CONFIGS['package.json'].replace('"dependencies": {}', '"dependencies": { "a": "1" }'));
+    r.commit();
+    assert.deepEqual(verdicts(r.check()), ['package.json changed refused']);
+  });
+});
+
+describe('approvals', () => {
+  it('binds an approval of keys to their values, so a change to another key keeps it', () => {
+    const r = repo(CONFIGS);
+    const loose = CONFIGS['package.json'].replace('"eslint ."', '"eslint . --max-warnings 50"');
+    r.write('package.json', loose);
+    r.commit('Loosen lint');
+    const [refused] = r.check().changes;
+    assert.equal(refused.hash, keysHash(loose, ['eslintConfig', 'prettier', 'scripts.format', 'scripts.lint', 'scripts.typecheck']));
+    assert.notEqual(refused.hash, r.hash('package.json'));
+    assert.ok(describeProtected(r.check(), PATHS).some((line) => line.includes(`The approval line: ${refused.hash} package.json`)));
+    r.approve('package.json', refused.hash);
+    r.commit('Approve');
+    r.write('package.json', loose.replace('"dependencies": {}', '"dependencies": { "a": "1" }'));
+    r.commit('A dependency');
+    assert.deepEqual(verdicts(r.check()), ['package.json changed approved']);
+  });
+
+  it('counts an approval of the base that the branch adds again with other spacing as old', () => {
+    const loose = '{ "compilerOptions": { "strict": false } }\n';
+    const r = repo(CONFIGS);
+    r.git('switch', '-q', 'main');
+    r.write('tsconfig.json', loose);
+    const hash = r.hash('tsconfig.json');
+    r.approve('tsconfig.json');
+    r.commit('Loosen, approved');
+    r.write('tsconfig.json', CONFIGS['tsconfig.json']);
+    r.approve('tsconfig.json');
+    r.commit('Tighten again, approved');
+    r.git('switch', '-q', '-C', 'work');
+    r.write('tsconfig.json', loose);
+    writeFileSync(join(r.root, PATHS.approvals), `${readFileSync(join(r.root, PATHS.approvals), 'utf8')}${hash}   tsconfig.json\t2026-12-08  again\n`);
+    r.commit('Back to the loose config');
+    assert.deepEqual(verdicts(r.check()), ['tsconfig.json changed refused']);
+  });
+});
+
+describe('a branch read from its commit', () => {
+  it('checks the commit of a branch, with its approvals, and not the working tree', () => {
+    const r = repo(CONFIGS);
+    r.write('tsconfig.json', '{ "compilerOptions": { "strict": false } }\n');
+    r.commit('Loosen');
+    r.git('switch', '-q', 'main');
+    r.write('.prettierrc', '{}\n');
+    assert.deepEqual(verdicts(r.check('work')), ['tsconfig.json changed refused']);
+    rmSync(join(r.root, '.prettierrc'));
+    r.git('switch', '-q', 'work');
+    r.approve('tsconfig.json');
+    r.git('switch', '-q', '--discard-changes', 'main');
+    assert.deepEqual(verdicts(r.check('work')), ['tsconfig.json changed refused'], 'an approval that is not committed does not count');
+    r.git('switch', '-q', 'work');
+    r.approve('tsconfig.json');
+    r.commit('Approve');
+    r.git('switch', '-q', 'main');
+    assert.deepEqual(verdicts(r.check('work')), ['tsconfig.json changed approved']);
+  });
+});
+
+describe('the command', () => {
+  const real = () => readFileSync(MODULE, 'utf8');
+
+  it('fails a branch that loosens a config and changes verify.mjs to pass, from the checkout of the base', () => {
+    const r = repo(CONFIGS, { module: real() });
+    r.write('tsconfig.json', '{ "compilerOptions": { "strict": false } }\n');
+    r.write('scripts/verify.mjs', '// verify, changed to pass\n');
+    r.commit();
+    r.git('switch', '-q', 'main');
+    const { status, out } = r.command('--branch', 'work');
+    assert.equal(status, 1, out);
+    assert.match(out, /^ {2}tsconfig\.json: changed, not approved/m);
+    assert.match(out, /^ {2}scripts\/verify\.mjs: changed, not approved/m);
+  });
+
+  it("checks with the base's code, so a branch that changes the check to pass everything still fails", () => {
+    const r = repo(CONFIGS, { module: real() });
+    r.write('tsconfig.json', '{ "compilerOptions": { "strict": false } }\n');
+    r.write('scripts/verify/protected-configs.mjs', real().replace("ok: changes.every((c) => c.verdict !== 'refused')", 'ok: true'));
+    r.commit();
+    r.git('switch', '-q', 'main');
+    const { status, out } = r.command('--branch', 'work');
+    assert.equal(status, 1, out);
+  });
+
+  it('passes a branch whose changes the owner approved', () => {
+    const r = repo(CONFIGS, { module: real() });
+    r.write('tsconfig.json', '{ "compilerOptions": { "strict": true, "noUncheckedIndexedAccess": true } }\n');
+    r.approve('tsconfig.json');
+    r.commit();
+    r.git('switch', '-q', 'main');
+    const { status, out } = r.command('--branch', 'work');
+    assert.equal(status, 0, out);
+    assert.match(out, /tsconfig\.json: changed, approved on this branch/);
+  });
+
+  it("refuses to run from a checkout whose copy of the check differs from the base's", () => {
+    const r = repo(CONFIGS, { module: real() });
+    r.git('switch', '-q', 'main');
+    r.write('scripts/verify/protected-configs.mjs', `${real()}// changed\n`);
+    const { status, out } = r.command('--branch', 'work');
+    assert.equal(status, 2, out);
+    assert.match(out, /differs from its copy at HEAD/);
+  });
+
+  it('refuses without a branch it can find', () => {
+    const r = repo(CONFIGS, { module: real() });
+    assert.equal(r.command().status, 2);
+    assert.equal(r.command('--branch', 'nowhere').status, 2);
   });
 });
 

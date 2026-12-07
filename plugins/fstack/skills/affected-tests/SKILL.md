@@ -54,36 +54,56 @@ The check refuses every edit, delete, rename or mode change of a protected file 
 - ESLint: `eslint.config.*`, shared configs such as `eslint.config.base.mjs`, `.eslintrc` and `.eslintrc.*`, and `.eslintignore`.
 - Prettier: `.prettierrc` and `.prettierrc.*`, `prettier.config.*`, `.prettierignore`, and `.editorconfig`, which Prettier reads.
 - TypeScript: `tsconfig*.json`, as whole files. `tsconfig.json` is in because typecheck is a check that verify runs: `"strict": false`, `skipLibCheck` or a wider `exclude` passes it without a fix to the code. The ecc hook that this follows leaves it out, because a tsconfig edit is ordinary work. Here that work costs one approval.
+- The shared config packages of a pnpm and turbo repo: `packages/typescript-config/**` and `packages/eslint-config/**`.
 - `package.json`, by key: `eslintConfig`, `prettier`, and the `lint`, `format` and `typecheck` scripts. The rest of the file changes with the dependencies, so it stays out.
 - The guard itself: `scripts/verify.mjs`, whose CONFIG.checks runs lint and typecheck, `scripts/verify/protected-configs.mjs` and the list.
 
-The list leaves out `turbo.json` and the configs of Vite, Vitest, Jest and Playwright, as their edits are ordinary work. It also leaves out `scripts/verify/affected.mjs`, where agents add EXTRA_TESTS entries. A project adds a line for any file it wants held.
+The list leaves out `turbo.json` and the configs of Vite, Vitest, Jest and Playwright, as their edits are ordinary work. It also leaves out `scripts/verify/affected.mjs`, where agents add EXTRA_TESTS entries. A config can import another file, such as `./eslint/rules.js`. That file is open until the project lists it. A project adds a line for each file it wants held.
 
-A glob without a `/` matches the file name at any depth. A glob with one matches from the root. Keys after a JSON file's glob protect only those keys.
+A glob without a `/` matches the file name at any depth. A glob with one matches from the root. Keys after a JSON file's glob protect only those keys. When several lines match a file, a line without keys protects the whole file. Otherwise the file's protected keys are those of every matching line.
 
-A later change to CONFIG in `scripts/verify.mjs`, and a merge of a newer template into `verify.mjs` or `verify/protected-configs.mjs`, waits for the owner like any other protected change. The first stack change after new-project adds its configs as first configs, and needs one approval: its CONFIG edit of `scripts/verify.mjs`.
+A later change to CONFIG in `scripts/verify.mjs`, and a merge of a newer template into `verify.mjs` or `verify/protected-configs.mjs`, waits for the owner like any other protected change. The first stack change after new-project adds its configs as first configs, and needs two approvals: one for its CONFIG edit of `scripts/verify.mjs`, and one for its lines in `scripts/verify/protected-configs.txt`.
 
 verify reads the list as it is at the merge base, so a branch that shortens the list changes nothing for its own run. The list protects itself, so a change to it waits for the owner too. A merge base without the list checks nothing: that branch adopts the check, and the list says so.
+
+### The check runs the base's code
+
+verify runs the merge base's copy of `verify/protected-configs.mjs`, from a temporary copy, so a branch that changes the check does not change its own run. Only a merge base without the module runs the branch's copy, on the branch that adopts the check.
+
+`verify.mjs` itself is the branch's own, and a branch can change it to pass. So before each `git merge`, the session that merges runs the check from the base, in the main checkout:
+
+```sh
+node scripts/verify/protected-configs.mjs --branch <branch>
+```
+
+It reads the branch's last commit, with the main checkout's copy of the code and the list at the merge base. It refuses to run when that copy differs from the base's. It exits 0 when the branch passes, 1 when the branch changes a protected config without approval, and 2 when it cannot check. Run it also when a pass record exists, because the record comes from the branch's own code. `--base <ref>` sets another base than HEAD.
+
+A full or an affected verify fails when the base does not resolve or has no common commit with HEAD, because it cannot compare. In CI, fetch the whole history, such as with `fetch-depth: 0`.
 
 ### Approve a change
 
 The owner approves one file at one content. The approval is a line that the branch adds to `scripts/verify/config-approvals.txt`:
 
 ```
-<blob hash> <path> <date> <reason>
+<hash> <path> <date> <reason>
 ```
 
-verify prints the line to fill in, with the hash of the file as it is now: `git hash-object <path>`, or `deleted` for a deleted file. An approved file that changes again waits again. Only the lines that the branch adds count, so an old approval cannot pass a return to an old config.
+verify prints the line to fill in, with the hash as it is now. For a whole file it is `git hash-object <path>`. For a file that the list protects by key, such as `package.json`, it is a hash of the protected keys' values, so a later change to a dependency keeps the approval. For a deleted file it is `deleted`. An approved file whose protected content changes again waits again. Only the approvals that the branch adds count, by hash and path, so an old approval cannot pass a return to an old config.
 
 Only the session that talks with the owner writes an approval, after the owner's own message says yes to that file, and it names the line in its report. A worker never writes one. It fixes the code, or reports the config change it needs.
 
-The project's `.claude/settings.json` holds ask rules for the approvals file, `Edit(scripts/verify/config-approvals.txt)` and `Edit(**/scripts/verify/config-approvals.txt)`, the second for worktrees below the session's folder. Then each Edit or Write of the file asks the owner, also in auto mode.
+The project's `.claude/settings.json` holds ask rules for the approvals file, `Edit(scripts/verify/config-approvals.txt)` and `Edit(**/scripts/verify/config-approvals.txt)`, the second for worktrees below the session's folder. Then each Edit or Write of the file asks the owner, in every permission mode. Claude Code auto-approves no tool that an explicit ask rule matches, not in `bypassPermissions` mode either, and a `-p` run denies it.
 
-How far this holds:
+### How far this holds
 
-- An ask rule matches the Edit and Write tools. A Bash command that writes the file, such as `echo >>`, matches no such rule. Only the Claude Code sandbox with `sandbox.filesystem.denyWrite` on the file stops that.
-- So without the sandbox, the rule and the prompt keep an honest agent from approving itself, and the approval line in the diff shows a dishonest one at the review before the merge.
-- In `bypassPermissions` mode no prompt comes.
+- A write through Bash or a script, such as `echo >>` or `node -e`, matches no ask rule, in any mode. Only the Claude Code sandbox with `sandbox.filesystem.denyWrite` on the file stops that. Without the sandbox, the rule and the prompt keep an honest agent from approving itself, and the approval line in the diff shows a dishonest one at the review before the merge.
+- A session started in a subfolder of the repo does not load the project's `.claude/settings.json`, so the ask rules do not apply there.
+- A merge without the command run from the base trusts the branch's own `verify.mjs`, which the branch can change to pass. A merge script or the session that merges must run the command. Nothing runs it by itself.
+- The check covers config files only. An inline `eslint-disable`, `@ts-ignore`, `@ts-expect-error` or `@ts-nocheck` in the code loosens a check too, and only the review sees it.
+- A file that the list does not name can change unseen, such as a file that a config imports, or a test runner's config.
+- A new workspace package with no `lint` script is never linted, and the check does not see it: no protected key changed.
+- While the merge base holds no config, a new `package.json` passes as a first config, but a `scripts.lint` added to an existing `package.json` is refused as a change.
+- The list matches paths as written, with case. On a file system that ignores case, `ESLINT.config.mjs` is the same file and is not matched.
 
 ## Scope rules
 
@@ -180,11 +200,12 @@ export const PROJECTS = [
    - `node scripts/verify.mjs` runs everything. It runs once per batch, before a release.
    - Heavy jobs wait for one machine-wide lock. Start other heavy commands with `node scripts/heavy-lock.mjs <command>`.
    - verify fails when a branch changes a protected config without the owner's approval. `scripts/verify/protected-configs.txt` lists them. Fix the code instead. Only the session that talks with the owner adds an approval to `scripts/verify/config-approvals.txt`, after the owner says yes to that file.
+   - Before each `git merge`, the session that merges runs `node scripts/verify/protected-configs.mjs --branch <branch>` in the main checkout, also when a pass record exists.
    ```
 
    Name the base that CONFIG sets: write `origin/main` in place of `main` when branches merge through pull requests.
 
-9. A merge script can skip its own verify when `findRecord` from `verify/record.mjs` finds a record. The comment at the top of that file shows how. A merge script that runs the affected verify runs the affected list first, as the gate asks.
+9. A merge script runs `node scripts/verify/protected-configs.mjs --branch <branch>` before each merge, also when it skips verify. A merge script can skip its own verify when `findRecord` from `verify/record.mjs` finds a record. The comment at the top of that file shows how. A merge script that runs the affected verify runs the affected list first, as the gate asks.
 
 Done when the tests pass. An affected list for a change in one package names that package. It also names the command that tests the package and its dependents.
 
@@ -198,7 +219,5 @@ Done when the tests pass. An affected list for a change in one package names tha
 - `heavy-lock.mjs` needs `flock` from util-linux and reads `/proc`. Without `flock` it warns and runs the job with no lock. That is the case on macOS.
 - The gate keeps a hash of the last affected list in the file `verify-list` in the git folder of the checkout. Each worktree has its own git folder, so each has its own list, and the tree stays clean.
 - The lock and the records live under `~/.cache/<name>/`, where `<name>` is the folder name of the main checkout. `HEAVY_LOCK_FILE` and `VERIFY_RECORDS` set other paths. `HEAVY_LOCK_WAIT_SECONDS` sets another limit than two hours for the wait.
-- The protected configs cover config files only. An inline `eslint-disable`, `@ts-ignore`, `@ts-expect-error` or `@ts-nocheck` in the code loosens a check too, and only the review sees it.
-- A config that the list does not name, such as a test runner's, can change unseen. So can a tool's flag in a script that the list does not name.
-- The list matches paths as written, with case. On a file system that ignores case, `ESLINT.config.mjs` is the same file and is not matched.
+- The protected configs have limits of their own. [How far this holds](#how-far-this-holds) lists them.
 - The templates need Node 22 or later and use no packages.

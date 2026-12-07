@@ -41,6 +41,7 @@ const AGENT_RULES = [
   { id: 'rule-worktrees', what: 'worktrees go in .claude/worktrees/', test: /\.claude\/worktrees/ },
   // rule-merges is read with namesMerges in agentFilesPart.
   { id: 'rule-config-approvals', what: 'only the session that talks with the owner approves a protected config change', test: /config-approvals/ },
+  { id: 'rule-config-merge', what: 'the session that merges checks the protected configs from the base first', test: /protected-configs\.mjs --branch/ },
   { id: 'rule-characters', what: 'invisible characters are written as braced escapes', test: /braced escape|\\u\{/ },
   // rule-words is built from the glossary file name in agentFilesPart.
 ];
@@ -610,7 +611,7 @@ function affectedTestsPart(repo) {
   }
   if (layout != null) checks.push(/\bTESTS_RUN_FROM\b/.test(layout) ? check('runs-from', 'ok', 'verify/affected.mjs says where the test runner runs') : check('runs-from', 'old', 'verify/affected.mjs has no TESTS_RUN_FROM, so the guard cannot see a bare read from the repository root'));
   checks.push(
-    existsSync(join(scripts, 'verify', 'protected-configs.mjs')) && verify.includes('protected-configs.mjs')
+    existsSync(join(scripts, 'verify', 'protected-configs.mjs')) && loadsGuard(verify)
       ? check('protected-configs', 'ok', 'verify checks the protected configs')
       : check('protected-configs', 'missing', 'verify does not check the protected configs, so a branch can loosen a lint, format or compiler config unseen'),
   );
@@ -618,6 +619,15 @@ function affectedTestsPart(repo) {
   const base = /^\s*base:\s*['"]([^'"]+)['"]/m.exec(verify);
   checks.push(baseCheck('scripts/verify.mjs', base ? base[1] : null, mergeStyle(agentText(repo))));
   return checks;
+}
+
+/** Whether the code of verify.mjs, without its comments, imports the check of the protected configs. */
+export function loadsGuard(text) {
+  const code = tokens(text)
+    .filter((t) => t.type !== 'comment')
+    .map((t) => t.text)
+    .join(' ');
+  return /\bimport \( ['"]\.\/verify\/protected-configs\.mjs['"] \)|\bfrom ['"]\.\/verify\/protected-configs\.mjs['"]/.test(code);
 }
 
 /** Whether the project's .claude/settings.json asks the owner before an edit of the approvals. */

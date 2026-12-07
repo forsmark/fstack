@@ -14,11 +14,16 @@ a project's scripts folder, and the project owns them:
 - A record of a pass on a clean tree that holds the base, so a merge step skips a second run.
 - The protected configs: verify fails when a branch changes a lint, format or
   compiler config, such as `eslint.config.mjs`, `.prettierrc` or
-  `tsconfig.json`, or the guard itself, without the owner's approval. The
-  owner approves one file at one content with a line in
-  `config-approvals.txt`. The project's `.claude/settings.json` asks the owner
-  before an edit of that file. A repo that adopts the check passes on the
-  branch that adds the list.
+  `tsconfig.json`, or the guard itself, without the owner's approval. verify
+  runs the base's copy of the check. Since the branch's own `verify.mjs` can
+  be changed to pass, the session that merges also runs
+  `node scripts/verify/protected-configs.mjs --branch <branch>` from the base
+  before each merge. The owner approves one file at one content, or one set
+  of protected keys, with a line in `config-approvals.txt`. The project's
+  `.claude/settings.json` asks the owner before an Edit or Write of that file
+  in every permission mode. A write through Bash or a script stays open
+  without the sandbox. A repo that adopts the check passes on the branch that
+  adds the list.
 
 A project also edits two files of its own, the list of protected configs and
 the approvals. The audit checks only that they exist, and compares

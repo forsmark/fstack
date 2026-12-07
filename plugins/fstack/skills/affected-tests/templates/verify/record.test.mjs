@@ -8,7 +8,7 @@
  * differ, keep each test, and keep the next line: the fstack audit reads it to
  * tell this copy from an older one. The line is a hash of the template's code,
  * without its comments. When you merge in a newer template, take its line too.
- * fstack template 0a1b1e68bb72
+ * fstack template 8ad32ba7bacf
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -562,24 +562,39 @@ describe('verify.mjs', () => {
     }
   });
 
-  it('fails before any command on a protected config changed without approval, and passes with one', () => {
+  /**
+   * Runs `steps` on the branch `guarded`, made from `guarded-base`, which adds
+   * a list of its own that protects tsconfig*.json and the guard, an empty
+   * approvals file and a strict tsconfig.json. The list is the test's own, so
+   * a project that edits its list keeps this test.
+   */
+  function onGuardedBranch(steps) {
+    const guard = [join(dirname(HERE), 'verify.mjs'), join(HERE, 'protected-configs.mjs'), join(HERE, 'protected-configs.txt')];
     const list = relative(ROOT, join(HERE, 'protected-configs.txt'));
     const approvals = relative(ROOT, join(HERE, 'config-approvals.txt'));
     git('checkout', '-q', '-b', 'guarded');
     try {
-      cpSync(join(HERE, 'protected-configs.txt'), join(work, list));
-      cpSync(join(HERE, 'config-approvals.txt'), join(work, approvals));
+      writeFileSync(join(work, list), ['tsconfig*.json', ...guard.map((file) => relative(ROOT, file)), ''].join('\n'));
+      writeFileSync(join(work, approvals), '# approvals\n');
       writeFileSync(join(work, 'tsconfig.json'), '{ "compilerOptions": { "strict": true } }\n');
       git('add', '-A');
       git('commit', '-q', '-m', 'Guard the configs');
       git('branch', '-q', 'guarded-base');
       writeFileSync(join(work, 'tsconfig.json'), '{ "compilerOptions": { "strict": false } }\n');
       git('commit', '-q', '-am', 'Loosen the typecheck');
+      steps({ approvals });
+    } finally {
+      git('checkout', '-q', '-f', 'main');
+      git('branch', '-q', '-D', 'guarded', 'guarded-base');
+    }
+  }
 
+  it('fails before any command on a protected config changed without approval, and passes with one', () => {
+    onGuardedBranch(({ approvals }) => {
       const listed = verify(['--affected', '--list', '--base', 'guarded-base']);
       assert.equal(listed.status, 0, listed.out);
       assert.match(listed.out, /^ {2}tsconfig\.json: changed, not approved\./m);
-      assert.match(listed.out, /so verify fails/);
+      assert.match(listed.out, /so the check fails/);
       const refused = verify(['--affected', '--base', 'guarded-base']);
       assert.equal(refused.status, 1, refused.out);
       assert.doesNotMatch(refused.out, /^ran /m);
@@ -597,10 +612,51 @@ describe('verify.mjs', () => {
       const { status, out } = listThenVerify(['--affected', '--base', 'guarded-base']);
       assert.equal(status, 0, out);
       assert.match(out, /^ {2}tsconfig\.json: changed, approved on this branch on 2026-12-07: the owner said yes$/m);
-    } finally {
-      git('checkout', '-q', 'main');
-      git('branch', '-q', '-D', 'guarded', 'guarded-base');
-    }
+    });
+  });
+
+  it("runs the base's copy of the check, so a branch that changes it to pass everything still fails", () => {
+    onGuardedBranch(() => {
+      const module = join(HERE, 'protected-configs.mjs');
+      const copy = join(work, relative(ROOT, module));
+      const passAll = readFileSync(copy, 'utf8').replace("ok: changes.every((c) => c.verdict !== 'refused')", 'ok: true');
+      assert.notEqual(passAll, readFileSync(copy, 'utf8'));
+      writeFileSync(copy, passAll);
+      git('commit', '-q', '-am', 'Pass every config');
+      const listed = verify(['--affected', '--list', '--base', 'guarded-base']);
+      assert.match(listed.out, /^ {2}tsconfig\.json: changed, not approved\./m);
+      const refused = verify(['--affected', '--base', 'guarded-base']);
+      assert.equal(refused.status, 1, refused.out);
+      assert.doesNotMatch(refused.out, /^ran /m);
+    });
+  });
+
+  it("passes a branch that changes verify.mjs to pass its own run, and the base's command fails it", () => {
+    onGuardedBranch(() => {
+      const script = join(work, relative(ROOT, join(dirname(HERE), 'verify.mjs')));
+      const passing = readFileSync(script, 'utf8').replace('let status = configs.ok ? 0 : 1;', 'let status = 0;');
+      assert.notEqual(passing, readFileSync(script, 'utf8'));
+      writeFileSync(script, passing);
+      git('commit', '-q', '-am', 'Pass every run');
+      // The branch's own verify runs the branch's own code, and passes.
+      assert.equal(listThenVerify(['--affected', '--base', 'guarded-base']).status, 0);
+      // The command, from a checkout of the base, uses the base's code.
+      git('checkout', '-q', 'guarded-base');
+      const command = relative(ROOT, join(HERE, 'protected-configs.mjs'));
+      const result = spawnSync('node', [command, '--branch', 'guarded'], { cwd: work, env, encoding: 'utf8' });
+      const out = result.stdout + result.stderr;
+      assert.equal(result.status, 1, out);
+      assert.match(out, /^ {2}tsconfig\.json: changed, not approved\./m);
+      assert.match(out, /verify\.mjs: changed, not approved\./);
+    });
+  });
+
+  it('fails a full verify against a base that does not resolve, and says to fetch it', () => {
+    const { status, out } = verify(['--base', 'origin/nowhere']);
+    assert.equal(status, 1, out);
+    assert.match(out, /verify: found no common commit with origin\/nowhere\. Fetch it/);
+    assert.match(out, /fetch-depth: 0/);
+    assert.doesNotMatch(out, /^ran /m);
   });
 
   it('adopts the check on a merge base without the list, and says so', () => {

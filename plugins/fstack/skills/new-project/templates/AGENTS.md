@@ -16,9 +16,10 @@ The first OpenSpec change sets up the stack. It adds the lint, typecheck and tes
 
 ## Protected configs
 
-verify fails when a branch changes a lint, format or compiler config, or the guard itself, without the owner's approval. `scripts/verify/protected-configs.txt` lists the protected files, and verify reads it as it is on `main`.
+verify fails when a branch changes a lint, format or compiler config, or the guard itself, without the owner's approval. `scripts/verify/protected-configs.txt` lists the protected files, and verify reads it as it is at the merge base with `main`.
 
 - When verify refuses a config change, fix the code instead. When the config must change, ask the owner, and name the file and the reason.
+- Before each `git merge` of a branch, the session that merges runs `node scripts/verify/protected-configs.mjs --branch <branch>` in the main checkout, also when a pass record exists. It checks the branch with the code and the list of `main`, because the branch's own verify runs the branch's own code. Merge only when it exits 0.
 - Only the session that talks with the owner approves a change. After the owner says yes to that file, it adds the line that verify prints to `scripts/verify/config-approvals.txt`, and names the line in its report. A worker never adds an approval.
 
 ## A change to behavior goes through OpenSpec

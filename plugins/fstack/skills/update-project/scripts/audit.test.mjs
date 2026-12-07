@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { after, test } from 'node:test';
 import { AFFECTED_TEMPLATES, NEW_PROJECT_TEMPLATES, audit, compareVersions, definitionOfDone, fingerprint, fingerprintIn, format, mergeStyle, moduleNames, pluginEnabled, testTitles, withoutComments, withoutFormatting } from './audit.mjs';
 
@@ -255,6 +256,32 @@ test('a repo without the protected-config check misses it', () => {
   }
   assert.match(affectedCheck(result, 'protected-configs').detail, /can loosen a lint, format or compiler config unseen/);
   assert.equal(states(result, 'agent-files')['rule-config-approvals'], 'missing');
+});
+
+test('a verify.mjs that names the check only in a comment does not run it', () => {
+  const dir = fullRepo();
+  edit(dir, 'scripts/verify.mjs', (text) =>
+    text
+      .replace("await import('./verify/protected-configs.mjs')", 'null')
+      .replace(/\nasync function loadGuard[^]*?\n}\n/, "\n// Once: import('./verify/protected-configs.mjs') ran here.\n"));
+  const result = audit(dir, env());
+  assert.equal(states(result, 'affected-tests')['protected-configs'], 'missing');
+});
+
+test('AGENTS.md without the check before a merge misses that rule', () => {
+  const dir = fullRepo();
+  edit(dir, 'AGENTS.md', (text) => text.replace(/^.*protected-configs\.mjs --branch.*\n/m, ''));
+  assert.equal(states(audit(dir, env()), 'agent-files')['rule-config-merge'], 'missing');
+});
+
+test('the default list protects the configs of a pnpm and turbo repo, and the guard', async () => {
+  const { parseList, protectionOf } = await import(pathToFileURL(join(AFFECTED_TEMPLATES, 'verify/protected-configs.mjs')).href);
+  const list = parseList(readFileSync(join(AFFECTED_TEMPLATES, 'verify/protected-configs.txt'), 'utf8'));
+  for (const path of ['eslint.config.mjs', 'apps/web/eslint.config.base.mjs', '.eslintrc.json', '.prettierrc', 'prettier.config.mjs', '.editorconfig', 'tsconfig.json', 'apps/web/tsconfig.build.json', 'packages/typescript-config/base.json', 'packages/eslint-config/base.js', 'scripts/verify.mjs', 'scripts/verify/protected-configs.mjs', 'scripts/verify/protected-configs.txt']) {
+    assert.deepEqual(protectionOf(list, path), { keys: [] }, path);
+  }
+  assert.deepEqual(protectionOf(list, 'apps/web/package.json').keys, ['eslintConfig', 'prettier', 'scripts.format', 'scripts.lint', 'scripts.typecheck']);
+  for (const path of ['scripts/verify/config-approvals.txt', 'scripts/verify/affected.mjs', 'vitest.config.ts', 'turbo.json']) assert.equal(protectionOf(list, path), null, path);
 });
 
 test('a changed protected-config module is old, and an edited list or approvals file is not', () => {

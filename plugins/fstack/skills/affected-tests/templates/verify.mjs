@@ -24,22 +24,26 @@
  *
  * Before any command, a run checks the protected configs: it fails when the
  * branch changes a lint, format or compiler config, or this guard, without the
- * owner's approval. The list prints what changed and each approval. See
+ * owner's approval. The list prints what changed and each approval. It runs
+ * the merge base's copy of verify/protected-configs.mjs, so a branch that
+ * changes the check does not change its own run. This file is the branch's
+ * own, so the session that merges also runs that check from the base. See
  * verify/protected-configs.mjs.
  *
  * A project edits CONFIG. Keep the rest, and keep the next line: the fstack
  * audit reads it to tell this copy from an older one. The line is a hash of
  * the template's code, without its comments. When you merge in a newer
  * template, take its line too.
- * fstack template 219176e033aa
+ * fstack template 041dc1aba146
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { holdHeavyLock } from './heavy-lock.mjs';
 import { packageOf, PROJECTS, ruleOf, SCRIPTS_DIR, scopeOf } from './verify/affected.mjs';
-import { checkProtectedConfigs, describeProtected, guardPaths } from './verify/protected-configs.mjs';
 import { recordOf, snapshot, writeRecord } from './verify/record.mjs';
 
 const CONFIG = {
@@ -117,10 +121,36 @@ const run = ([cmd, ...args]) => spawnSync(cmd, args, { cwd: TOP, stdio: 'inherit
 // lock. The tree can change while a run waits.
 const before = snapshot(process.cwd(), base);
 
-/** The merge base with `base`, or null when there is none. */
+/**
+ * The merge base with `base`. Every run needs it, as the protected configs
+ * compare with it. Without it, as in a shallow clone, the run fails.
+ */
 function mergeBaseOf() {
   const merged = spawnSync('git', ['merge-base', base, 'HEAD'], { encoding: 'utf8' });
-  return merged.status === 0 ? merged.stdout.trim() : null;
+  if (merged.status === 0) return merged.stdout.trim();
+  console.error(
+    `verify: found no common commit with ${base}. Fetch it, or pass --base <ref>. In CI, fetch the whole history, such as with fetch-depth: 0.`,
+  );
+  process.exit(1);
+}
+
+/**
+ * The check of the protected configs, as the merge base holds it, loaded from
+ * a temporary copy. The branch's own copy runs only when the base has none, on
+ * the branch that adopts the check.
+ */
+async function loadGuard(mergeBase) {
+  const folder = join(import.meta.dirname, 'verify');
+  const own = relative(TOP, join(folder, 'protected-configs.mjs')).split('\\').join('/');
+  const shown = spawnSync('git', ['show', `${mergeBase}:${own}`], { cwd: TOP, encoding: 'utf8' });
+  if (shown.status !== 0) return { folder, module: await import('./verify/protected-configs.mjs') };
+  const copy = mkdtempSync(join(tmpdir(), 'verify-guard-'));
+  try {
+    writeFileSync(join(copy, 'protected-configs.mjs'), shown.stdout);
+    return { folder, module: await import(pathToFileURL(join(copy, 'protected-configs.mjs')).href) };
+  } finally {
+    rmSync(copy, { recursive: true, force: true });
+  }
 }
 
 /**
@@ -135,10 +165,6 @@ function changes() {
       .stdout.split('\0')
       .filter(Boolean);
   const mergeBase = mergeBaseOf();
-  if (!mergeBase) {
-    console.error(`verify: found no common commit with ${base}. Fetch it, or pass --base <ref>.`);
-    process.exit(1);
-  }
   // --no-renames lists a moved file at both paths, so the package it left still runs its tests.
   const files = [
     ...new Set([
@@ -229,16 +255,11 @@ if (scope.packages !== 'none') {
 }
 if (scope.scripts) commands.push(CONFIG.testScripts);
 
-/**
- * The protected configs, checked in the full and the affected run. A full run
- * with no common commit with the base, as in a shallow clone, checks nothing
- * and says so.
- */
-const guard = guardPaths(TOP);
+/** The protected configs, checked in the full and the affected run, with the base's code. */
 const protectedBase = affected ? mergeBase : mergeBaseOf();
-const configs = protectedBase
-  ? checkProtectedConfigs({ root: TOP, mergeBase: protectedBase, paths: guard })
-  : { adopting: false, ok: true, changes: [], noBase: true };
+const { folder: guardFolder, module: protectedConfigs } = await loadGuard(protectedBase);
+const guard = protectedConfigs.guardPaths(TOP, guardFolder);
+const configs = protectedConfigs.checkProtectedConfigs({ root: TOP, mergeBase: protectedBase, paths: guard });
 
 // The list. An agent reads it before the run, and puts it in its report.
 const list = [];
@@ -253,9 +274,7 @@ if (affected) {
 } else {
   list.push('verify: full run: every check and every test.');
 }
-if (configs.noBase) {
-  list.push(`verify: protected configs: found no common commit with ${base}, so no config change is checked.`);
-} else list.push(...describeProtected(configs, guard));
+list.push(...protectedConfigs.describeProtected(configs, guard));
 if (commands.length === 0) list.push('verify: this run starts no command.');
 else {
   list.push('verify: this run starts, in order:');

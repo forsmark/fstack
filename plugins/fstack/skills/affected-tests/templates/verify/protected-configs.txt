@@ -24,6 +24,13 @@ prettier.config.*
 # passes the typecheck without a fix to the code.
 tsconfig*.json
 
+# The shared config packages of a pnpm and turbo repo, such as
+# packages/typescript-config/base.json and packages/eslint-config/base.js. A
+# config can import any other file, such as ./eslint/rules.js: add a line for
+# each file that a config reads.
+packages/typescript-config/**
+packages/eslint-config/**
+
 # The lint, format and typecheck keys and scripts of each package.json. The
 # rest of the file changes with the dependencies.
 package.json eslintConfig prettier scripts.lint scripts.format scripts.typecheck

@@ -133,7 +133,7 @@ mkdir -p .claude
 cp ${CLAUDE_SKILL_DIR}/templates/settings.json .claude/settings.json
 ```
 
-verify now checks the protected configs: it fails when a branch changes a lint, format or compiler config, or the guard itself, without the owner's approval. Leave `scripts/verify/protected-configs.txt` as it is. The repo has no config yet, so the first stack change adds its configs as first configs. The `AGENTS.md` template already holds the rule on approvals.
+verify now checks the protected configs: it fails when a branch changes a lint, format or compiler config, or the guard itself, without the owner's approval. Leave `scripts/verify/protected-configs.txt` as it is. The repo has no config yet, so the first stack change adds its configs as first configs. The `AGENTS.md` template already holds the rule on approvals, and the rule that the session that merges runs `node scripts/verify/protected-configs.mjs --branch <branch>` before each merge.
 
 Leave CONFIG in `scripts/verify.mjs` as it is. Its base is `main`, for local merges. Do not add the spec checks to `CONFIG.checks`: the template's own end-to-end test runs verify in a copy without `tools/`, and fails on that command. AGENTS.md lists the spec checks as their own command. The first OpenSpec change fills in the lint, typecheck and test commands, because the stack does not exist yet. Until then the full `verify.mjs` stops at the test step.
 
@@ -182,6 +182,6 @@ Tell the owner the next step: the first task, which sets up the stack. File it o
 - adds the test runners to `coverage.adapters` in `openspec/checks.json`;
 - lists the new commands in `AGENTS.md`.
 
-`scripts/verify.mjs` is a protected config, so the CONFIG edit needs the owner's approval: verify prints the line, and after the owner says yes, the session that talks with the owner adds it to `scripts/verify/config-approvals.txt`. The same goes for the change to `scripts/verify/protected-configs.txt`.
+`scripts/verify.mjs` and `scripts/verify/protected-configs.txt` are protected configs, so the change needs two approvals of the owner, one for each file: verify prints each line, and after the owner says yes, the session that talks with the owner adds them to `scripts/verify/config-approvals.txt`.
 
 Done when the folder has one commit, every check in step 9 passes, and the owner knows the first change.
