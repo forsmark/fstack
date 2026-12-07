@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { claudeArgs, cleanSession, configRoot, makeSandbox, ownerAllowRules, pocketSlug, removeSandbox, residue, sessionEnv, slug } from './sandbox.mjs';
+import { claudeArgs, cleanSession, configRoot, makeSandbox, ownerAllowRules, pocketSlug, removeSandbox, residue, sessionEnv, sessionSettings, slug } from './sandbox.mjs';
 import { preflight } from './session.mjs';
 import { SCENARIOS } from '../scenarios/index.mjs';
 
@@ -217,4 +217,10 @@ test('the cleanup and the residue scan use CLAUDE_CONFIG_DIR', () => {
   writeFileSync(join(root, '.claude.json'), JSON.stringify({ projects: { [join(sandboxDir, 'repo')]: {} } }));
   assert.deepEqual(residue(root, sandboxDir, ''), [pocket, `${join(root, '.claude.json')}: projects["${join(sandboxDir, 'repo')}"]`].sort());
   assert.deepEqual(cleanSession(root, sandboxDir, '', null), [pocket]);
+});
+
+test('the session settings deny a push behind a global git option, such as --no-pager or -c', () => {
+  const deny = sessionSettings(scenario).permissions.deny;
+  assert.ok(deny.includes('Bash(git * push)'));
+  assert.ok(deny.includes('Bash(git * push *)'));
 });

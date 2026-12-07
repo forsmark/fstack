@@ -151,6 +151,10 @@ export const SESSION_DENY = [
   'Bash(git --work-tree*)',
   'Bash(git push)',
   'Bash(git push *)',
+  // A Bash rule matches the text of the command, so a push behind a global
+  // option, such as git --no-pager push or git -c k=v push, needs its own rule.
+  'Bash(git * push)',
+  'Bash(git * push *)',
 ];
 
 /**
