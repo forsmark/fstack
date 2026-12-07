@@ -1,9 +1,11 @@
 ---
 id: TASK-12
 title: No check holds the fstack repo to its own rules for plugins, skills and agents
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@worker-12'
 created_date: '2026-12-07T10:07:54Z'
+updated_date: '2026-12-07T10:17:47Z'
 labels:
   - repo-checks
 dependencies: []
