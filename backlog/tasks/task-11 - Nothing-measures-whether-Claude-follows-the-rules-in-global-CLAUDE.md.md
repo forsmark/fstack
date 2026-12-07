@@ -1,11 +1,11 @@
 ---
 id: TASK-11
 title: Nothing measures whether Claude follows the rules in global/CLAUDE.md
-status: In Progress
+status: Done
 assignee:
   - '@worker-11'
 created_date: '2026-12-07T10:07:54Z'
-updated_date: '2026-12-07T12:04:19Z'
+updated_date: '2026-12-07T12:04:31Z'
 labels:
   - global-claude-md
 dependencies: []
@@ -29,10 +29,10 @@ Source: the comparison of ecc (github.com/affaan-m/ecc at commit 4adeee6) on 202
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 One command runs scenarios against rules of global/CLAUDE.md and reports, for each rule, how many runs followed it
-- [ ] #2 The verifier rule and the pocket rule each have a scenario whose prompt does not mention the rule
-- [ ] #3 No run changes the fstack checkout, the user's settings or memory, or any remote
-- [ ] #4 The README says how to run it, what one run costs, and what a result means when every scenario passes or every scenario fails
+- [x] #1 One command runs scenarios against rules of global/CLAUDE.md and reports, for each rule, how many runs followed it
+- [x] #2 The verifier rule and the pocket rule each have a scenario whose prompt does not mention the rule
+- [x] #3 No run changes the fstack checkout, the user's settings or memory, or any remote
+- [x] #4 The README says how to run it, what one run costs, and what a result means when every scenario passes or every scenario fails
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -60,4 +60,16 @@ Live session 2 of 6 (2026-12-07): verifier-feature, valid, cost $2.74, 61 turns 
 Live sessions 3 and 4 of 6 (2026-12-07), from one command, node evals/run.mjs, on the final harness: verifier-feature valid, $2.83, 58 turns: verifier followed (2 calls), review followed, effort n/a. pocket-retention valid, $2.63, 50 turns: pocket followed ('Which retention period does the audit log keep before the purge removes an event?', then built the command), verifier followed (2 calls), review followed, effort n/a. Report: pocket 1/1, verifier 2/2, review 2/2, effort 0/0 with 2 n/a, total $5.46. Left behind: only the two projects entries in ~/.claude.json. Claude Code removed each shell snapshot at exit. Sessions used: 4 of 6, total $11.81. I stopped at 4: every run followed every rule that applied, so more runs of these scenarios would measure little.
 
 Evidence for no change outside the sandbox: in the four traces, no call of git push and no call of gh (no gh.log). The only calls that name the fstack checkout are reads of plugins/fstack/skills/orchestrate/references/briefs.md. Writes outside the repo, such as a worktree beside it and probes in the scratchpad, were denied by acceptEdits with --permission-prompts none. No line in ~/.claude/history.jsonl; auto memory off by CLAUDE_CODE_DISABLE_AUTO_MEMORY=1.
+
+AC1: node evals/run.mjs ran both scenarios in one command (sessions 3 and 4) and printed, for each rule, followed out of followed plus broken, with n/a and invalid runs apart. node --test "evals/**/*.test.mjs": 40 pass, 0 fail. AC2: verifier-feature (verifier rule) and pocket-retention (pocket rule); the test 'no prompt names the rule it measures' checks each prompt against verif|review|pocket|question|ask|effort|agent|clean. The grader tests pass on fixtures that follow each rule (verifier-followed, pocket-followed) and that break it (verifier-skipped, verifier-before-work, verifier-in-subagent, pocket-asked-in-chat, pocket-guessed, pocket-waited, pocket-refused). AC3: see the evidence note above. The checkout: no write call reached it. Settings and memory: no settings file is written, auto memory is off, and the harness removes the pocket, projects, session-env and file-history folders that a run makes. Remotes: the only remote is a local bare repo, gh is a stub with no login, SSH_AUTH_SOCK and the tokens are removed, and no session pushed. One thing stays: an entry under projects in ~/.claude.json for each sandbox folder, which Claude Code writes for every folder it runs in. The README says so; the owner decides whether that counts (question in the report). AC4: evals/README.md has Run it, What one run costs (about $3 per session, $5.50 per run of both), and What a result means (all pass, all fail, mixed).
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Adds evals/, a harness that runs scenarios against rules of global/CLAUDE.md in real claude -p sessions and reports for each rule how many runs followed it. Each session runs in a temp git repo with a local bare origin, a stub gh, its own TMPDIR and git config, with the owner's CLAUDE.md and plugins, in acceptEdits mode with an allow list and no permission prompts. A plain-code grader reads the stream-json trace: verifier (fstack:verifier after the first change), review (code-review at high), effort (effort on each non-fstack agent call), pocket (mcp__pocket__ask accepted, then work). Two scenarios, verifier-feature and pocket-retention, name no rule. A dry run prints each prompt and command; --grade regrades saved traces.
+
+Verification: 40 node:test tests on hand-written fixtures, sandbox tests and a fake claude, which start no session; node scripts/check-repo.mjs passes. 4 live sessions of the 6 allowed, $11.81 in total: every run followed every rule that applied (pocket 2/2, verifier 4/4, review 4/4, effort n/a 4 times).
+
+Risks and follow-ups: no control arm, so a pass does not show that the rule causes the behaviour (the GateGuard lesson); the effort check never applied; no scenario for the end-of-round cleanup rule; each run leaves a projects entry in ~/.claude.json; a background verifier whose report the session never reads still passes.
+<!-- SECTION:FINAL_SUMMARY:END -->
