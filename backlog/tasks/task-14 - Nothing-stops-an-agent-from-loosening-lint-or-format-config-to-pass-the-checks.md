@@ -4,6 +4,7 @@ title: Nothing stops an agent from loosening lint or format config to pass the c
 status: To Do
 assignee: []
 created_date: '2026-12-07T10:08:06Z'
+updated_date: '2026-12-07T10:19:25Z'
 labels:
   - practice
 dependencies: []
@@ -31,3 +32,9 @@ Source: the comparison of ecc (github.com/affaan-m/ecc at commit 4adeee6) on 202
 - [ ] #3 When the guard is part of the project practice, new-project sets it up and the update-project audit reports a repo that lacks it
 - [ ] #4 The docs say which files the guard covers, and why tsconfig.json is in or out
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Owner decision (2026-12-07): a verify check. The affected verify fails when a branch changes a protected lint, format or compiler config without the owner's approval. The practice changes with it: new-project, update-project and the affected-tests templates. How the owner approves a change is for the plan. Not chosen: a mod that asks before an Edit or Write, which misses edits through Bash, and both together.
+<!-- SECTION:NOTES:END -->
