@@ -31,8 +31,11 @@ const UNKNOWN =
   'unknown: no usage figure less than 15 minutes old exists. Treat usage as unknown, never as low.'
 const UNKNOWN_NOTICE =
   'The usage limits cannot be read: no figure less than 15 minutes old exists. Treat usage as unknown, not as low. Ask the user before starting a subagent.'
+// The handoff skill fixes one section, suggested skills. The notice adds the
+// parts that keep the next session from retrying what failed and from
+// spending its start on finding where the work stopped.
 const handoffNotice = (name: string, percent: number) =>
-  `The ${name} usage window is at ${percent}%. Stop at the next safe point and write a handoff now with the mattpocock-skills:handoff skill (its SKILL.md is under ~/.claude/plugins/cache/claude-plugins-official/mattpocock-skills/*/skills/productivity/handoff/). Then tell the user it is written and where.`
+  `The ${name} usage window is at ${percent}%. Stop at the next safe point and write a handoff now with the mattpocock-skills:handoff skill (its SKILL.md is under ~/.claude/plugins/cache/claude-plugins-official/mattpocock-skills/*/skills/productivity/handoff/). Besides what the skill asks, give the handoff these parts: "Tried and failed": each approach that was tried and failed, with the exact reason, such as the error, so the next session does not try it again. "Next step": the exact next step, precise enough to start on without searching. "Files": each file the work changed, with its state: done, half done with what is left, or broken with what is wrong. Write "none" in a part that has nothing. Then tell the user it is written and where.`
 
 const WINDOWS = ['five_hour', 'seven_day'] as const
 type WindowKind = (typeof WINDOWS)[number]
