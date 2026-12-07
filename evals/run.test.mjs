@@ -116,7 +116,7 @@ test('a harness stopped by SIGTERM stops the session and removes the sandbox and
   const home = join(dir, 'home');
   mkdirSync(home, { recursive: true });
   const log = join(dir, 'claude.log');
-  const child = spawn('node', [RUN, '--claude', FAKE, '--scenario', 'pocket-retention', '--work', join(dir, 'work'), '--out', join(dir, 'out')], {
+  const child = spawn('node', [RUN, '--claude', FAKE, '--scenario', 'pocket-retention', '--runs', '2', '--work', join(dir, 'work'), '--out', join(dir, 'out')], {
     env: { ...process.env, HOME: home, CLAUDE_CONFIG_DIR: '', FAKE_CLAUDE_LOG: log, FAKE_CLAUDE_TRACE: fixture('pocket-followed'), FAKE_CLAUDE_POCKET: '1', FAKE_CLAUDE_HANG: '1', FAKE_CLAUDE_GRANDCHILD: '1' },
     stdio: 'ignore',
   });
@@ -140,4 +140,7 @@ test('a harness stopped by SIGTERM stops the session and removes the sandbox and
   }
   assert.deepEqual(readdirSync(join(dir, 'work')), []);
   assert.deepEqual(readdirSync(join(home, '.claude', 'pocket')), []);
+  // The run's record names the signal, and no further run started.
+  assert.equal(JSON.parse(readFileSync(join(dir, 'out', 'pocket-retention-1', 'run.json'), 'utf8')).interrupted, 'SIGTERM');
+  assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 1);
 });

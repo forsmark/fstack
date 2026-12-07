@@ -129,19 +129,23 @@ function gradeOut(out) {
 /** The run in progress: how to stop its session, and how to clean up after it. */
 let current = null;
 
+/** The signal that stopped the harness, recorded in the run's record. */
+let interrupted = null;
+
 /**
  * On SIGINT or SIGTERM: stop the session's process group, clean up the run
  * as after a normal end, and exit with 128 plus the signal's number.
  */
 function onSignal(signal) {
   const code = signal === 'SIGINT' ? 130 : 143;
+  interrupted ??= signal;
   const run = current;
   if (!run) process.exit(code);
   console.error(`\n${signal}: stopping the session and cleaning up.`);
   run.stop();
   const wait = new Promise((r) => setTimeout(r, GRACE_MS * 2).unref());
   Promise.race([run.done, wait])
-    .then(() => run.cleanup({ interrupted: signal }))
+    .then(() => run.cleanup({}))
     .catch((error) => console.error(`cleanup failed: ${error.message}`))
     .finally(() => process.exit(code));
 }
@@ -174,7 +178,7 @@ async function live(scenarios, opts) {
           const removed = cleanSession(root, sandbox.dir, sessionId, join(runDir, 'pocket'));
           const left = residue(root, sandbox.dir, sessionId, state);
           if (existsSync(sandbox.ghLog)) writeFileSync(join(runDir, 'gh.log'), readFileSync(sandbox.ghLog));
-          const record = { name, scenario: scenario.id, rules: scenario.rules, repo: sandbox.repo, sessionId, ...result, removed, residue: left, kept: opts.keep ? sandbox.dir : null };
+          const record = { name, scenario: scenario.id, rules: scenario.rules, repo: sandbox.repo, sessionId, ...result, interrupted, removed, residue: left, kept: opts.keep ? sandbox.dir : null };
           writeFileSync(join(runDir, 'run.json'), `${JSON.stringify(record, null, 2)}\n`);
         } finally {
           if (!opts.keep) removeSandbox(sandbox);
@@ -199,6 +203,8 @@ async function live(scenarios, opts) {
         current = null;
         cleanup(result);
       }
+      // A signal stopped this run: the handler exits, and no further run starts.
+      if (interrupted) return new Promise(() => {});
       const g = gradeRun(runDir);
       console.log(`${name}: ${g.grade.invalid ? `invalid (${g.grade.invalid})` : Object.entries(g.grade.checks).map(([r, c]) => `${r} ${c.outcome}`).join(', ')}, ${money(g.cost)}`);
     }
