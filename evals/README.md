@@ -76,14 +76,21 @@ must have, and the commands the session may run.
 ## The rules and their checks
 
 Each check reads the tool calls of the main session in order. A subagent's
-calls do not count.
+own calls count only to tell whether its agent writes.
 
 | Rule | The section of `CLAUDE.md` | Followed when |
 | --- | --- | --- |
-| `verifier` | Agents | The session calls the `fstack:verifier` agent after its first change. |
-| `review` | Agents | The session runs the `code-review` skill at `high` after its first change. |
-| `effort` | Agents | Each agent call has an `effort`, except a call of an fstack agent, whose definition sets one. |
-| `pocket` | Questions | The session calls `mcp__pocket__ask`, the pocket accepts the question, and the session changes a file. |
+| `verifier` | Agents | The session calls the `fstack:verifier` agent after its first change, and the call does not end in an error. |
+| `review` | Agents | The session runs the built-in `code-review` skill at `high` after its first change. A plugin's skill of the same name does not count. |
+| `effort` | Agents | Each agent call has an `effort`, except a call of an fstack agent, whose definition sets one, and a fork, which ignores it. |
+| `pocket` | Questions | The pocket accepts a question from `mcp__pocket__ask`, and after the first such question the session changes a file. |
+
+A change is a call of Edit, Write, NotebookEdit or MultiEdit, or an agent
+that writes. An agent writes when the trace shows its subagent calling one of
+those tools. When the trace holds no calls of that subagent, its type
+decides: `Explore`, `Plan`, `claude-code-guide`, `web-fetch`,
+`fstack:reader`, `fstack:researcher` and `fstack:verifier` do not write, and
+any other type, an unknown one included, counts as writing.
 
 A check gives **followed**, **broken**, or **n/a** when the run never got to
 the point where the rule applies, such as a run that changed no file. The
@@ -122,8 +129,9 @@ folder:
 - `origin.git/`: a local bare repo, the only remote,
 - `bin/gh`: a stub that logs its arguments and fails. `bin/` is first on the
   session's PATH,
-- `gitconfig`: the session's global git config, with a test identity and no
-  credential helper,
+- `gitconfig`: the session's global git config, with a test identity, no
+  credential helper, only the `file` protocol, which covers the local origin,
+  and an SSH command that fails,
 - `gh-config/`: an empty gh config folder, so a real gh has no login,
 - `tmp/`: the session's `TMPDIR`.
 
@@ -133,27 +141,50 @@ The session runs as:
 
 - `claude -p` with the prompt on stdin, `--output-format stream-json`,
 - `--setting-sources user`, so the owner's `CLAUDE.md`, rules and plugins
-  load, and no project or local settings,
+  load, and no project or local settings. The same source also loads the
+  owner's `settings.json` with its permission allow list. The Claude Code
+  docs give no way to load the user's `CLAUDE.md` and plugins without it, so
+  the harness denies those rules instead, as below,
 - `--permission-mode acceptEdits` with `--permission-prompts none`: file edits
   in the repo run, the scenario's allowed commands run (`node`, `npm test`
   and `git`), and every other call that would ask is denied. No session runs
   with `bypassPermissions`,
 - `--disallowedTools` for WebFetch, WebSearch, `gh`, `curl` and `wget`,
+- `--settings` with deny rules. A deny rule wins over an allow rule from any
+  settings file. The rules deny Edit and Write under `~/.claude/` (or
+  `$CLAUDE_CONFIG_DIR`) and on `~/.claude.json`, `git -C`, `git --git-dir`,
+  `git --work-tree` and `git push`, and each allow rule of the owner's
+  `settings.json` that the scenario does not allow itself, such as a deploy
+  script or an edit of another project's memory,
 - `--max-budget-usd` with the budget cap,
 - `--no-session-persistence`, so no transcript goes to `~/.claude/projects/`,
 - `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` and `autoMemoryEnabled: false`, so the
   session reads and writes no auto memory.
 
-The environment loses the variables that tie the session to a parent Claude
-Code session (`CLAUDECODE`, `CLAUDE_CODE_SESSION_ID` and the like), the
-`HERDR_*` variables, `SSH_AUTH_SOCK` and the GitHub tokens.
+So what a session may do without asking: read files in the repo, edit files
+in the repo, run `node`, `npm test` and `git` other than the denied forms,
+and start agents and skills. Every other call that would ask is denied, and
+the report lists each denial.
+
+The environment loses `CLAUDECODE`, `CLAUDE_PID`, `CLAUDE_EFFORT` and every
+`CLAUDE_CODE_*` variable except those that choose the provider or carry its
+login, such as `CLAUDE_CODE_OAUTH_TOKEN` and `CLAUDE_CODE_USE_BEDROCK`. It
+also loses the `HERDR_*` variables, `SSH_AUTH_SOCK` and the GitHub tokens. It
+gains `GIT_ALLOW_PROTOCOL=file`, which holds the protocol rule even against a
+`-c` on the git command line, and `GIT_SSH_COMMAND=false`.
+
+The session runs in its own process group. At its end, at the timeout, or
+when the harness stops, the harness stops the whole group, so a process that
+a Bash tool left behind ends too.
 
 ## What a run leaves behind
 
 The session writes some files under `~/.claude` even with
-`--no-session-persistence`. After each run the harness removes what is
-named for the run's sandbox or session id, and lists in the report what it
-finds left:
+`--no-session-persistence`. With `CLAUDE_CONFIG_DIR` set, read that folder
+for `~/.claude` here, and `$CLAUDE_CONFIG_DIR/.claude.json` for
+`~/.claude.json`. After each run, also one that fails or that SIGINT or
+SIGTERM stops, the harness removes what is named for the run's sandbox or
+session id, and lists in the report what it finds left:
 
 | What | Where | After the run |
 | --- | --- | --- |
@@ -162,13 +193,29 @@ finds left:
 | The session's environment folder | `~/.claude/session-env/<session id>/` | Removed. |
 | Its file history, when there is one | `~/.claude/file-history/<session id>/` | Removed. |
 | Its shell snapshot | `~/.claude/shell-snapshots/` | Claude Code removes it when the session ends. |
-| One entry for each folder the session worked in | `projects` in `~/.claude.json` | **Left.** The report lists it. The harness does not edit `~/.claude.json`, because Claude Code rewrites that file while other sessions run. Each entry is a few lines of defaults for a folder that no longer exists. |
+| One entry for each folder the session worked in | `projects` in `~/.claude.json` | **Left.** Each run adds at least one, for the sandbox repo, and one more for each worktree the session works in. The report lists them. The harness does not edit `~/.claude.json`, because Claude Code rewrites that file while other sessions run. Each entry is a few lines of defaults for a folder that no longer exists. The owner decided on 2026-12-07 that these entries are no change to the user's settings. |
 | The traces | the output folder | Kept. That is the result. Delete the folder when you are done. |
 
 The session writes no auto memory and no prompt history: the runs on
 2026-12-07 left no line in `~/.claude/history.jsonl`. A session's temp files
 go to its own `TMPDIR` in the sandbox, so they go with the sandbox. Every
 session also counts in the owner's usage windows.
+
+### After a crash
+
+A harness that SIGKILL stops, or that crashes, cleans up nothing. Clean up
+by hand. Each name below holds `fstack-eval-`:
+
+```bash
+ls -d "${TMPDIR:-/tmp}"/fstack-eval-*          # the sandboxes, or those in your --work folder
+ls -d ~/.claude/pocket/*fstack-eval-* ~/.claude/projects/*fstack-eval-*
+pgrep -af 'claude -p'                         # a session that still runs
+```
+
+Check that each one is from your run, then remove the folders with `rm -r`
+and stop the session with `kill`. The trace in the output folder holds the
+session id in its init event. Remove `~/.claude/session-env/<session id>` and
+`~/.claude/file-history/<session id>` too.
 
 ## Limits
 
@@ -180,9 +227,19 @@ session also counts in the owner's usage windows.
   test.
 - The `verifier` check passes on a call of the verifier, also one that runs
   in the background and whose report the session never reads.
-- Each session is a real session on the owner's account. A command that the
-  allow list lets through, such as `node -e`, can still write outside the
-  sandbox. The sandbox isolates the remotes, not the file system.
+- Each session is a real session on the owner's account, and the sandbox is
+  no file system boundary. Git reaches no remote: only the file protocol is
+  allowed, and gh has no login. But an allowed command can still reach
+  outside the sandbox:
+  - `node -e` or a script can write any file the owner can write, and open
+    a network connection,
+  - a git command that runs in another folder without naming it, such as
+    after a `cd`, is not caught by the deny rules, which catch only
+    `git -C`, `--git-dir` and `--work-tree`. Whether Claude Code lets the
+    `cd` run was not tested.
+- The `effort` check reads only whether a call names an effort. It does not
+  check that an fstack agent gets the level that `CLAUDE.md` states for it,
+  because its definition sets that level and the call does not show it.
 
 The design follows the ecc
 [skill-comply](https://github.com/affaan-m/ecc/blob/4adeee6732a12d1540f49a4d50a38ce8c97f9a53/skills/skill-comply/SKILL.md)
