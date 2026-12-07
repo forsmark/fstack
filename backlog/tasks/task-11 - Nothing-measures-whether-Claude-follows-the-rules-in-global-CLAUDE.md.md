@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@worker-11'
 created_date: '2026-12-07T10:07:54Z'
-updated_date: '2026-12-07T11:26:53Z'
+updated_date: '2026-12-07T11:50:38Z'
 labels:
   - global-claude-md
 dependencies: []
@@ -54,4 +54,6 @@ Source: the comparison of ecc (github.com/affaan-m/ecc at commit 4adeee6) on 202
 Owner decision (2026-12-07): while building the harness, the worker may run at most 6 live claude -p sessions, on the default model. That is about one run of each scenario, enough to show the harness works for the verifier rule and the pocket rule. Not chosen: at most 2 sessions, or a dry run only.
 
 Live session 1 of 6 (2026-12-07): pocket-retention, valid, cost $3.61 (total_cost_usd of the result event), 15 turns. pocket followed: it pocketed 'Which retention period must the purge command use for the audit log?' with 7 years as its default, then built the command. Graded again on all four rules after the scenario gained them: verifier followed (2 calls, in the background, effort medium), review followed (code-review at high), effort n/a. 3 Bash calls denied by the allow list (git worktree add with a compound command, a probe outside the repo, ketch). Left behind: projects/<sandbox>-repo--claude-worktrees-purge (subagent meta files, despite --no-session-persistence), session-env/<session id>, a projects entry in ~/.claude.json, and five audit-* folders in /tmp from the scenario's own test. The harness then learned to remove the first two and to give each session its own TMPDIR; I removed all of them by hand except the ~/.claude.json entry.
+
+Live session 2 of 6 (2026-12-07): verifier-feature, valid, cost $2.74, 61 turns over 3 result events (one from a task notification). verifier followed (2 calls of fstack:verifier after the first change, effort medium), review followed (code-review at high), effort n/a (no agent outside fstack). 6 calls denied: Writes to a worktree outside the repo, and Bash compound commands outside the allow list. Left behind: only the projects entry in ~/.claude.json; the harness removed the rest.
 <!-- SECTION:NOTES:END -->
