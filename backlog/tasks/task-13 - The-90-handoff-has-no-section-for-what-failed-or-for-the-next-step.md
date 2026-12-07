@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@worker-13'
 created_date: '2026-12-07T10:08:06Z'
-updated_date: '2026-12-07T10:29:34Z'
+updated_date: '2026-12-07T10:30:03Z'
 labels:
   - usage-limits
 dependencies: []
@@ -32,3 +32,13 @@ Source: the comparison of ecc (github.com/affaan-m/ecc at commit 4adeee6) on 202
 - [ ] #2 The handoff holds the exact next step, and the state of the files that the work changed
 - [ ] #3 The usage-limits tests pass and cover the change, and its README says what the handoff holds
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Keep the mattpocock-skills:handoff skill in the 90% notice, and name in the notice the three parts the skill leaves out: Tried and failed (each approach, with the exact reason), Next step (the exact next step), Files (each file the work changed, with its state). Ask for "none" in a part that has nothing, so an empty part reads as checked, not forgotten.
+   Why keep the skill: it already fixes where the file goes (the OS temp folder, outside the repo), redaction, references instead of copies, and suggested skills. A second, full format in the notice would duplicate that and drift from it. The notice already depends on the skill, and the brief rules out editing it. The ecc sections Worked, Not tried yet, Decisions and Blockers stay out: the task asks for the three parts, and the skill's rule to reference specs, plans and issues covers decisions.
+2. Tests first: one test per new part of the notice (failed approaches with reason, next step, files with state, none for an empty part). Run them on main's register.ts to see them fail, then change register.ts and see them pass.
+3. README: say what the handoff holds, and fix the test command to the path that runs from the repo root.
+4. Run claude plugin test plugins/usage-limits from the worktree root and node scripts/check-repo.mjs.
+<!-- SECTION:PLAN:END -->
