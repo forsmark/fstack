@@ -3,9 +3,11 @@ id: TASK-15
 title: >-
   No deny rule keeps sessions from reading credentials or piping a download into
   a shell
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@worker-15'
 created_date: '2026-12-07T10:08:07Z'
+updated_date: '2026-12-07T10:32:22Z'
 labels:
   - security
 dependencies: []
