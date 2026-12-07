@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@worker-14'
 created_date: '2026-12-07T10:08:06Z'
-updated_date: '2026-12-07T12:47:58Z'
+updated_date: '2026-12-07T12:54:11Z'
 labels:
   - practice
 dependencies: []
@@ -123,6 +123,8 @@ Review fixes, commit 867ec8a. Each code fix has a test that failed first: the ne
 12. The audit reads the import from code without comments (loadsGuard): test 'a verify.mjs that names the check only in a comment does not run it'.
 13. Both limits named in How far this holds.
 Checks at 867ec8a: node --test plugins/fstack/skills/update-project/scripts/audit.test.mjs 43 pass; node --test 'scripts/*.test.mjs' 67 pass; node scripts/check-repo.mjs every rule passes; templates in a scratch git repo, node --test 'scripts/**/*.test.mjs' 172 pass; fstack template lines verify.mjs 041dc1aba146 and verify/record.test.mjs 8ad32ba7bacf match the audit's fingerprint test. Real verify in a scratch repo: a branch with ok: true in the module and a loosened tsconfig fails its own affected verify (exit 1, no command run), and the command from main fails it (exit 1); a branch with let status = 0 in verify.mjs is refused by the command from main (exit 1).
+
+Second review fixes, commit bab5527. 1. protected-configs.mjs main() exits 2 when the branch's commit is the base commit or the checked-out HEAD (message: run it in the main checkout), and when the running module is not at the base while the base holds a protected-configs.mjs (message names the base's copy). Tests that failed first against 867ec8a and pass now: 'refuses to run in the branch's own checkout, where the branch is HEAD' (--branch work from work, with and without --base main, and --branch main from main), and 'refuses to run a copy that is not at the base, such as the copy in a worktree' (a rewritten guard run from the main checkout by its worktree path, and an untracked tools/ copy). The test of a changed copy in the checkout now commits a change on the branch first. 2. SKILL: 'without the module at the running copy's path', the command's refusals, and How far this holds says the branch's verify can be changed or replaced (a scripts/ copy in tools/), and that the command from the base refuses both. 3. config-approvals.txt header: <hash>, and the hash of a keyed file; the audit only checks that this project-owned file exists. Checks: audit.test.mjs 43 pass; node --test 'scripts/*.test.mjs' 67 pass; check-repo every rule passes; templates in a scratch git repo 174 pass.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
