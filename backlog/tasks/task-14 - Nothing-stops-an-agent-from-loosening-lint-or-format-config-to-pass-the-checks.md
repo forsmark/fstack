@@ -1,10 +1,11 @@
 ---
 id: TASK-14
 title: Nothing stops an agent from loosening lint or format config to pass the checks
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@worker-14'
 created_date: '2026-12-07T10:08:06Z'
-updated_date: '2026-12-07T10:19:25Z'
+updated_date: '2026-12-07T11:01:20Z'
 labels:
   - practice
 dependencies: []
