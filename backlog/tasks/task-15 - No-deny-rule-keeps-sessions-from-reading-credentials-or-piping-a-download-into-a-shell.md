@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@worker-15'
 created_date: '2026-12-07T10:08:07Z'
-updated_date: '2026-12-07T10:36:28Z'
+updated_date: '2026-12-07T10:40:05Z'
 labels:
   - security
 dependencies: []
@@ -29,10 +29,10 @@ Source: the comparison of ecc (github.com/affaan-m/ecc at commit 4adeee6) on 202
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 fstack holds a deny list that covers at least key and cloud credential folders, .env files, and a download piped into a shell
-- [ ] #2 The list does not block normal work: git over SSH, reading .env.example, and the commands that the fstack plugins run
-- [ ] #3 Installing it keeps the user's other settings, and the README says how to install it and how to remove it
-- [ ] #4 The "For agents" table names the part, what it needs, and what to change before an install
+- [x] #1 fstack holds a deny list that covers at least key and cloud credential folders, .env files, and a download piped into a shell
+- [x] #2 The list does not block normal work: git over SSH, reading .env.example, and the commands that the fstack plugins run
+- [x] #3 Installing it keeps the user's other settings, and the README says how to install it and how to remove it
+- [x] #4 The "For agents" table names the part, what it needs, and what to change before an install
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -46,3 +46,15 @@ Source: the comparison of ecc (github.com/affaan-m/ecc at commit 4adeee6) on 202
 6. README: Layout, Install, a Deny list section that says what the list covers and what it does not, and the For agents table and steps.
 7. Show the rules with at most 3 claude -p --model haiku runs in scratch folders, with --settings.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+AC1: global/deny-rules.json denies Read of ~/.ssh, ~/.gnupg, ~/.aws, ~/.azure, ~/.config/gcloud, ~/.kube and token files, Read(**/.env*), and a bare sh, bash or zsh (also with -s and after sudo). claude -p --model haiku (Claude Code 2.1.337) with the list through --settings, in scratch folders: Read of .env, sub/.env.local, ~/.ssh/<x>, ~/.aws/<x>, ~/.kube/<x> and ~/.netrc refused ('File is in a directory that is denied'); Write of .env.local refused ('covered by a Read deny rule'); Bash cat .env, head -1 .env and cat ~/.ssh/<x> refused; curl ... | sh, curl ... | bash -s -- --yes, wget -qO- ... | zsh and printf ... | sh refused on the shell part. In auto mode the same Read and pipe calls were refused. Run 1 also showed that ecc's Bash(curl * | bash) matches the whole command text, but it misses | sh and wget, so the list denies the shell instead. Not stopped, as the README says: grep -r TOKEN . and node -e readFileSync('.env') printed .env.
+
+AC2: in the same runs .env.example, sub/.env.example and sub/.env.sample were read; bash ok.sh, bash -c '...', bash -n ok.sh, git --version and node --version ran. GIT_SSH_COMMAND='ssh -o BatchMode=yes' git ls-remote git@github.com:forsmark/fstack.git HEAD was not refused by a rule; ssh itself ran and answered 'Permission denied (publickey)', as this machine has no GitHub SSH key. A grep of plugins/, global/, output-styles/ and statusline/ finds no command that pipes into a shell, reads a .env file or a credential path. scripts/deny-rules.test.mjs checks that each Bash rule is a bare shell, -s or sudo form only.
+
+AC3: global/deny-rules.sh install|remove [file]; install.sh calls it after the CLAUDE.md link, and warns and goes on without jq or with a bad settings file. scripts/deny-rules.test.mjs (14 tests, pass) installs into a temp settings file with other keys and deny rules: they stay, the list goes after them, a second install leaves bytes and mtime the same, remove gives back the first object; also a missing file, an empty file, bad JSON left as it is, a link kept, the mode kept, CLAUDE_CONFIG_DIR as default. A mutation that always writes made 3 tests fail. README Deny list section says how to install, remove and try it with --settings.
+
+AC4: the For agents table has a Deny list row: needs bash and jq; before an install, show the user the list and take out rules that block their work, as install.sh adds the whole file each run. The 'Do not run install.sh as is' list, Install one part and Check the result name the deny list too.
+<!-- SECTION:NOTES:END -->
