@@ -10,6 +10,7 @@ named `fstack`.
 - [Skills](#skills)
 - [Output styles](#output-styles)
 - [Global instructions](#global-instructions)
+- [Deny list](#deny-list)
 - [Status line](#status-line)
 - [Context7](#context7)
 - [Add to the stack](#add-to-the-stack)
@@ -21,10 +22,10 @@ named `fstack`.
 plugins/        plugins, installed from the fstack marketplace
 plugins/fstack/ the fstack plugin, which holds the skills and agents
 output-styles/  output styles, linked into ~/.claude/output-styles/
-global/         CLAUDE.md, linked to ~/.claude/CLAUDE.md
+global/         CLAUDE.md, linked to ~/.claude/CLAUDE.md, and the deny list
 statusline/     the status line script, which you link by hand
 install.sh      links and installs all of the above, except the status line
-scripts/        the check that holds this repo to its own rules
+scripts/        the check that holds this repo to its own rules, and the tests
 ```
 
 Each plugin, and each skill of the fstack plugin, has a README in its own folder.
@@ -37,7 +38,9 @@ git clone https://github.com/forsmark/fstack.git ~/dev/fstack
 ```
 
 The script links each output style and the global `CLAUDE.md` into
-`~/.claude/`. A file in the way moves to `<name>.bak.<time>`. The script then
+`~/.claude/`. A file in the way moves to `<name>.bak.<time>`. It adds the
+[deny list](#deny-list) to `~/.claude/settings.json` and keeps every other
+setting there. The script then
 adds the folder as the `fstack` marketplace and installs every plugin at user
 scope, the `fstack` plugin with the skills included. It also checks the
 `openspec` and `backlog` CLI versions. Run it again after you add a plugin. What is in place
@@ -111,6 +114,107 @@ also holds the owner's stack for new projects: pnpm with turbo,
 TypeScript 6, ESLint and Prettier. A web front end adds React, TanStack
 Router, TanStack Query, Tailwind CSS and Motion. The ketch rules moved to the
 ketch-first plugin.
+
+## Deny list
+
+[global/deny-rules.json](global/deny-rules.json) holds permission deny rules
+for every session. Sessions read untrusted pages and repositories, and text in
+them can ask Claude to read a key or to run a script from the web. A deny rule
+refuses that tool call, and no allow rule in another settings file undoes it.
+The list starts from the baseline in the
+[ecc security guide](https://github.com/affaan-m/ecc/blob/4adeee6732a12d1540f49a4d50a38ce8c97f9a53/the-security-guide.md).
+
+The list blocks:
+
+- Reads of key and credential files in the home folder: everything in
+  `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.config/gcloud` and
+  `~/.kube`, and the token files `~/.docker/config.json`,
+  `~/.config/gh/hosts.yml`, `~/.claude/.credentials.json`, `~/.netrc`,
+  `~/.git-credentials`, `~/.npmrc` and `~/.pypirc`. With
+  `CLAUDE_CONFIG_DIR` set to another folder, Claude Code keeps its
+  `.credentials.json` there, and the list does not cover it. Add a rule for
+  it, such as `Read(~/<that folder>/.credentials.json)`.
+- Reads of each file whose name starts with `.env`, at any depth under the
+  session's folder, such as `.env`, `.env.local` and `.envrc`. The templates
+  `.env.example`, `.env.sample` and `.env.template` stay readable.
+- A shell that reads its commands from a pipe: `sh`, `bash` or `zsh` with no
+  argument, with `-s` or with `-`, and each of these after `sudo` or
+  `sudo -E`. So `curl <url> | bash`, `curl <url> | sudo bash -s -- --yes`
+  and `wget -qO- <url> | sh` stop, and so does `printf 'ls\n' | sh`.
+
+Where the rules apply, as the
+[Claude Code permission docs](https://code.claude.com/docs/en/permissions)
+say and as test sessions on Claude Code 2.1.337, in default and auto mode,
+showed:
+
+- The Read tool. A Read deny rule also stops the Edit and Write tools on the
+  same path. It does not stop NotebookEdit, which only an `Edit(...)` rule
+  stops. The paths in the list hold no notebooks, so the list has no Edit
+  rules. A `Write(...)` rule, as in the ecc guide, matches nothing.
+- Grep, Glob and `@` mentions, as far as Claude Code can tell the path.
+- Bash commands that Claude Code knows as file commands, such as `cat .env`,
+  `head .env` and `cat ~/.ssh/config`, and input redirects such as `< .env`.
+
+What the rules do not stop:
+
+- A command that reads a file without naming it, such as `grep -r TOKEN .`,
+  or a program that opens the file itself, such as
+  `node -e "...readFileSync('.env')..."`. Both printed a `.env` file in a
+  test session.
+- A `.env` file outside the session's folder.
+- A shell that the rule text does not match:
+  - a shell by its path, such as `/bin/bash`, or through `env bash`
+  - a shell with other flags or flags joined together, such as `bash -x`,
+    `bash -es` or `sh -e -s`
+  - `sudo` with other options, such as `sudo -u root bash` or `sudo -i`
+  - another shell or interpreter, such as `dash`, `ksh`, `fish`, `python3` or
+    `node`
+  - `bash <(curl <url>)`, `bash -c "$(curl <url>)"`, or a script that is
+    downloaded to a file and run after
+- Data that goes out. `curl`, `ssh`, `scp` and `nc` stay allowed. The ecc
+  guide also denies `ssh`, `scp` and `nc`. fstack leaves them out, because
+  they are normal work and other commands can send data out too.
+
+A Bash rule matches the text of the command, so it is not a boundary. For
+limits that hold whatever the command, turn on the
+[sandbox](https://code.claude.com/docs/en/sandboxing).
+
+The list leaves alone git over SSH, because git starts `ssh` itself and not
+through a tool call. It also leaves alone `bash <script>`, `bash -c '...'`,
+`bash -n <script>`, `sudo bash <script>`, and the commands that the fstack
+plugins run.
+
+To install the list, or to take it out again:
+
+```bash
+~/dev/fstack/global/deny-rules.sh install
+~/dev/fstack/global/deny-rules.sh remove
+```
+
+`install` puts the rules as one block at the start of `permissions.deny` in
+`~/.claude/settings.json`, or in `$CLAUDE_CONFIG_DIR/settings.json` when that
+is set. Every other key and rule stays. A second run changes nothing.
+`remove` takes out each rule that is the same as a rule in the current list.
+A rule of your own with the same text goes too. Both need `jq`, and both
+leave a file they cannot read or parse as it is. Give a settings file as the
+second argument to change that file instead. A session started after the
+change applies the rules.
+
+A `Read(!...)` rule carves its paths out of every path rule before it in the
+same settings file. The list's own exceptions, such as `Read(!.env.example)`,
+come first, so they reach only the list's rules. Put an exception of your own
+after the list's rules.
+
+To change the list, run `remove` first, then edit
+`global/deny-rules.json`, then run `install`. A rule that you take out of the
+list after an install stays in `settings.json`, because `remove` only knows
+the current list.
+
+To try the list in one session without an install:
+
+```bash
+claude --settings ~/dev/fstack/global/deny-rules.json
+```
 
 ## Status line
 
@@ -215,6 +319,8 @@ anything.
 
 - It replaces the user's `~/.claude/CLAUDE.md` with a link to
   `global/CLAUDE.md`. The old file moves to `CLAUDE.md.bak.<time>`.
+- It adds the deny list to the user's `~/.claude/settings.json`. The other
+  settings stay.
 - It installs every plugin, including the mods, which need a Claude Code build that loads mods.
 - It warns when the `openspec` CLI is not version 2.1.0, and when the
   `backlog` CLI is not version 1.57.4.
@@ -237,6 +343,7 @@ the steps below show.
 | openspec-migrate | The `openspec` CLI 2.1.0. | Temporary and personal. It ships with the other skills, and only the user can start it. Leave it unused. |
 | simple-technical | Nothing | None |
 | global/CLAUDE.md | The pocket plugin, for its Questions section. The fstack plugin, for its Agents section. | It holds the owner's GitHub noreply address and stack. Write the user's own in their place, or skip it. |
+| Deny list | bash, `jq`. | Show the user the list in [Deny list](#deny-list). Take out of `global/deny-rules.json` each rule that blocks the user's work, such as `Read(~/.kube/**)` for a user who has Claude read a kubeconfig. `install.sh` adds the whole file again on each run. After an install, run `global/deny-rules.sh remove` before you edit the list, then install again. |
 | statusline | bash, `jq`, git. GNU `date` for the reset times. | It replaces the user's own status line. Ask first. |
 | Context7 | Node.js 22.13 or later. The user signs in to Context7 in the browser. | Not in this repository. Its rule sends library questions to Context7. Ask first. |
 
@@ -260,6 +367,12 @@ claude plugin install <name>@fstack --scope user
 After a plugin install, the user runs `/reload-plugins` or starts a new
 session.
 
+The deny list:
+
+```bash
+~/dev/fstack/global/deny-rules.sh install
+```
+
 To install the status line, follow the steps in [Status line](#status-line).
 To set up Context7, follow the steps in [Context7](#context7).
 
@@ -268,13 +381,14 @@ To set up Context7, follow the steps in [Context7](#context7).
 - A skill shows in `/skills`, and the user can start it as `/fstack:<name>`.
 - An agent shows in `/agents` as `fstack:<name>`.
 - A plugin shows in `claude plugin list` as `<name>@fstack`.
+- The deny list: `/permissions` in a new session lists its rules under Deny.
 - For spec-checks: `spec-checks --help` prints its commands in a new session.
   The plugin's `bin/` folder is on the Bash PATH only inside Claude Code.
 - For spec-checks development: `cd plugins/spec-checks && pnpm install && pnpm test`.
 - For backlog development: `cd plugins/backlog && pnpm test`. The end-to-end
   tests skip without the `backlog` CLI.
 - For a change to this repository: `node scripts/check-repo.mjs` from the
-  repo root, and for a change to the check itself,
+  repo root, and for a change to the check or to the deny list script,
   `node --test "scripts/**/*.test.mjs"`.
 - For update-project development:
   `node --test plugins/fstack/skills/update-project/scripts/audit.test.mjs`.
