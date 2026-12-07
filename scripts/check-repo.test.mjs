@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -328,4 +328,85 @@ test('the command exits 2 outside a git repository', () => {
   const result = spawnSync(process.execPath, [SCRIPT, dir], { encoding: 'utf8', env: { ...process.env, GIT_CEILING_DIRECTORIES: scratch } });
   assert.equal(result.status, 2);
   assert.match(result.stderr, /no git repository/);
+});
+
+// Fixes from the review.
+
+test('the command checks the repo when it runs through a symlink', () => {
+  const link = join(scratch, 'check-repo-link.mjs');
+  symlinkSync(SCRIPT, link);
+  const dir = fixture();
+  rmSync(join(dir, 'plugins/pocket/README.md'));
+  const result = spawnSync(process.execPath, [link, dir], { encoding: 'utf8' });
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /\[plugin-readme\]/);
+});
+
+test('a subdivision flag passes, and a tag run outside one fails', () => {
+  const england = '\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}';
+  assert.deepEqual(invisibleChars(`flag ${england} end`), []);
+  assert.equal(invisibleChars('\u{1f3f4}\u{e0067}\u{e0062} no cancel tag').length, 2);
+  assert.equal(invisibleChars('a\u{e0067}\u{e007f}').length, 2);
+  assert.equal(invisibleChars(`${england}\u{e0067}`).length, 1);
+});
+
+test('a placeholder name followed by a dot or a dash passes', () => {
+  for (const text of [`${home('home', 'user')}.`, `${home('Users', 'you')}-`, `${['C:', 'Users', 'user'].join('\\')}.`]) {
+    assert.deepEqual(homePaths(text), [], text);
+  }
+  assert.equal(homePaths(`${home('home', 'jane')}.`)[0].path, home('home', 'jane'));
+});
+
+test('the project folder form counts only at the start of a path segment', () => {
+  assert.deepEqual(homePaths('run it with --home-dir-path set'), []);
+  assert.deepEqual(homePaths('a-home-jane-dev word'), []);
+  const folder = ['', 'home', 'jane', 'dev'].join('-');
+  assert.equal(homePaths(`~/.claude/projects/${folder}/memory`).length, 1);
+  assert.equal(homePaths(`${folder}/memory`).length, 1);
+  assert.equal(homePaths(`see ${folder}`).length, 1);
+});
+
+test('an inline comment is no part of a frontmatter value', () => {
+  const parsed = frontmatter('---\nname: reader # the file name\nmodel: "opus" # pinned\neffort: low #why\ndescription: a#b\n---\n');
+  assert.equal(parsed.fields.name, 'reader');
+  assert.equal(parsed.fields.model, 'opus');
+  assert.equal(parsed.fields.effort, 'low');
+  assert.equal(parsed.fields.description, 'a#b');
+  const dir = fixture();
+  write(dir, 'plugins/fstack/agents/reader.md', agent('reader').replace('model: haiku', 'model: opus # pinned'));
+  assert.deepEqual(found(dir), []);
+});
+
+test('an agent whose name only begins a named agent fails', () => {
+  const dir = fixture();
+  write(dir, 'plugins/fstack/agents/read.md', agent('read'));
+  assert.deepEqual(found(dir), [['plugins/fstack/agents/read.md', 'agent-named']]);
+});
+
+test('a skill takes default, and a model takes a provider ID with a date', () => {
+  const dir = fixture();
+  write(dir, 'plugins/pocket/skills/practice/SKILL.md', skill('practice', 'model: default\n'));
+  write(dir, 'plugins/fstack/agents/reader.md', agent('reader').replace('model: haiku', 'model: claude-haiku-4-5@20251001'));
+  assert.deepEqual(found(dir), []);
+});
+
+test('the system folders /Users/Shared and /home/linuxbrew pass', () => {
+  assert.deepEqual(homePaths(`${home('Users', 'Shared', 'data')} and ${home('home', 'linuxbrew', '.linuxbrew', 'bin')}`), []);
+});
+
+test('the command writes every failure line through a pipe', () => {
+  const dir = fixture();
+  const lines = 3000;
+  write(dir, 'many.md', 'a\u{200b}b\n'.repeat(lines));
+  const result = spawnSync(process.execPath, [SCRIPT, dir], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  assert.equal(result.status, 1);
+  assert.equal(result.stderr.split('\n').filter((line) => line.startsWith('many.md: [invisible-char]')).length, lines);
+});
+
+test('the command exits 2 when git cannot run', () => {
+  const empty = mkdtempSync(join(scratch, 'no-git-'));
+  const result = spawnSync(process.execPath, [SCRIPT, fixture()], { encoding: 'utf8', env: { ...process.env, PATH: empty } });
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /git could not run: /);
+  assert.doesNotMatch(result.stderr, /TypeError/);
 });

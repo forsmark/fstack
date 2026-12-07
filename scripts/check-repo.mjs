@@ -10,9 +10,9 @@
  * exits 1 when a rule fails. RULES lists the rules.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const RULES = {
   'plugin-readme': 'A plugin goes in plugins/<name>/, with a README.',
@@ -32,21 +32,29 @@ export const RULES = {
  * The values that Claude Code accepts, from code.claude.com/docs/en/sub-agents,
  * /skills and /model-config, read on 2026-12-07. An agent takes an alias, a
  * full model ID or inherit. A skill takes what /model takes, or inherit.
+ * A full model ID may carry a provider's date, such as
+ * claude-haiku-4-5@20251001. Bedrock IDs and ARNs are out of scope: fstack
+ * names no provider.
  */
 export const AGENT_MODELS = ['sonnet', 'opus', 'haiku', 'fable', 'inherit'];
-export const SKILL_MODELS = [...AGENT_MODELS, 'best', 'opusplan', 'sonnet[1m]', 'opus[1m]', 'opusplan[1m]'];
-const FULL_MODEL_ID = /^claude-[a-z0-9]+(?:[-.][a-z0-9]+)*(?:\[1m\])?$/;
+export const SKILL_MODELS = [...AGENT_MODELS, 'default', 'best', 'opusplan', 'sonnet[1m]', 'opus[1m]', 'opusplan[1m]'];
+const FULL_MODEL_ID = /^claude-[a-z0-9]+(?:[-.][a-z0-9]+)*(?:@\d{8})?(?:\[1m\])?$/;
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 /** User names that examples and tests use. Any other name counts as a real user. */
 export const PLACEHOLDER_USERS = ['example', 'me', 'name', 'test', 'u', 'user', 'username', 'you', 'your-name', 'yourname', 'your-username', 'yourusername'];
 
+/**
+ * Each form of a home path, with the folders under it that the system makes.
+ * A name loses a trailing . or -, which ends a sentence or a flag.
+ */
 const HOME_PATHS = [
-  /(?<![\w.~$-])\/home\/([A-Za-z_][\w.-]*)/g,
-  /(?<![\w.~$-])\/Users\/([A-Za-z_][\w.-]*)/g,
-  /\b[A-Za-z]:\\{1,2}Users\\{1,2}([A-Za-z_][\w.-]*)/gi,
+  { pattern: /(?<![\w.~$-])\/home\/([A-Za-z_][\w.-]*)/g, system: ['linuxbrew'] },
+  { pattern: /(?<![\w.~$-])\/Users\/([A-Za-z_][\w.-]*)/g, system: ['shared'] },
+  { pattern: /\b[A-Za-z]:\\{1,2}Users\\{1,2}([A-Za-z_][\w.-]*)/gi, system: [] },
   // Claude Code names a project folder after its path, such as -home-<name>-dev-repo.
-  /(?<![A-Za-z0-9])-(?:home|Users)-([A-Za-z_][\w.]*)-/g,
+  // It counts only at the start of a path segment, so a flag such as --home-dir does not.
+  { pattern: /(?<=^|[\/\s"'`(=:])-(?:home|Users)-([A-Za-z_][\w.]*)-/g, system: ['linuxbrew', 'shared'] },
 ];
 
 /** Characters that show nothing, or that change the order in which text shows. */
@@ -99,6 +107,10 @@ const KEYCAP_BASE = /^[0-9#*]$/;
  * An emoji may hold a text or emoji presentation selector (U+FE0E, U+FE0F)
  * right after its pictograph or keycap base, and a zero width joiner between
  * two of its parts. Those pass. Every other invisible character fails.
+ *
+ * So a selector or a joiner outside an emoji fails even where it is correct,
+ * such as U+2192 U+FE0E, or the zero width non-joiner of Persian text. fstack
+ * writes English only, so the check accepts that.
  */
 function emojiPart(chars, i) {
   const cp = chars[i].codePointAt(0);
@@ -112,16 +124,36 @@ function emojiPart(chars, i) {
   return false;
 }
 
+/**
+ * The indexes of the tag characters of subdivision flags, such as the flag of
+ * England: U+1F3F4, then tags from U+E0020 to U+E007E, then U+E007F. A tag
+ * outside such a run fails.
+ */
+function subdivisionFlagTags(chars) {
+  const tags = new Set();
+  for (let i = 0; i < chars.length; i++) {
+    if (chars[i].codePointAt(0) !== 0x1f3f4) continue;
+    let j = i + 1;
+    while (j < chars.length && chars[j].codePointAt(0) >= 0xe0020 && chars[j].codePointAt(0) <= 0xe007e) j++;
+    if (j > i + 1 && chars[j]?.codePointAt(0) === 0xe007f) {
+      for (let k = i + 1; k <= j; k++) tags.add(k);
+      i = j;
+    }
+  }
+  return tags;
+}
+
 /** The invisible characters of a text, with line and column, counted from 1. */
 export function invisibleChars(text) {
   const found = [];
   const chars = Array.from(text);
+  const flagTags = subdivisionFlagTags(chars);
   let line = 1;
   let column = 1;
   for (let i = 0; i < chars.length; i++) {
     const cp = chars[i].codePointAt(0);
     const name = invisibleName(cp);
-    if (name && !emojiPart(chars, i)) {
+    if (name && !flagTags.has(i) && !emojiPart(chars, i)) {
       found.push({ line, column, code: `U+${cp.toString(16).toUpperCase().padStart(4, '0')}`, name });
     }
     if (chars[i] === '\n') {
@@ -138,10 +170,13 @@ export function invisibleChars(text) {
 export function homePaths(text) {
   const placeholders = new Set(PLACEHOLDER_USERS);
   const found = [];
-  for (const pattern of HOME_PATHS) {
+  for (const { pattern, system } of HOME_PATHS) {
     for (const match of text.matchAll(pattern)) {
-      if (placeholders.has(match[1].toLowerCase())) continue;
-      found.push({ line: text.slice(0, match.index).split('\n').length, path: match[0] });
+      const tail = /[.-]*$/.exec(match[1])[0].length;
+      const name = match[1].slice(0, match[1].length - tail).toLowerCase();
+      if (!name || placeholders.has(name) || system.includes(name)) continue;
+      const path = /^-(?:home|Users)-/.test(match[0]) ? match[0] : match[0].slice(0, match[0].length - tail);
+      found.push({ line: text.slice(0, match.index).split('\n').length, path });
     }
   }
   return found.sort((a, b) => a.line - b.line);
@@ -163,7 +198,7 @@ export function frontmatter(text) {
     if (top) {
       key = top[1];
       if (Object.hasOwn(fields, key)) duplicates.push(key);
-      fields[key] = unquote(top[2].trim());
+      fields[key] = withoutComment(top[2].trim());
     } else if (key && /^\s/.test(line)) {
       fields[key] = `${fields[key]} ${line.trim()}`.trim();
     }
@@ -171,15 +206,18 @@ export function frontmatter(text) {
   return { fields, duplicates };
 }
 
-function unquote(value) {
-  const quoted = /^(["'])(.*)\1$/.exec(value);
-  return quoted ? quoted[2] : value;
+/** A value without its quotes, and without a YAML comment after it. */
+function withoutComment(value) {
+  const quoted = /^(["'])(.*?)\1\s*(?:#.*)?$/.exec(value);
+  if (quoted) return quoted[2];
+  return value.replace(/(?:^|\s+)#.*$/, '');
 }
 
 /** The files that git tracks or would add, as paths with forward slashes. */
 export function repoFiles(root) {
   const result = spawnSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8' });
-  if (result.status !== 0) throw new Error(`${root} is no git repository: ${result.stderr.trim()}`);
+  if (result.error) throw new Error(`git could not run: ${result.error.message}`);
+  if (result.status !== 0) throw new Error(`${root} is no git repository: ${(result.stderr ?? '').trim()}`);
   const files = [...new Set(result.stdout.split('\0').filter(Boolean))];
   return files.filter((file) => existsSync(join(root, file)) && statSync(join(root, file)).isFile()).sort();
 }
@@ -208,6 +246,8 @@ function checkFrontmatter(fail, file, text, kind, expectedName) {
     fail(file, 'effort', `effort "${fields.effort}" is unknown. Use ${EFFORTS.join(', ')}`);
   }
 }
+
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 function readJson(fail, root, file) {
   try {
@@ -281,7 +321,8 @@ export function checkRepo(root) {
     const [, plugin, name] = match;
     checkFrontmatter(fail, file, readFileSync(join(root, file), 'utf8'), 'agent', name);
     const readme = `plugins/${plugin}/README.md`;
-    if (has.has(readme) && !readFileSync(join(root, readme), 'utf8').includes(`${plugin}:${name}`)) {
+    const named = new RegExp(`${escapeRegExp(plugin)}:${escapeRegExp(name)}(?![\\w-])`);
+    if (has.has(readme) && !named.test(readFileSync(join(root, readme), 'utf8'))) {
       fail(file, 'agent-named', `${readme} does not name ${plugin}:${name}`);
     }
   }
@@ -313,22 +354,26 @@ export function format(failure) {
   return `${failure.file}: [${failure.rule}] ${failure.message}`;
 }
 
-const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (isMain) {
+function main() {
   const root = resolve(process.argv[2] ?? join(dirname(fileURLToPath(import.meta.url)), '..'));
   let failures;
   try {
     failures = checkRepo(root);
   } catch (error) {
     console.error(error.message);
-    process.exit(2);
+    process.exitCode = 2;
+    return;
   }
   for (const failure of failures) console.error(format(failure));
   if (failures.length) {
     const rules = [...new Set(failures.map((f) => f.rule))];
     console.error(`\n${failures.length} failure(s). The rules:`);
     for (const rule of rules) console.error(`  ${rule}: ${RULES[rule]}`);
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
   console.log('check-repo: every rule passes');
 }
+
+// Compare real paths, so that the check also runs through a symlink.
+if (process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url) main();

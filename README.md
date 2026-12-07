@@ -27,7 +27,7 @@ install.sh      links and installs all of the above, except the status line
 scripts/        the check that holds this repo to its own rules
 ```
 
-Each plugin and skill has a README in its own folder.
+Each plugin, and each skill of the fstack plugin, has a README in its own folder.
 
 ## Install
 
