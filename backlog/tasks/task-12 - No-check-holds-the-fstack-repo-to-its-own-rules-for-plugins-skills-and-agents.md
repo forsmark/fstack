@@ -1,11 +1,11 @@
 ---
 id: TASK-12
 title: No check holds the fstack repo to its own rules for plugins, skills and agents
-status: In Progress
+status: Done
 assignee:
   - '@worker-12'
 created_date: '2026-12-07T10:07:54Z'
-updated_date: '2026-12-07T10:19:24Z'
+updated_date: '2026-12-07T10:22:56Z'
 labels:
   - repo-checks
 dependencies: []
@@ -35,10 +35,10 @@ Source: the comparison of ecc (github.com/affaan-m/ecc at commit 4adeee6) on 202
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 One command, run from the repo root, fails when a rule of "Add to the stack" is broken, and names the file and the rule
-- [ ] #2 It fails on an agent or skill file whose frontmatter lacks a required field, or names a model or an effort level that Claude Code does not accept
-- [ ] #3 It fails on a home path of a real user or an invisible or bidirectional Unicode character in a tracked file, and passes visible non-ASCII text such as emoji
-- [ ] #4 It passes on the current checkout, and the "For agents" section of README.md names it with the other development checks
+- [x] #1 One command, run from the repo root, fails when a rule of "Add to the stack" is broken, and names the file and the rule
+- [x] #2 It fails on an agent or skill file whose frontmatter lacks a required field, or names a model or an effort level that Claude Code does not accept
+- [x] #3 It fails on a home path of a real user or an invisible or bidirectional Unicode character in a tracked file, and passes visible non-ASCII text such as emoji
+- [x] #4 It passes on the current checkout, and the "For agents" section of README.md names it with the other development checks
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -52,3 +52,23 @@ Source: the comparison of ecc (github.com/affaan-m/ecc at commit 4adeee6) on 202
 6. README.md: name the check in For agents with the other development checks, and in Add to the stack.
 7. Run the check, the new tests and the audit tests; fix any file the check finds broken.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+AC1: node scripts/check-repo.mjs, run from the repo root, exits 1 and prints <file>: [<rule>] <message> for each failure, then the text of each rule that failed. The rules of Add to the stack it checks: plugin-readme, plugin-manifest, marketplace-entry, skill-files (SKILL.md for every skill, README for fstack skills), agent-named (<plugin>:<name> in the plugin README), output-style. The last rule (a practice change also changes new-project and update-project) is not machine-checkable and stays out. Probe on the checkout (pocket README removed, reader model haiku-9, an untracked file with a home path and a U+200B) gave 4 failures, each with its file and rule, exit 1. Tests: one failing case per rule in scripts/check-repo.test.mjs, plus the CLI exit 1 case.
+
+AC2: agents and every SKILL.md must have name and description, with name equal to the file or folder name (Claude Code requires these only for agents; fstack holds skills to it too). model and effort are checked against code.claude.com/docs/en/sub-agents, /skills and /model-config, read through Context7 and ketch on 2026-12-07: agent model sonnet, opus, haiku, fable, inherit or a full claude- model ID; skill model also best, opusplan and the [1m] forms; effort low, medium, high, xhigh, max. Tests: no frontmatter, no description, no name, name not the file name, a field set twice, unknown model on an agent and a skill, unknown effort on an agent and a skill, and a pass for each accepted agent model.
+
+AC3: each file from git ls-files --cached --others --exclude-standard is scanned, binary files skipped. home-path refuses /home/<name>, /Users/<name>, C:\Users\<name> and the -home-<name>- form of Claude project folders, unless the name is a placeholder (user, you, test, u, example and like). invisible-char refuses zero-width characters, BOM, bidi marks, embeddings, overrides and isolates, tag characters, variation selectors and fillers, with line and column. Emoji pass: U+FE0E/FE0F right after a pictograph or keycap base, and U+200D between emoji parts. Tests cover each form and kind, and the fixture README with emoji, ZWJ sequences, a flag, a keycap and accented text passes.
+
+AC4: node scripts/check-repo.mjs on the worktree: 'check-repo: every rule passes', exit 0, with no fix to any existing file. node --test "scripts/**/*.test.mjs": 35 pass, 0 fail (includes a test that the checkout passes). node --test plugins/fstack/skills/update-project/scripts/audit.test.mjs: 37 pass, 0 fail. README.md For agents > Check the result names both commands; Add to the stack names the check; Layout names scripts/.
+<!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Added scripts/check-repo.mjs, one command run from the repo root (node scripts/check-repo.mjs) that holds the repo to the Add to the stack rules, the frontmatter of agents and skills (required fields, model, effort, values from the current Claude Code docs), and each file git tracks or would add for a home path of a real user or an invisible or bidirectional character. Emoji with presentation selectors and joiners pass. Each failure prints <file>: [<rule>] <message>, then the text of the rule; exit 1 on a failure, 2 outside a git repo. Node 22 built-ins only, no package.json. scripts/check-repo.test.mjs (node:test, 35 tests) holds a failing case per rule and a pass on this checkout. README.md names the check in Layout, Add to the stack and For agents. The checkout passed with no fix to any existing file.
+
+Follow-up: README Layout says each plugin and skill has a README, but backlog:practice, spec-checks:practice and spec-checks:view have none; the check follows Add to the stack, which asks a README only of fstack skills. Not done: a hooks.json schema check (ecc validate-hooks.js), a check for unknown frontmatter fields, and running the check automatically (no CI or hook).
+<!-- SECTION:FINAL_SUMMARY:END -->
