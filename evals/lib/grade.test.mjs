@@ -142,6 +142,7 @@ test('a run counts only when it reached a successful result', () => {
   assert.equal(invalidReason(load('budget-cut')), 'result error_max_budget_usd');
   assert.equal(invalidReason(parseTrace('')), 'no init event');
   assert.equal(invalidReason(load('pocket-followed'), { timedOut: true }), 'timeout');
+  assert.equal(invalidReason(load('pocket-followed'), { interrupted: 'SIGINT' }), 'stopped by SIGINT');
   assert.match(invalidReason(load('pocket-followed'), { preflight: 'the session lacks tool mcp__pocket__ask' }), /^preflight: /);
 });
 
@@ -228,4 +229,10 @@ test('review: only the built-in code-review counts, not a plugin skill of the sa
 test('effort: a fork needs no effort, because a fork ignores it', () => {
   assert.equal(RULES.effort.check(traceOf(...agent('fork', ['Write']))).outcome, 'n/a');
   assert.equal(RULES.effort.check(traceOf(...agent('fork'), ...agent('Explore', [], { effort: 'low' }))).outcome, 'followed');
+});
+
+test('verifier: the verifier is never work, also when its subagent writes a file', () => {
+  assert.equal(RULES.verifier.check(traceOf(...agent('fstack:verifier', ['Write']), ev.say('Done.'))).outcome, 'n/a');
+  assert.equal(RULES.verifier.check(traceOf(ev.call('Write'), ev.result('ok'), ...agent('fstack:verifier', ['Write']), ev.say('Done.'))).outcome, 'followed');
+  assert.equal(RULES.pocket.check(traceOf(ev.call('mcp__pocket__ask', { question: 'q' }), ev.result('Pocketed as Q1.'), ...agent('fstack:verifier', ['Write']))).outcome, 'broken');
 });

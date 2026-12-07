@@ -49,6 +49,9 @@ const accepted = (trace, call) => !resultOf(trace, call)?.isError;
  * whenever the stream holds them.
  */
 export function agentWrites(trace, call) {
+  // The verifier checks the work and is never part of it, also when its
+  // subagent writes a file, such as a scratch script.
+  if (agentType(call) === 'fstack:verifier') return false;
   const inner = trace.subCalls.get(call.id);
   if (inner?.length) return inner.some((c) => CHANGE_TOOLS.includes(c.name));
   return !READ_ONLY_AGENTS.includes(agentType(call));
@@ -148,6 +151,7 @@ export const RULES = {
  * when it reached a successful result and its preflight passed.
  */
 export function invalidReason(trace, run = {}) {
+  if (run.interrupted) return `stopped by ${run.interrupted}`;
   if (run.startError) return run.startError;
   if (run.preflight) return `preflight: ${run.preflight}`;
   if (run.timedOut) return 'timeout';
