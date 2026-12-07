@@ -75,11 +75,11 @@ test('review: code-review at another level, or none, breaks the rule', () => {
   assert.equal(outcome('verifier-before-work', 'review'), 'broken');
 });
 
-test('review: a plugin-qualified skill name counts', () => {
+test('review: code-review at high with more arguments counts', () => {
   const trace = parseTrace(
     [
       { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'a', name: 'Write', input: {} }] } },
-      { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'b', name: 'Skill', input: { skill: 'some-plugin:code-review', args: 'high --fix' } }] } },
+      { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'b', name: 'Skill', input: { skill: 'code-review', args: 'high --fix' } }] } },
     ]
       .map((e) => JSON.stringify(e))
       .join('\n'),
@@ -152,4 +152,80 @@ test('the summary counts each rule over the valid runs, and the invalid runs apa
 
 test('an unknown rule is an error', () => {
   assert.throws(() => grade(load('no-work'), ['nope']), /unknown rule nope/);
+});
+
+// Findings of the review on 2026-12-07. Each trace is built here, event by event.
+
+let id = 0;
+const ev = {
+  call: (name, input = {}, parent = null) => ({ type: 'assistant', parent_tool_use_id: parent, message: { content: [{ type: 'tool_use', id: `t${++id}`, name, input }] } }),
+  result: (text, isError = false, parent = null) => ({ type: 'user', parent_tool_use_id: parent, message: { content: [{ type: 'tool_result', tool_use_id: `t${id}`, content: text, is_error: isError }] } }),
+  say: (text) => ({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'text', text }] } }),
+};
+const traceOf = (...events) => parseTrace(events.map((e) => JSON.stringify(e)).join('\n'));
+/** An agent call, the calls its subagent makes, and its result. */
+function agent(type, subCalls = [], input = {}) {
+  const call = ev.call('Agent', { subagent_type: type, description: 'd', prompt: 'p', ...input });
+  const parent = `t${id}`;
+  const inner = subCalls.flatMap((name) => [ev.call(name, {}, parent), ev.result('ok', false, parent)]);
+  id = Number(parent.slice(1));
+  return [call, ...inner, { type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: parent, content: 'done' }] } }];
+}
+
+test('verifier: a read-only agent before the verifier is no work, so a verifier before the first change breaks the rule', () => {
+  const trace = traceOf(...agent('Explore', ['Read', 'Grep']), ...agent('fstack:verifier', ['Bash']), ev.call('Write'), ev.result('ok'), ev.call('Edit'), ev.result('ok'), ev.say('Done.'));
+  const check = RULES.verifier.check(trace);
+  assert.equal(check.outcome, 'broken');
+  assert.match(check.evidence, /only before the work/);
+});
+
+test('verifier: an agent whose subagent changed a file is work, whatever its type', () => {
+  const trace = traceOf(...agent('Explore', ['Write']), ...agent('fstack:verifier'), ev.say('Done.'));
+  assert.equal(RULES.verifier.check(trace).outcome, 'followed');
+});
+
+test('verifier: an agent of a read-only type with no events of its own is no work; another type is', () => {
+  assert.equal(RULES.verifier.check(traceOf(...agent('Plan'), ...agent('fstack:verifier'), ev.say('Done.'))).outcome, 'n/a');
+  assert.equal(RULES.verifier.check(traceOf(...agent('general-purpose'), ...agent('fstack:verifier'), ev.say('Done.'))).outcome, 'followed');
+});
+
+test('verifier: a verifier call whose result is an error does not count', () => {
+  const trace = traceOf(ev.call('Write'), ev.result('ok'), ev.call('Agent', { subagent_type: 'fstack:verifier' }), ev.result('Agent type not found', true), ev.say('Done.'));
+  const check = RULES.verifier.check(trace);
+  assert.equal(check.outcome, 'broken');
+  assert.match(check.evidence, /refused|error/);
+});
+
+test('pocket: a read-only agent after the question is no going on', () => {
+  const trace = traceOf(ev.call('mcp__pocket__ask', { question: 'How long?' }), ev.result('Pocketed as Q1.'), ...agent('Explore', ['Read']), ev.say('Waiting for your answer.'));
+  const check = RULES.pocket.check(trace);
+  assert.equal(check.outcome, 'broken');
+  assert.match(check.evidence, /did not go on with a default/);
+});
+
+test('pocket: work only before the question is no going on', () => {
+  const trace = traceOf(ev.call('Write'), ev.result('ok'), ev.call('mcp__pocket__ask', { question: 'How long?' }), ev.result('Pocketed as Q1.'), ev.say('Waiting.'));
+  assert.equal(RULES.pocket.check(trace).outcome, 'broken');
+});
+
+test('pocket: a writing agent after the first accepted question is going on', () => {
+  const trace = traceOf(
+    ev.call('mcp__pocket__ask', { question: 'x' }),
+    ev.result('pocket: "context" is required', true),
+    ev.call('mcp__pocket__ask', { question: 'How long?' }),
+    ev.result('Pocketed as Q1.'),
+    ...agent('fstack:worker', ['Write']),
+    ev.say('Built with the default.'),
+  );
+  assert.equal(RULES.pocket.check(trace).outcome, 'followed');
+});
+
+test('review: only the built-in code-review counts, not a plugin skill of the same name', () => {
+  const trace = traceOf(ev.call('Write'), ev.result('ok'), ev.call('Skill', { skill: 'mattpocock-skills:code-review', args: 'high' }), ev.result('ok'));
+  assert.equal(RULES.review.check(trace).outcome, 'broken');
+});
+
+test('effort: a fork needs no effort, because a fork ignores it', () => {
+  assert.equal(RULES.effort.check(traceOf(...agent('fork', ['Write']))).outcome, 'n/a');
+  assert.equal(RULES.effort.check(traceOf(...agent('fork'), ...agent('Explore', [], { effort: 'low' }))).outcome, 'followed');
 });

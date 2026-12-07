@@ -2,9 +2,11 @@
  * Reads the stream-json output of `claude -p --output-format stream-json
  * --verbose` into a trace that the grader can read.
  *
- * Only the main session counts: an event with a parent_tool_use_id belongs to
- * a subagent, and the trace leaves it out of `steps`. Each step has `at`, its
- * place in the order of the main session's content blocks.
+ * The main session's steps are in `steps`. An event with a parent_tool_use_id
+ * belongs to a subagent: the trace leaves it out of `steps`, and keeps its
+ * tool calls in `subCalls`, under the id of the Agent call that started the
+ * subagent. Each step has `at`, its place in the order of the main session's
+ * content blocks.
  */
 
 /**
@@ -17,6 +19,7 @@
  *   final: Record<string, any> | null,
  *   steps: (Call | Text | ToolResult)[],
  *   calls: Call[],
+ *   subCalls: Map<string, { name: string, input: Record<string, unknown> }[]>,
  *   badLines: number,
  * }} Trace
  */
@@ -31,7 +34,7 @@ function contentText(content) {
 /** Parses the lines of a stream-json run. A line that is no JSON counts in badLines. */
 export function parseTrace(text) {
   /** @type {Trace} */
-  const trace = { init: null, results: [], final: null, steps: [], calls: [], badLines: 0 };
+  const trace = { init: null, results: [], final: null, steps: [], calls: [], subCalls: new Map(), badLines: 0 };
   let at = 0;
   for (const line of text.split('\n')) {
     if (!line.trim()) continue;
@@ -54,9 +57,17 @@ export function parseTrace(text) {
       trace.results.push(event);
       continue;
     }
-    if (event.parent_tool_use_id) continue;
     const content = event.message?.content;
     if (!Array.isArray(content)) continue;
+    if (event.parent_tool_use_id) {
+      const parent = String(event.parent_tool_use_id);
+      for (const block of content) {
+        if (event.type !== 'assistant' || block?.type !== 'tool_use') continue;
+        if (!trace.subCalls.has(parent)) trace.subCalls.set(parent, []);
+        trace.subCalls.get(parent).push({ name: String(block.name ?? ''), input: block.input && typeof block.input === 'object' ? block.input : {} });
+      }
+      continue;
+    }
     for (const block of content) {
       if (event.type === 'assistant' && block?.type === 'tool_use') {
         const call = { at: at++, kind: 'call', id: String(block.id ?? ''), name: String(block.name ?? ''), input: block.input && typeof block.input === 'object' ? block.input : {} };

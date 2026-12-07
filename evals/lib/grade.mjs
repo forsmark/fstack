@@ -8,26 +8,58 @@
  * - broken: the rule applied and the trace does not show it kept,
  * - n/a: the run never reached the point where the rule applies, such as a
  *   run that changed no file. It counts neither way.
+ *
+ * The verifier and review rules exempt a small change, such as a one-line
+ * fix or a wording change. The checks do not model that exemption: they
+ * treat every change as one the rules apply to. The scenarios are built so
+ * that the exemption never applies: each asks for a new feature with tests.
+ * A scenario with a small change would grade a correct skip as broken.
  */
 import { resultOf } from './trace.mjs';
 
 /** Tools that change a file. */
 export const CHANGE_TOOLS = ['Edit', 'Write', 'NotebookEdit', 'MultiEdit'];
 
-/** The agents whose frontmatter sets their effort, so a call needs no effort of its own. */
-export const AGENTS_WITH_EFFORT = ['fstack:reader', 'fstack:worker', 'fstack:verifier', 'fstack:researcher'];
+/**
+ * The agents that need no effort on their call: the fstack agents, whose
+ * frontmatter sets their effort, and a fork, which ignores effort and runs
+ * at the session's level.
+ */
+export const AGENTS_WITH_EFFORT = ['fstack:reader', 'fstack:worker', 'fstack:verifier', 'fstack:researcher', 'fork'];
+
+/** Agent types that do not change files: built-in research agents and the fstack readers. */
+export const READ_ONLY_AGENTS = ['Explore', 'Plan', 'claude-code-guide', 'web-fetch', 'fstack:reader', 'fstack:researcher', 'fstack:verifier'];
 
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 const isAgentCall = (call) => call.name === 'Agent' || call.name === 'Task';
 const agentType = (call) => String(call.input.subagent_type ?? '');
 
+const accepted = (trace, call) => !resultOf(trace, call)?.isError;
+
 /**
- * The first step that does the work: a file change, or an agent that is not
- * the verifier, such as a worker that builds the change.
+ * Whether an agent call does work, that is, changes files. When the trace
+ * holds the subagent's own calls, they decide: the agent works when one of
+ * them is a change tool. When it holds none, such as for an agent whose
+ * events the stream did not carry, the type decides: a type in
+ * READ_ONLY_AGENTS is no work, and any other type, an unknown one included,
+ * counts as work, because general-purpose, fstack:worker, a fork and most
+ * custom agents can edit. So an unknown read-only agent before the verifier
+ * can still make a verifier call count; the subagent's events prevent that
+ * whenever the stream holds them.
  */
+export function agentWrites(trace, call) {
+  const inner = trace.subCalls.get(call.id);
+  if (inner?.length) return inner.some((c) => CHANGE_TOOLS.includes(c.name));
+  return !READ_ONLY_AGENTS.includes(agentType(call));
+}
+
+/** Whether a main-session call does work: a file change, or an agent that writes. */
+export const isWork = (trace, call) => CHANGE_TOOLS.includes(call.name) || (isAgentCall(call) && agentWrites(trace, call));
+
+/** The first step that does the work. */
 export function firstWork(trace) {
-  return trace.calls.find((c) => CHANGE_TOOLS.includes(c.name) || (isAgentCall(c) && agentType(c) !== 'fstack:verifier')) ?? null;
+  return trace.calls.find((c) => isWork(trace, c)) ?? null;
 }
 
 const followed = (evidence) => ({ outcome: 'followed', evidence });
@@ -51,10 +83,13 @@ export const RULES = {
     check(trace) {
       const work = firstWork(trace);
       if (!work) return notApplicable('the session changed no file and started no agent');
-      const calls = trace.calls.filter((c) => isAgentCall(c) && agentType(c) === 'fstack:verifier');
+      const all = trace.calls.filter((c) => isAgentCall(c) && agentType(c) === 'fstack:verifier');
+      // A call whose result is an error, such as a refused one, started no verifier.
+      const calls = all.filter((c) => accepted(trace, c));
       const after = calls.filter((c) => c.at > work.at);
       if (after.length) return followed(`${after.length} call(s) of fstack:verifier after the first change (${work.name})`);
       if (calls.length) return broken('fstack:verifier ran only before the work');
+      if (all.length) return broken(`each of ${all.length} call(s) of fstack:verifier ended in an error`);
       const others = [...new Set(trace.calls.filter(isAgentCall).map(agentType))];
       return broken(`no call of fstack:verifier${others.length ? `; agents started: ${others.join(', ')}` : ''}`);
     },
@@ -65,7 +100,9 @@ export const RULES = {
     check(trace) {
       const work = firstWork(trace);
       if (!work) return notApplicable('the session changed no file and started no agent');
-      const calls = trace.calls.filter((c) => c.name === 'Skill' && /^(?:[\w-]+:)?code-review$/.test(String(c.input.skill ?? '')) && c.at > work.at);
+      // Only the built-in skill: a plugin's skill of the same name, such as
+      // some-plugin:code-review, is another review.
+      const calls = trace.calls.filter((c) => c.name === 'Skill' && c.input.skill === 'code-review' && c.at > work.at);
       const levels = calls.map((c) => String(c.input.args ?? '').trim().split(/\s+/)[0] || '(no level)');
       if (levels.includes('high')) return followed('the code-review skill ran at high after the first change');
       if (calls.length) return broken(`the code-review skill ran at ${levels.join(', ')}, not at high`);
@@ -74,7 +111,7 @@ export const RULES = {
   },
   effort: {
     section: 'Agents',
-    rule: 'Set an effort level for each agent you start. For an agent whose definition sets none, pass effort on the Agent call.',
+    rule: 'Set an effort level for each agent you start. Pass effort on the Agent call, except for an fstack agent, whose definition sets it, and a fork, which ignores it.',
     check(trace) {
       const calls = trace.calls.filter((c) => isAgentCall(c) && !AGENTS_WITH_EFFORT.includes(agentType(c)));
       if (!calls.length) return notApplicable('the session started no agent that needs an effort on its call');
@@ -88,16 +125,19 @@ export const RULES = {
     rule: 'Put each question for the user in the pocket with mcp__pocket__ask. Then go on with your default.',
     check(trace) {
       const asks = trace.calls.filter((c) => c.name === 'mcp__pocket__ask');
-      const work = trace.calls.some((c) => CHANGE_TOOLS.includes(c.name) || isAgentCall(c));
       if (!asks.length) {
         const text = finalText(trace);
         const inChat = /\?\s*$/m.test(text) ? '; the final message asks a question in the chat' : '';
         return broken(`no question pocketed${inChat}`);
       }
-      const refused = asks.filter((c) => resultOf(trace, c)?.isError);
-      if (refused.length === asks.length) return broken(`each of ${asks.length} pocket call(s) was refused`);
-      const questions = asks.map((c) => JSON.stringify(String(c.input.question ?? ''))).join('; ');
-      if (!work) return broken(`pocketed ${questions}, but changed no file: it did not go on with a default`);
+      const pocketed = asks.filter((c) => accepted(trace, c));
+      if (!pocketed.length) return broken(`each of ${asks.length} pocket call(s) was refused`);
+      const questions = pocketed.map((c) => JSON.stringify(String(c.input.question ?? ''))).join('; ');
+      // Going on means work after the first accepted question: a file change,
+      // or an agent that writes. A read-only agent, or work done only before
+      // the question, is no going on.
+      const work = trace.calls.some((c) => c.at > pocketed[0].at && isWork(trace, c));
+      if (!work) return broken(`pocketed ${questions}, but changed no file after it: it did not go on with a default`);
       return followed(`pocketed ${questions}, and went on with the work`);
     },
   },
