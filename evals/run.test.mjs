@@ -23,7 +23,7 @@ function run(args, env = {}) {
   const log = join(dir, 'claude.log');
   const result = spawnSync('node', [RUN, '--claude', FAKE, '--work', join(dir, 'work'), '--out', join(dir, 'out'), ...args], {
     encoding: 'utf8',
-    env: { ...process.env, HOME: home, FAKE_CLAUDE_LOG: log, ...env },
+    env: { ...process.env, HOME: home, CLAUDE_CONFIG_DIR: '', FAKE_CLAUDE_LOG: log, ...env },
   });
   const calls = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [];
   return { ...result, dir, home, out: join(dir, 'out'), work: join(dir, 'work'), calls };
@@ -97,7 +97,7 @@ test('a session that runs past the timeout stops, and the run is invalid', () =>
 test('a claude that cannot start makes the run invalid', () => {
   const r = spawnSync('node', [RUN, '--claude', join(scratch, 'no-such-claude'), '--scenario', 'pocket-retention', '--work', join(scratch, 'w'), '--out', join(scratch, 'o')], {
     encoding: 'utf8',
-    env: { ...process.env, HOME: join(scratch, 'h') },
+    env: { ...process.env, HOME: join(scratch, 'h'), CLAUDE_CONFIG_DIR: '' },
   });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /INVALID \(could not start .*ENOENT\)/);
@@ -108,4 +108,36 @@ test('a bad option or an unknown scenario exits 2', () => {
     const r = spawnSync('node', [RUN, ...args], { encoding: 'utf8' });
     assert.equal(r.status, 2, args.join(' '));
   }
+});
+
+test('a harness stopped by SIGTERM stops the session and removes the sandbox and the pocket folder', async () => {
+  const { spawn } = await import('node:child_process');
+  const dir = join(scratch, 'signal');
+  const home = join(dir, 'home');
+  mkdirSync(home, { recursive: true });
+  const log = join(dir, 'claude.log');
+  const child = spawn('node', [RUN, '--claude', FAKE, '--scenario', 'pocket-retention', '--work', join(dir, 'work'), '--out', join(dir, 'out')], {
+    env: { ...process.env, HOME: home, CLAUDE_CONFIG_DIR: '', FAKE_CLAUDE_LOG: log, FAKE_CLAUDE_TRACE: fixture('pocket-followed'), FAKE_CLAUDE_POCKET: '1', FAKE_CLAUDE_HANG: '1', FAKE_CLAUDE_GRANDCHILD: '1' },
+    stdio: 'ignore',
+  });
+  const exited = new Promise((resolve) => child.on('exit', (code, signal) => resolve({ code, signal })));
+  while (!existsSync(log) || !readFileSync(log, 'utf8').trim()) await new Promise((r) => setTimeout(r, 50));
+  const record = JSON.parse(readFileSync(log, 'utf8').trim());
+  child.kill('SIGTERM');
+  const { code } = await exited;
+  assert.equal(code, 143);
+  const alive = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  for (const pid of [record.pid, record.grandchild]) {
+    for (let i = 0; i < 40 && alive(pid); i++) await new Promise((r) => setTimeout(r, 50));
+    assert.equal(alive(pid), false, `pid ${pid}`);
+  }
+  assert.deepEqual(readdirSync(join(dir, 'work')), []);
+  assert.deepEqual(readdirSync(join(home, '.claude', 'pocket')), []);
 });

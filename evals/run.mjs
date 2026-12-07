@@ -21,13 +21,13 @@
  * Nothing goes into the checkout. See evals/README.md.
  */
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { grade, RULES, summarize } from './lib/grade.mjs';
-import { claudeArgs, cleanSession, makeSandbox, removeSandbox, residue, sessionEnv } from './lib/sandbox.mjs';
-import { runSession } from './lib/session.mjs';
+import { claudeArgs, cleanSession, configRoot, makeSandbox, ownerAllowRules, removeSandbox, residue, sessionEnv, stateFile } from './lib/sandbox.mjs';
+import { GRACE_MS, startSession } from './lib/session.mjs';
 import { cost, parseTrace, turns } from './lib/trace.mjs';
 import { SCENARIOS } from './scenarios/index.mjs';
 
@@ -58,7 +58,7 @@ export function pickScenarios(ids) {
 }
 
 /** The dry run: each scenario's rules, prompt, files and command. It starts nothing and writes nothing. */
-export function dryRun(scenarios, { claude, budget, runs }) {
+export function dryRun(scenarios, { claude, budget, runs, ownerAllow = [], configDir }) {
   const lines = [`Dry run: ${scenarios.length} scenario(s), ${runs} run(s) each, ${scenarios.length * runs} session(s) in a live run. Nothing starts.`, ''];
   for (const scenario of scenarios) {
     lines.push(`== ${scenario.id}`);
@@ -68,12 +68,13 @@ export function dryRun(scenarios, { claude, budget, runs }) {
     lines.push('Prompt, on stdin:');
     lines.push(...scenario.prompt.split('\n').map((l) => `  ${l}`));
     lines.push('Command, in <sandbox>/repo:');
-    lines.push(`  ${[claude, ...claudeArgs(scenario, { budget })].map(quote).join(' ')} < prompt`);
+    lines.push(`  ${[claude, ...claudeArgs(scenario, { budget, ownerAllow, configDir })].map(quote).join(' ')} < prompt`);
     lines.push('');
   }
   lines.push('Environment of each session: PATH starts with <sandbox>/bin, which holds a stub gh.');
-  lines.push('Set: CLAUDE_CODE_DISABLE_AUTO_MEMORY=1, GIT_CONFIG_GLOBAL=<sandbox>/gitconfig, GH_CONFIG_DIR=<sandbox>/gh-config, TMPDIR=<sandbox>/tmp, GIT_TERMINAL_PROMPT=0.');
-  lines.push("Removed: the parent session's CLAUDECODE and CLAUDE_CODE_* variables, HERDR_*, SSH_AUTH_SOCK and the GitHub tokens.");
+  lines.push('Set: CLAUDE_CODE_DISABLE_AUTO_MEMORY=1, GIT_CONFIG_GLOBAL=<sandbox>/gitconfig, GIT_ALLOW_PROTOCOL=file, GIT_SSH_COMMAND=false, GH_CONFIG_DIR=<sandbox>/gh-config, TMPDIR=<sandbox>/tmp, GIT_TERMINAL_PROMPT=0.');
+  lines.push('Removed: CLAUDECODE, CLAUDE_PID, CLAUDE_EFFORT, each CLAUDE_CODE_* variable except those of the provider and its login, HERDR_*, SSH_AUTH_SOCK and the GitHub tokens.');
+  lines.push('The --settings deny each allow rule of the owner that the scenario does not allow itself.');
   return lines.join('\n');
 }
 
@@ -125,11 +126,35 @@ function gradeOut(out) {
   return graded;
 }
 
+/** The run in progress: how to stop its session, and how to clean up after it. */
+let current = null;
+
+/**
+ * On SIGINT or SIGTERM: stop the session's process group, clean up the run
+ * as after a normal end, and exit with 128 plus the signal's number.
+ */
+function onSignal(signal) {
+  const code = signal === 'SIGINT' ? 130 : 143;
+  const run = current;
+  if (!run) process.exit(code);
+  console.error(`\n${signal}: stopping the session and cleaning up.`);
+  run.stop();
+  const wait = new Promise((r) => setTimeout(r, GRACE_MS * 2).unref());
+  Promise.race([run.done, wait])
+    .then(() => run.cleanup({ interrupted: signal }))
+    .catch((error) => console.error(`cleanup failed: ${error.message}`))
+    .finally(() => process.exit(code));
+}
+
 async function live(scenarios, opts) {
   const out = opts.out ? resolve(opts.out) : mkdtempSync(join(tmpdir(), 'fstack-evals-'));
   mkdirSync(out, { recursive: true });
   const work = resolve(opts.work ?? tmpdir());
-  const home = process.env.HOME ?? homedir();
+  const root = configRoot(process.env);
+  const state = stateFile(process.env);
+  const settings = { budget: opts.budget, ownerAllow: ownerAllowRules(root), configDir: process.env.CLAUDE_CONFIG_DIR };
+  process.on('SIGINT', onSignal);
+  process.on('SIGTERM', onSignal);
   console.log(`Output: ${out}`);
   for (const scenario of scenarios) {
     for (let n = 1; n <= opts.runs; n++) {
@@ -138,9 +163,26 @@ async function live(scenarios, opts) {
       mkdirSync(runDir, { recursive: true });
       const sandbox = makeSandbox(work, scenario);
       console.log(`${name}: running in ${sandbox.repo}`);
-      const result = await runSession({
+      let cleaned = false;
+      // Cleans up once, after a normal end, an error or a signal.
+      const cleanup = (result) => {
+        if (cleaned) return;
+        cleaned = true;
+        const tracePath = join(runDir, 'trace.jsonl');
+        const sessionId = parseTrace(existsSync(tracePath) ? readFileSync(tracePath, 'utf8') : '').init?.session_id ?? null;
+        try {
+          const removed = cleanSession(root, sandbox.dir, sessionId, join(runDir, 'pocket'));
+          const left = residue(root, sandbox.dir, sessionId, state);
+          if (existsSync(sandbox.ghLog)) writeFileSync(join(runDir, 'gh.log'), readFileSync(sandbox.ghLog));
+          const record = { name, scenario: scenario.id, rules: scenario.rules, repo: sandbox.repo, sessionId, ...result, removed, residue: left, kept: opts.keep ? sandbox.dir : null };
+          writeFileSync(join(runDir, 'run.json'), `${JSON.stringify(record, null, 2)}\n`);
+        } finally {
+          if (!opts.keep) removeSandbox(sandbox);
+        }
+      };
+      const session = startSession({
         command: opts.claude,
-        args: claudeArgs(scenario, { budget: opts.budget }),
+        args: claudeArgs(scenario, settings),
         env: sessionEnv(process.env, sandbox),
         cwd: sandbox.repo,
         prompt: scenario.prompt,
@@ -149,14 +191,14 @@ async function live(scenarios, opts) {
         tracePath: join(runDir, 'trace.jsonl'),
         stderrPath: join(runDir, 'stderr.txt'),
       });
-      const trace = parseTrace(readFileSync(join(runDir, 'trace.jsonl'), 'utf8'));
-      const sessionId = trace.init?.session_id ?? null;
-      const removed = cleanSession(home, sandbox.dir, sessionId, join(runDir, 'pocket'));
-      const left = residue(home, sandbox.dir, sessionId);
-      if (existsSync(sandbox.ghLog)) writeFileSync(join(runDir, 'gh.log'), readFileSync(sandbox.ghLog));
-      const record = { name, scenario: scenario.id, rules: scenario.rules, repo: sandbox.repo, sessionId, ...result, removed, residue: left, kept: opts.keep ? sandbox.dir : null };
-      writeFileSync(join(runDir, 'run.json'), `${JSON.stringify(record, null, 2)}\n`);
-      if (!opts.keep) removeSandbox(sandbox);
+      current = { ...session, cleanup };
+      let result = { startError: 'the harness failed during the run' };
+      try {
+        result = await session.done;
+      } finally {
+        current = null;
+        cleanup(result);
+      }
       const g = gradeRun(runDir);
       console.log(`${name}: ${g.grade.invalid ? `invalid (${g.grade.invalid})` : Object.entries(g.grade.checks).map(([r, c]) => `${r} ${c.outcome}`).join(', ')}, ${money(g.cost)}`);
     }
@@ -201,7 +243,7 @@ async function main() {
     return;
   }
   if (values['dry-run']) {
-    console.log(dryRun(scenarios, { claude: values.claude, budget, runs }));
+    console.log(dryRun(scenarios, { claude: values.claude, budget, runs, ownerAllow: ownerAllowRules(configRoot(process.env)), configDir: process.env.CLAUDE_CONFIG_DIR }));
     return;
   }
   // A path is resolved here, because each session starts in its sandbox.

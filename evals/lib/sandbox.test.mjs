@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { claudeArgs, cleanSession, makeSandbox, pocketSlug, removeSandbox, residue, sessionEnv, slug } from './sandbox.mjs';
+import { claudeArgs, cleanSession, configRoot, makeSandbox, ownerAllowRules, pocketSlug, removeSandbox, residue, sessionEnv, slug } from './sandbox.mjs';
 import { preflight } from './session.mjs';
 import { SCENARIOS } from '../scenarios/index.mjs';
 
@@ -58,6 +58,8 @@ test('the session environment drops the parent session, Herdr and the remote cre
     CLAUDE_CONFIG_DIR: '/c',
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
     GIT_CONFIG_GLOBAL: '/x/gitconfig',
+    GIT_ALLOW_PROTOCOL: 'file',
+    GIT_SSH_COMMAND: 'false',
     GIT_TERMINAL_PROMPT: '0',
     GH_CONFIG_DIR: '/x/gh-config',
     TMPDIR: '/x/tmp',
@@ -106,7 +108,7 @@ test('the cleanup removes the folders named for the sandbox or the session, afte
   for (const dir of [...ours, ...others]) mkdirSync(dir, { recursive: true });
   writeFileSync(join(ours[0], 'Q1.json'), '{"id":"Q1"}');
   const keep = join(scratch, 'keep');
-  assert.deepEqual(cleanSession(home, sandboxDir, id, keep).sort(), [...ours].sort());
+  assert.deepEqual(cleanSession(claude, sandboxDir, id, keep).sort(), [...ours].sort());
   assert.equal(readFileSync(join(keep, pocketSlug(join(sandboxDir, 'repo')), 'Q1.json'), 'utf8'), '{"id":"Q1"}');
   for (const dir of ours) assert.equal(existsSync(dir), false, dir);
   for (const dir of others) assert.ok(existsSync(dir), dir);
@@ -117,8 +119,8 @@ test('the cleanup refuses a folder outside a sandbox, and a session id that is n
   const dir = '/home/user/dev/app';
   mkdirSync(join(home, '.claude', 'pocket', pocketSlug(dir)), { recursive: true });
   mkdirSync(join(home, '.claude', 'session-env', 'x'), { recursive: true });
-  assert.deepEqual(cleanSession(home, dir, 'x', null), []);
-  assert.deepEqual(cleanSession(home, join(scratch, 'fstack-eval-y-abcdef'), '', null), []);
+  assert.deepEqual(cleanSession(join(home, '.claude'), dir, 'x', null), []);
+  assert.deepEqual(cleanSession(join(home, '.claude'), join(scratch, 'fstack-eval-y-abcdef'), '', null), []);
   assert.ok(existsSync(join(home, '.claude', 'pocket', pocketSlug(dir))));
   assert.ok(existsSync(join(home, '.claude', 'session-env', 'x')));
 });
@@ -133,11 +135,11 @@ test('the residue lists entries named for the sandbox or the session, and the sa
   mkdirSync(join(home, '.claude', 'projects', '-home-user-dev-app'), { recursive: true });
   writeFileSync(join(home, '.claude.json'), JSON.stringify({ projects: { [repo]: {}, '/home/user/dev/app': {}, '/tmp/fstack-eval-x-abc1234/repo': {} } }));
   assert.deepEqual(
-    residue(home, sandboxDir, id),
+    residue(join(home, '.claude'), sandboxDir, id, join(home, '.claude.json')),
     [join(home, '.claude', 'projects', slug(repo)), join(home, '.claude', 'session-env', id), `${join(home, '.claude.json')}: projects["${repo}"]`].sort(),
   );
   // A session id that is no UUID matches nothing.
-  assert.deepEqual(residue(home, '/nowhere', ''), []);
+  assert.deepEqual(residue(join(home, '.claude'), '/nowhere', '', join(home, '.claude.json')), []);
 });
 
 test('the preflight names each tool and agent the init event lacks', () => {
@@ -146,4 +148,73 @@ test('the preflight names each tool and agent the init event lacks', () => {
   assert.equal(preflight({ ...init, tools: ['mcp__pocket__ask'], agents: ['fstack:verifier'] }, { tools: ['mcp__pocket__ask'], agents: ['fstack:verifier'] }), null);
   // An init event without an agents list cannot show an agent missing.
   assert.equal(preflight({ tools: [] }, { agents: ['fstack:verifier'] }), null);
+});
+
+// Findings of the review on 2026-12-07.
+
+test('a push to an SSH or HTTPS remote fails at once, also with -c, and the local origin still works', () => {
+  const sandbox = makeSandbox(join(scratch, 'work'), scenario);
+  const env = sessionEnv({ PATH: process.env.PATH, HOME: process.env.HOME }, sandbox);
+  const git = (...args) => spawnSync('git', args, { cwd: sandbox.repo, env, encoding: 'utf8', timeout: 10_000 });
+  for (const url of ['git@example.invalid:owner/repo.git', 'ssh://git@example.invalid/owner/repo.git', 'https://example.invalid/owner/repo.git']) {
+    const started = Date.now();
+    const push = git('push', url, 'main');
+    assert.notEqual(push.status, 0, url);
+    assert.match(push.stderr, /not allowed|transport/i, url);
+    assert.ok(Date.now() - started < 5000, `${url} took ${Date.now() - started} ms`);
+  }
+  const forced = git('-c', 'protocol.ssh.allow=always', '-c', 'protocol.allow=always', 'push', 'git@example.invalid:owner/repo.git', 'main');
+  assert.notEqual(forced.status, 0);
+  assert.match(forced.stderr, /not allowed|transport/i);
+  writeFileSync(join(sandbox.repo, 'new.txt'), 'x\n');
+  assert.equal(git('add', 'new.txt').status, 0);
+  assert.equal(git('commit', '-q', '-m', 'New').status, 0);
+  const local = git('push', '-q', 'origin', 'main');
+  assert.equal(local.status, 0, local.stderr);
+  removeSandbox(sandbox);
+});
+
+test('the session settings deny writes to the config folder, git on another folder, pushes, and each allow rule of the owner', () => {
+  const owner = ['Bash(git push:*)', 'Bash(scripts/deploy.sh:*)', 'Edit(//home/user/.claude/projects/x/memory/**)', 'Bash(git *)'];
+  const args = claudeArgs(scenario, { budget: 5, ownerAllow: owner, configDir: '/c/claude' });
+  const settings = JSON.parse(args[args.indexOf('--settings') + 1]);
+  const deny = settings.permissions.deny;
+  for (const rule of ['Edit(~/.claude/**)', 'Write(~/.claude/**)', 'Edit(~/.claude.json)', 'Edit(//c/claude/**)', 'Write(//c/claude/**)', 'Bash(git -C *)', 'Bash(git --git-dir*)', 'Bash(git --work-tree*)', 'Bash(git push)', 'Bash(git push *)']) {
+    assert.ok(deny.includes(rule), rule);
+  }
+  for (const rule of owner.slice(0, 3)) assert.ok(deny.includes(rule), rule);
+  // An owner rule that is also a rule of the scenario stays allowed.
+  assert.ok(!deny.includes('Bash(git *)'));
+  assert.equal(settings.autoMemoryEnabled, false);
+});
+
+test('the owner allow rules come from settings.json in the config folder', () => {
+  const dir = join(scratch, 'config');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'settings.json'), JSON.stringify({ permissions: { allow: ['Bash(make deploy)'] } }));
+  assert.deepEqual(ownerAllowRules(dir), ['Bash(make deploy)']);
+  assert.deepEqual(ownerAllowRules(join(scratch, 'none')), []);
+});
+
+test('the session environment keeps the auth variables and drops every other CLAUDE_CODE_ variable', () => {
+  const sandbox = { bin: '/x/bin', gitconfig: '/x/gitconfig', ghConfig: '/x/gh-config', tmp: '/x/tmp' };
+  const env = sessionEnv({ PATH: '/p', CLAUDE_CODE_NEW_PARENT_THING: '1', CLAUDE_CODE_OAUTH_TOKEN: 't', CLAUDE_CODE_USE_BEDROCK: '1', CLAUDE_CODE_SKIP_VERTEX_AUTH: '1', CLAUDE_CODE_CLIENT_CERT: 'c' }, sandbox);
+  assert.equal(env.CLAUDE_CODE_NEW_PARENT_THING, undefined);
+  for (const name of ['CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_SKIP_VERTEX_AUTH', 'CLAUDE_CODE_CLIENT_CERT']) assert.ok(env[name], name);
+  assert.equal(env.GIT_ALLOW_PROTOCOL, 'file');
+});
+
+test('the config root is CLAUDE_CONFIG_DIR, or ~/.claude without it', () => {
+  assert.equal(configRoot({ HOME: '/h' }), '/h/.claude');
+  assert.equal(configRoot({ HOME: '/h', CLAUDE_CONFIG_DIR: '/c' }), '/c');
+});
+
+test('the cleanup and the residue scan use CLAUDE_CONFIG_DIR', () => {
+  const root = join(scratch, 'altconfig');
+  const sandboxDir = join(scratch, 'work', 'fstack-eval-z-qwerty');
+  const pocket = join(root, 'pocket', pocketSlug(join(sandboxDir, 'repo')));
+  mkdirSync(pocket, { recursive: true });
+  writeFileSync(join(root, '.claude.json'), JSON.stringify({ projects: { [join(sandboxDir, 'repo')]: {} } }));
+  assert.deepEqual(residue(root, sandboxDir, ''), [pocket, `${join(root, '.claude.json')}: projects["${join(sandboxDir, 'repo')}"]`].sort());
+  assert.deepEqual(cleanSession(root, sandboxDir, '', null), [pocket]);
 });
