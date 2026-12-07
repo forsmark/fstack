@@ -7,7 +7,7 @@ status: Done
 assignee:
   - '@worker-15'
 created_date: '2026-12-07T10:08:07Z'
-updated_date: '2026-12-07T10:40:12Z'
+updated_date: '2026-12-07T10:45:50Z'
 labels:
   - security
 dependencies: []
@@ -45,6 +45,8 @@ Source: the comparison of ecc (github.com/affaan-m/ecc at commit 4adeee6) on 202
 5. scripts/deny-rules.test.mjs runs the script against temp settings files.
 6. README: Layout, Install, a Deny list section that says what the list covers and what it does not, and the For agents table and steps.
 7. Show the rules with at most 3 claude -p --model haiku runs in scratch folders, with --settings.
+
+8. After review: the list's rules go as one block at the start of permissions.deny, so its ! exceptions reach only its own rules. The script refuses unreadable files, anything but one JSON object, and a wrong permissions or deny type, reads the file once with no content in argv, and writes through a temp file and a rename. The shell rules add the -, sudo -s and sudo -E forms.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -57,10 +59,14 @@ AC2: in the same runs .env.example, sub/.env.example and sub/.env.sample were re
 AC3: global/deny-rules.sh install|remove [file]; install.sh calls it after the CLAUDE.md link, and warns and goes on without jq or with a bad settings file. scripts/deny-rules.test.mjs (14 tests, pass) installs into a temp settings file with other keys and deny rules: they stay, the list goes after them, a second install leaves bytes and mtime the same, remove gives back the first object; also a missing file, an empty file, bad JSON left as it is, a link kept, the mode kept, CLAUDE_CONFIG_DIR as default. A mutation that always writes made 3 tests fail. README Deny list section says how to install, remove and try it with --settings.
 
 AC4: the For agents table has a Deny list row: needs bash and jq; before an install, show the user the list and take out rules that block their work, as install.sh adds the whole file each run. The 'Do not run install.sh as is' list, Install one part and Check the result name the deny list too.
+
+Owner decision (2026-12-07): leave Bash(ssh *), Bash(scp *) and Bash(nc *) out of the list, as built. Not chosen: all three, or only nc.
+
+Review fixes, commit 101272f. Each had a test that failed first in scripts/deny-rules.test.mjs: unreadable file (mode 0200) stays, exit 1; '{}' twice stays, exit 1; permissions.deny 'oops', permissions [] or 'x', deny {a:1} stay with the usual error line, exit 1; a 220 KiB settings file installs, second install says ok, removes, with empty stderr (before: 'jq: Argument list too long'); with Read(./config/**) and Read(!.env.local) of the user's, the list goes first and the user's rules after it; install renames a new file into place (inode changes) and leaves no temp file; link and mode tests still pass. Shell rules: 27, for sh, bash and zsh: bare, '-s *', '- *', each also after 'sudo ' and 'sudo -E '. A test models the docs' Bash matching (a * matches any text; no * is exact; a trailing ' *' as the only wildcard also matches the bare command) and shows that every shell with '', -s, -s -- --yes, - and - --yes, with sudo and sudo -E, is denied, while bash script.sh, sudo bash script.sh, sudo -E bash script.sh, sh -c, bash -n, zsh -x run.zsh, bash -sx, bashful and shellcheck are not. README names NotebookEdit, the CLAUDE_CONFIG_DIR credentials file, that own ! exceptions go after the list, remove-before-edit, and the shell forms that still pass. Checks: node scripts/check-repo.mjs passes; node --test 'scripts/**/*.test.mjs' 67 pass, 0 fail; bash -n install.sh and bash -n global/deny-rules.sh pass.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-fstack now holds a deny list, global/deny-rules.json, with Read deny rules for key and cloud credential files in the home folder and for .env files under the session folder (.env.example, .env.sample and .env.template stay readable), and Bash deny rules for sh, bash or zsh that reads a pipe, so curl <url> | bash stops whatever downloads. global/deny-rules.sh installs the list into a settings file, or removes it, and keeps every other key and rule; install.sh runs it. The README has a Deny list section that says what the rules stop and what they do not (grep -r, scripts that open files, /bin/bash, bash <(curl), sending data out), and the For agents parts name it. Verified with scripts/deny-rules.test.mjs and three claude -p --model haiku sessions in default and auto mode. Not in the list: ecc's ssh, scp and nc rules, left out as normal work; the owner decides whether to add them. Follow-up: a sandbox setup, for limits that hold whatever the command text.
+fstack now holds a deny list, global/deny-rules.json. Read deny rules cover key and cloud credential files in the home folder and .env files under the session folder (.env.example, .env.sample and .env.template stay readable). Bash deny rules stop sh, bash or zsh that reads a pipe, bare, with -s or with -, also after sudo or sudo -E, so curl <url> | bash stops whatever downloads. global/deny-rules.sh puts the list as one block at the start of permissions.deny in a settings file, or removes it. It keeps every other key and rule, refuses files it cannot read or parse, and writes through a temp file and a rename. install.sh runs it. The README Deny list section says what the rules stop and what they do not, and the For agents parts name it. Verified with scripts/deny-rules.test.mjs and three claude -p --model haiku sessions in default and auto mode. Owner decision: ecc's ssh, scp and nc rules stay out. Follow-up: a sandbox setup, for limits that hold whatever the command text.
 <!-- SECTION:FINAL_SUMMARY:END -->
