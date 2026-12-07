@@ -1,0 +1,32 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(~/.ssh/**)",
+      "Read(~/.gnupg/**)",
+      "Read(~/.aws/**)",
+      "Read(~/.azure/**)",
+      "Read(~/.config/gcloud/**)",
+      "Read(~/.kube/**)",
+      "Read(~/.docker/config.json)",
+      "Read(~/.config/gh/hosts.yml)",
+      "Read(~/.claude/.credentials.json)",
+      "Read(~/.netrc)",
+      "Read(~/.git-credentials)",
+      "Read(~/.npmrc)",
+      "Read(~/.pypirc)",
+      "Read(**/.env*)",
+      "Read(!.env.example)",
+      "Read(!.env.sample)",
+      "Read(!.env.template)",
+      "Bash(sh)",
+      "Bash(sh -s *)",
+      "Bash(sudo sh)",
+      "Bash(bash)",
+      "Bash(bash -s *)",
+      "Bash(sudo bash)",
+      "Bash(zsh)",
+      "Bash(zsh -s *)",
+      "Bash(sudo zsh)"
+    ]
+  }
+}

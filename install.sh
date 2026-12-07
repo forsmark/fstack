@@ -6,6 +6,9 @@
 #   skills/. The skills now ship in the fstack plugin, as /fstack:<skill>.
 # - Links each output style in output-styles/ into ~/.claude/output-styles/.
 # - Links global/CLAUDE.md to ~/.claude/CLAUDE.md.
+# - Adds the deny rules of global/deny-rules.json to ~/.claude/settings.json,
+#   through global/deny-rules.sh. Every other setting stays. Without jq it
+#   warns and goes on.
 # - Adds this folder as the fstack plugin marketplace and installs each plugin
 #   in plugins/ at user scope.
 # - Checks that the openspec CLI is the version fstack pins, and prints the
@@ -59,6 +62,12 @@ done
 
 if [ -f "$ROOT/global/CLAUDE.md" ]; then
   link "$ROOT/global/CLAUDE.md" "$CLAUDE_DIR/CLAUDE.md"
+fi
+
+if ! command -v jq >/dev/null; then
+  echo "warning  jq is not on PATH: deny rules not added. Install jq, then run $ROOT/global/deny-rules.sh install" >&2
+elif ! "$ROOT/global/deny-rules.sh" install "$CLAUDE_DIR/settings.json"; then
+  echo "warning  deny rules not added. Fix $CLAUDE_DIR/settings.json, then run $ROOT/global/deny-rules.sh install" >&2
 fi
 
 if ! command -v openspec >/dev/null; then
