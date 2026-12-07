@@ -130,12 +130,16 @@ The list blocks:
   `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.config/gcloud` and
   `~/.kube`, and the token files `~/.docker/config.json`,
   `~/.config/gh/hosts.yml`, `~/.claude/.credentials.json`, `~/.netrc`,
-  `~/.git-credentials`, `~/.npmrc` and `~/.pypirc`.
+  `~/.git-credentials`, `~/.npmrc` and `~/.pypirc`. With
+  `CLAUDE_CONFIG_DIR` set to another folder, Claude Code keeps its
+  `.credentials.json` there, and the list does not cover it. Add a rule for
+  it, such as `Read(~/<that folder>/.credentials.json)`.
 - Reads of each file whose name starts with `.env`, at any depth under the
   session's folder, such as `.env`, `.env.local` and `.envrc`. The templates
   `.env.example`, `.env.sample` and `.env.template` stay readable.
 - A shell that reads its commands from a pipe: `sh`, `bash` or `zsh` with no
-  argument or with `-s`, and the same after `sudo`. So `curl <url> | bash`
+  argument, with `-s` or with `-`, and each of these after `sudo` or
+  `sudo -E`. So `curl <url> | bash`, `curl <url> | sudo bash -s -- --yes`
   and `wget -qO- <url> | sh` stop, and so does `printf 'ls\n' | sh`.
 
 Where the rules apply, as the
@@ -144,8 +148,9 @@ say and as test sessions on Claude Code 2.1.337, in default and auto mode,
 showed:
 
 - The Read tool. A Read deny rule also stops the Edit and Write tools on the
-  same path, so the list needs no Edit rules. A `Write(...)` rule, as in the
-  ecc guide, matches nothing.
+  same path. It does not stop NotebookEdit, which only an `Edit(...)` rule
+  stops. The paths in the list hold no notebooks, so the list has no Edit
+  rules. A `Write(...)` rule, as in the ecc guide, matches nothing.
 - Grep, Glob and `@` mentions, as far as Claude Code can tell the path.
 - Bash commands that Claude Code knows as file commands, such as `cat .env`,
   `head .env` and `cat ~/.ssh/config`, and input redirects such as `< .env`.
@@ -157,9 +162,15 @@ What the rules do not stop:
   `node -e "...readFileSync('.env')..."`. Both printed a `.env` file in a
   test session.
 - A `.env` file outside the session's folder.
-- A shell that the rule text does not match: `/bin/bash` by its path,
-  `bash <(curl <url>)`, `bash -c "$(curl <url>)"`, or a script that is
-  downloaded to a file and run after.
+- A shell that the rule text does not match:
+  - a shell by its path, such as `/bin/bash`, or through `env bash`
+  - a shell with other flags or flags joined together, such as `bash -x`,
+    `bash -es` or `sh -e -s`
+  - `sudo` with other options, such as `sudo -u root bash` or `sudo -i`
+  - another shell or interpreter, such as `dash`, `ksh`, `fish`, `python3` or
+    `node`
+  - `bash <(curl <url>)`, `bash -c "$(curl <url>)"`, or a script that is
+    downloaded to a file and run after
 - Data that goes out. `curl`, `ssh`, `scp` and `nc` stay allowed. The ecc
   guide also denies `ssh`, `scp` and `nc`. fstack leaves them out, because
   they are normal work and other commands can send data out too.
@@ -170,7 +181,8 @@ limits that hold whatever the command, turn on the
 
 The list leaves alone git over SSH, because git starts `ssh` itself and not
 through a tool call. It also leaves alone `bash <script>`, `bash -c '...'`,
-`bash -n <script>`, and the commands that the fstack plugins run.
+`bash -n <script>`, `sudo bash <script>`, and the commands that the fstack
+plugins run.
 
 To install the list, or to take it out again:
 
@@ -179,13 +191,24 @@ To install the list, or to take it out again:
 ~/dev/fstack/global/deny-rules.sh remove
 ```
 
-`install` adds the rules at the end of `permissions.deny` in
+`install` puts the rules as one block at the start of `permissions.deny` in
 `~/.claude/settings.json`, or in `$CLAUDE_CONFIG_DIR/settings.json` when that
 is set. Every other key and rule stays. A second run changes nothing.
-`remove` takes out each rule that is the same as a rule in the list. A rule
-of your own with the same text goes too. Both need `jq`. Give a settings file
-as the second argument to change that file instead. A session started after
-the change applies the rules.
+`remove` takes out each rule that is the same as a rule in the current list.
+A rule of your own with the same text goes too. Both need `jq`, and both
+leave a file they cannot read or parse as it is. Give a settings file as the
+second argument to change that file instead. A session started after the
+change applies the rules.
+
+A `Read(!...)` rule carves its paths out of every path rule before it in the
+same settings file. The list's own exceptions, such as `Read(!.env.example)`,
+come first, so they reach only the list's rules. Put an exception of your own
+after the list's rules.
+
+To change the list, run `remove` first, then edit
+`global/deny-rules.json`, then run `install`. A rule that you take out of the
+list after an install stays in `settings.json`, because `remove` only knows
+the current list.
 
 To try the list in one session without an install:
 
@@ -320,7 +343,7 @@ the steps below show.
 | openspec-migrate | The `openspec` CLI 2.1.0. | Temporary and personal. It ships with the other skills, and only the user can start it. Leave it unused. |
 | simple-technical | Nothing | None |
 | global/CLAUDE.md | The pocket plugin, for its Questions section. The fstack plugin, for its Agents section. | It holds the owner's GitHub noreply address and stack. Write the user's own in their place, or skip it. |
-| Deny list | bash, `jq`. | Show the user the list in [Deny list](#deny-list). Take out of `global/deny-rules.json` each rule that blocks the user's work, such as `Read(~/.kube/**)` for a user who has Claude read a kubeconfig. `install.sh` adds the whole file again on each run. |
+| Deny list | bash, `jq`. | Show the user the list in [Deny list](#deny-list). Take out of `global/deny-rules.json` each rule that blocks the user's work, such as `Read(~/.kube/**)` for a user who has Claude read a kubeconfig. `install.sh` adds the whole file again on each run. After an install, run `global/deny-rules.sh remove` before you edit the list, then install again. |
 | statusline | bash, `jq`, git. GNU `date` for the reset times. | It replaces the user's own status line. Ask first. |
 | Context7 | Node.js 22.13 or later. The user signs in to Context7 in the browser. | Not in this repository. Its rule sends library questions to Context7. Ask first. |
 

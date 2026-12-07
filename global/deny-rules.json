@@ -20,13 +20,31 @@
       "Read(!.env.template)",
       "Bash(sh)",
       "Bash(sh -s *)",
+      "Bash(sh - *)",
       "Bash(sudo sh)",
+      "Bash(sudo sh -s *)",
+      "Bash(sudo sh - *)",
+      "Bash(sudo -E sh)",
+      "Bash(sudo -E sh -s *)",
+      "Bash(sudo -E sh - *)",
       "Bash(bash)",
       "Bash(bash -s *)",
+      "Bash(bash - *)",
       "Bash(sudo bash)",
+      "Bash(sudo bash -s *)",
+      "Bash(sudo bash - *)",
+      "Bash(sudo -E bash)",
+      "Bash(sudo -E bash -s *)",
+      "Bash(sudo -E bash - *)",
       "Bash(zsh)",
       "Bash(zsh -s *)",
-      "Bash(sudo zsh)"
+      "Bash(zsh - *)",
+      "Bash(sudo zsh)",
+      "Bash(sudo zsh -s *)",
+      "Bash(sudo zsh - *)",
+      "Bash(sudo -E zsh)",
+      "Bash(sudo -E zsh -s *)",
+      "Bash(sudo -E zsh - *)"
     ]
   }
 }
