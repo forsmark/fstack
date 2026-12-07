@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@worker-14'
 created_date: '2026-12-07T10:08:06Z'
-updated_date: '2026-12-07T11:05:21Z'
+updated_date: '2026-12-07T11:35:16Z'
 labels:
   - practice
 dependencies: []
@@ -95,4 +95,6 @@ Follow-up, outside this task: inline disables in code (eslint-disable, @ts-expec
 
 <!-- SECTION:NOTES:BEGIN -->
 Owner decision (2026-12-07): a verify check. The affected verify fails when a branch changes a protected lint, format or compiler config without the owner's approval. The practice changes with it: new-project, update-project and the affected-tests templates. How the owner approves a change is for the plan. Not chosen: a mod that asks before an Edit or Write, which misses edits through Bash, and both together.
+
+Owner decision (2026-12-07): accept the plan's five recommendations as written. Q1: an approvals file, scripts/verify/config-approvals.txt, with the blob hash; the AGENTS.md rule; the printed approvals; and an ask rule in the project's .claude/settings.json. Q2: the default list as planned, tsconfig*.json in full, the lint keys of package.json, the guard's own files, read at the merge base. Q3: refuse every change to an existing protected file; a new protected file passes only while the merge base has none. Q4: its own affected-tests template module, run first by verify.mjs. Q5: a merge base without the list passes, and the branch adopts it. Not chosen: tsconfig left out, and every new config passing.
 <!-- SECTION:NOTES:END -->
