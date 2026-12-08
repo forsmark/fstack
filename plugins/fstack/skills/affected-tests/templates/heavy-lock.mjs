@@ -201,15 +201,23 @@ function say(message) {
   console.error(`heavy-lock: ${message}`);
 }
 
+/**
+ * The shell script that runs the job without the lock file, which is its file 3.
+ * `exit $?` keeps the shell alive: without it, a shell may replace itself with the job.
+ */
+const HOLD = '"$@" 3<&-; exit $?';
+
 const hasFlock = () => !spawnSync('flock', ['--version']).error;
 
 /**
  * Run `command` with `args` under the lock, and return its exit status.
  *
  * This process opens the lock file, and flock takes the lock on that open file
- * and exits. The lock stays while this process keeps the file open, so the
- * job's exit status never mixes with flock's own. The job does not inherit the
- * file, and the lock ends when this process ends.
+ * and exits, so the job's exit status never mixes with flock's own. A shell
+ * between this process and the job inherits the open file, and lives until the
+ * job ends. So the lock stays until the job ends, also when this process is
+ * stopped first. The job itself does not inherit the file, so a process that
+ * the job leaves behind holds no lock.
  */
 export function underLock(command, args) {
   const env = { ...process.env, [HELD]: LOCK_FILE };
@@ -253,7 +261,11 @@ export function underLock(command, args) {
       say(`flock could not take ${LOCK_FILE}. Nothing ran.`);
       return taken.status ?? 1;
     }
-    return runJob();
+    const held = spawnSync('sh', ['-c', HOLD, 'sh', command, ...args], {
+      stdio: ['inherit', 'inherit', 'inherit', fd],
+      env,
+    });
+    return held.status ?? 1;
   } finally {
     closeSync(fd);
   }
