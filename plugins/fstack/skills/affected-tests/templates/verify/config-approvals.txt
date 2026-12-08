@@ -7,6 +7,7 @@
 # content. For a file that the list protects by key, such as package.json, it
 # is a hash of the protected keys' values, so a change to another key keeps
 # the approval. It is `deleted` for a deleted file. verify prints the line to
-# fill in. Only the approvals that a branch adds count. Only the session that
+# fill in. Only the approvals that a branch adds count. A return to content
+# that was approved before needs its line again. Only the session that
 # talks with the owner adds a line, after the owner said yes to that file. A
 # worker never adds one.

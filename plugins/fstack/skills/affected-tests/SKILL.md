@@ -88,7 +88,7 @@ The owner approves one file at one content. The approval is a line that the bran
 <hash> <path> <date> <reason>
 ```
 
-verify prints the line to fill in, with the hash as it is now. For a whole file it is `git hash-object <path>`. For a file that the list protects by key, such as `package.json`, it is a hash of the protected keys' values, so a later change to a dependency keeps the approval. For a deleted file it is `deleted`. An approved file whose protected content changes again waits again. Only the approvals that the branch adds count, by hash and path, so an old approval cannot pass a return to an old config.
+verify prints the line to fill in, with the hash as it is now. For a whole file it is `git hash-object <path>`. For a file that the list protects by key, such as `package.json`, it is a hash of the protected keys' values, so a later change to a dependency keeps the approval. For a deleted file it is `deleted`. An approved file whose protected content changes again waits again. Only the approvals that the branch adds count: a hash and path on more lines than the merge base holds. So an old approval cannot pass a return to an old config, and the owner approves such a return with the same line again.
 
 Only the session that talks with the owner writes an approval, after the owner's own message says yes to that file, and it names the line in its report. A worker never writes one. It fixes the code, or reports the config change it needs.
 
