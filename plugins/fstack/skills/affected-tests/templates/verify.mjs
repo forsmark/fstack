@@ -34,7 +34,7 @@
  * audit reads it to tell this copy from an older one. The line is a hash of
  * the template's code, without its comments. When you merge in a newer
  * template, take its line too.
- * fstack template 041dc1aba146
+ * fstack template e36b6ffcea65
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -337,9 +337,8 @@ function isListed() {
 function verifyAll() {
   for (const line of list) console.log(line);
 
-  // A refused config change fails the run before any command starts.
-  let status = configs.ok ? 0 : 1;
-  for (const command of status === 0 ? commands : []) {
+  let status = 0;
+  for (const command of commands) {
     status = run(command);
     if (status !== 0) break;
   }
@@ -375,7 +374,13 @@ if (isListOnly) {
   } else {
     process.exitCode = 1;
   }
+  // The run would fail on the protected configs, so the list fails too.
+  if (!configs.ok) process.exitCode = 1;
 } else if (affected && !isListed()) {
+  process.exitCode = 1;
+} else if (!configs.ok) {
+  // A refused config change fails the run before it waits for the lock.
+  for (const line of list) console.log(line);
   process.exitCode = 1;
 } else {
   // After the gate, so a refused run does not wait for the lock. Under the lock

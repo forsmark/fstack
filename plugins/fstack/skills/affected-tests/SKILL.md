@@ -45,7 +45,7 @@ A job inside a job that holds the lock does not wait, so nesting cannot deadlock
 
 ## Protected configs
 
-An agent whose change fails lint or typecheck can loosen the config instead of fixing the code. So verify checks the protected configs first, in the full and the affected run, before any command. The list prints each protected file that the branch changed, and its approval. A refused change fails the run, and the run records no pass.
+An agent whose change fails lint or typecheck can loosen the config instead of fixing the code. So verify checks the protected configs first, in the full and the affected run, before any command. The list prints each protected file that the branch changed, and its approval. A refused change fails the run, and the run records no pass. It fails before the run waits for the heavy lock, and the list alone fails on it too.
 
 The check refuses every edit, delete, rename or mode change of a protected file that exists at the merge base. It refuses a tightening too: telling a loosening from a tightening would need each tool's resolved config, and a tightening is cheap to approve. A new protected file passes only while the merge base holds no protected file apart from the guard's own files. Those are the repo's first configs. Once the repo has a config, a new one waits for the owner too, because a nearer config replaces or extends the one above it: a package's own `eslint.config.mjs` replaces the root config there, and a package's `tsconfig.json` can turn `strict` off.
 

@@ -8,7 +8,7 @@
  * differ, keep each test, and keep the next line: the fstack audit reads it to
  * tell this copy from an older one. The line is a hash of the template's code,
  * without its comments. When you merge in a newer template, take its line too.
- * fstack template 8ad32ba7bacf
+ * fstack template b4bd28b70e5f
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -591,16 +591,20 @@ describe('verify.mjs', () => {
 
   it('fails before any command on a protected config changed without approval, and passes with one', () => {
     onGuardedBranch(({ approvals }) => {
+      // The list fails too, so a script that runs the list first stops there.
       const listed = verify(['--affected', '--list', '--base', 'guarded-base']);
-      assert.equal(listed.status, 0, listed.out);
+      assert.equal(listed.status, 1, listed.out);
       assert.match(listed.out, /^ {2}tsconfig\.json: changed, not approved\./m);
       assert.match(listed.out, /so the check fails/);
       const refused = verify(['--affected', '--base', 'guarded-base']);
       assert.equal(refused.status, 1, refused.out);
       assert.doesNotMatch(refused.out, /^ran /m);
       assert.deepEqual(recorded(), []);
-      const full = verify(['--base', 'guarded-base']);
+      // A refused run does not wait for the heavy lock: it never opens the lock file.
+      const full = verify(['--base', 'guarded-base'], noLock);
       assert.equal(full.status, 1, full.out);
+      assert.match(full.out, /^ {2}tsconfig\.json: changed, not approved\./m);
+      assert.ok(!full.out.includes('/dev/null'), full.out);
       assert.doesNotMatch(full.out, /^ran /m);
 
       const hash = git('hash-object', '--', 'tsconfig.json');
@@ -634,7 +638,7 @@ describe('verify.mjs', () => {
   it("passes a branch that changes verify.mjs to pass its own run, and the base's command fails it", () => {
     onGuardedBranch(() => {
       const script = join(work, relative(ROOT, join(dirname(HERE), 'verify.mjs')));
-      const passing = readFileSync(script, 'utf8').replace('let status = configs.ok ? 0 : 1;', 'let status = 0;');
+      const passing = readFileSync(script, 'utf8').replaceAll('!configs.ok', 'false');
       assert.notEqual(passing, readFileSync(script, 'utf8'));
       writeFileSync(script, passing);
       git('commit', '-q', '-am', 'Pass every run');
