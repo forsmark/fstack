@@ -38,8 +38,8 @@
  * to fill in. A later change voids the approval. Only the approvals that the
  * branch adds count: a hash and path on more lines than the merge base holds.
  * So an old approval cannot pass a return to old content, and the owner
- * approves such a return with the same line again. Only the session that talks with the owner writes a line,
- * after the owner said yes to that file.
+ * approves such a return with the same line again. Only the session that talks
+ * with the owner writes a line, after the owner said yes to that file.
  *
  * The project edits protected-configs.txt and config-approvals.txt. It keeps
  * this file as it is: the fstack audit compares it with the template.

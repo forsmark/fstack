@@ -8,7 +8,7 @@
  * differ, keep each test, and keep the next line: the fstack audit reads it to
  * tell this copy from an older one. The line is a hash of the template's code,
  * without its comments. When you merge in a newer template, take its line too.
- * fstack template b4bd28b70e5f
+ * fstack template 87e111551562
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -594,6 +594,7 @@ describe('verify.mjs', () => {
       // The list fails too, so a script that runs the list first stops there.
       const listed = verify(['--affected', '--list', '--base', 'guarded-base']);
       assert.equal(listed.status, 1, listed.out);
+      assert.match(listed.out, /A run starts none of these until the protected configs pass\./);
       assert.match(listed.out, /^ {2}tsconfig\.json: changed, not approved\./m);
       assert.match(listed.out, /so the check fails/);
       const refused = verify(['--affected', '--base', 'guarded-base']);
