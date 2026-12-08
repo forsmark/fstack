@@ -17,8 +17,9 @@ the ask rules in `.claude/settings.json` that guard their approvals.
 
 `/fstack:update-project` asks which parts to adopt. It adopts each one on the
 branch `chore/fstack-update`, with one commit per part, and adds to the repo's
-own text without rewriting it. Then it runs the checks and reports. It never
-pushes.
+own text without rewriting it. Then it runs the checks, merges the branch as
+the repo's own rule says, and reports. With pull requests, it pushes the branch
+and opens the pull request itself.
 
 The audit reads the templates of new-project and affected-tests, so it follows
 them when they change. A repo with OpenSpec 1.x skills runs
