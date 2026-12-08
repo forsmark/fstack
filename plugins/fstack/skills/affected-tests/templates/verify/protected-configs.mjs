@@ -36,9 +36,10 @@
  * is a hash of the protected keys' values, so a change to another key keeps
  * the approval. It is `deleted` for a deleted file. The check prints the line
  * to fill in. A later change voids the approval. Only the approvals that the
- * branch adds count, by hash and path, so an old approval cannot pass a return
- * to old content. Only the session that talks with the owner writes a line,
- * after the owner said yes to that file.
+ * branch adds count: a hash and path on more lines than the merge base holds.
+ * So an old approval cannot pass a return to old content, and the owner
+ * approves such a return with the same line again. Only the session that talks
+ * with the owner writes a line, after the owner said yes to that file.
  *
  * The project edits protected-configs.txt and config-approvals.txt. It keeps
  * this file as it is: the fstack audit compares it with the template.
@@ -252,10 +253,16 @@ export function checkProtectedConfigs({ root, mergeBase, paths = guardPaths(root
     return protection.keys.length === 0 || heldKeys(textAt(root, mergeBase, path), protection.keys).length > 0;
   });
 
-  // Only the approvals that the branch adds count, by hash and path.
+  // Only the approvals that the branch adds count: a hash and path on more lines than the
+  // merge base holds. So a line that the base holds can be added again for a return to old content.
   const id = ({ hash, path }) => `${hash} ${path}`;
-  const before = new Set(parseApprovals(textAt(root, mergeBase, paths.approvals) ?? '').map(id));
-  const approvals = parseApprovals(branch.text(paths.approvals) ?? '').filter((a) => !before.has(id(a)));
+  const before = new Map();
+  for (const a of parseApprovals(textAt(root, mergeBase, paths.approvals) ?? '')) before.set(id(a), (before.get(id(a)) ?? 0) + 1);
+  const seen = new Map();
+  const approvals = parseApprovals(branch.text(paths.approvals) ?? '').filter((a) => {
+    seen.set(id(a), (seen.get(id(a)) ?? 0) + 1);
+    return seen.get(id(a)) > (before.get(id(a)) ?? 0);
+  });
 
   const changes = [];
   for (const { path, status, oldMode, newMode, oldBlob } of branch.changes(mergeBase)) {

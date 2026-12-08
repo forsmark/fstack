@@ -361,7 +361,7 @@ describe('approvals', () => {
     assert.deepEqual(verdicts(r.check()), ['package.json changed approved']);
   });
 
-  it('counts an approval of the base that the branch adds again with other spacing as old', () => {
+  it('counts an approval of the base again when the branch adds its line again', () => {
     const loose = '{ "compilerOptions": { "strict": false } }\n';
     const r = repo(CONFIGS);
     r.git('switch', '-q', 'main');
@@ -374,9 +374,18 @@ describe('approvals', () => {
     r.commit('Tighten again, approved');
     r.git('switch', '-q', '-C', 'work');
     r.write('tsconfig.json', loose);
-    writeFileSync(join(r.root, PATHS.approvals), `${readFileSync(join(r.root, PATHS.approvals), 'utf8')}${hash}   tsconfig.json\t2026-12-08  again\n`);
+    const base = readFileSync(join(r.root, PATHS.approvals), 'utf8');
+    // The line of the base with other spacing is the same approval, and adds none.
+    writeFileSync(join(r.root, PATHS.approvals), base.replace(`${hash} tsconfig.json `, `${hash}   tsconfig.json\t`));
+    assert.notEqual(readFileSync(join(r.root, PATHS.approvals), 'utf8'), base);
     r.commit('Back to the loose config');
     assert.deepEqual(verdicts(r.check()), ['tsconfig.json changed refused']);
+    // The same hash and path on a line more is an approval that the branch adds.
+    writeFileSync(join(r.root, PATHS.approvals), `${base}${hash}   tsconfig.json\t2026-12-08  again\n`);
+    r.commit('The owner approves the return');
+    const result = r.check();
+    assert.deepEqual(verdicts(result), ['tsconfig.json changed approved']);
+    assert.equal(result.changes[0].approval.date, '2026-12-08');
   });
 });
 

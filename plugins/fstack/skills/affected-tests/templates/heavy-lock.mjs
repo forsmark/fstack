@@ -6,8 +6,8 @@
  *   node scripts/heavy-lock.mjs <command> [arguments]   run any command under the lock
  *
  * scripts/verify.mjs takes the lock itself: it calls holdHeavyLock() before it
- * starts a command. Before that call it only reads git and checks its gate, so
- * a refused run does not wait. Give other heavy scripts, such as an e2e run or
+ * starts a command. Before that call it only reads git, and checks its gate
+ * and the protected configs, so a refused run does not wait. Give other heavy scripts, such as an e2e run or
  * a build, a call to holdHeavyLock() before their first heavy step.
  * A job waits up to two hours for the lock. HEAVY_LOCK_WAIT_SECONDS sets another
  * limit.

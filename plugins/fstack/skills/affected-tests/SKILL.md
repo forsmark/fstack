@@ -45,7 +45,7 @@ A job inside a job that holds the lock does not wait, so nesting cannot deadlock
 
 ## Protected configs
 
-An agent whose change fails lint or typecheck can loosen the config instead of fixing the code. So verify checks the protected configs first, in the full and the affected run, before any command. The list prints each protected file that the branch changed, and its approval. A refused change fails the run, and the run records no pass.
+An agent whose change fails lint or typecheck can loosen the config instead of fixing the code. So verify checks the protected configs first, in the full and the affected run, before any command. The list prints each protected file that the branch changed, and its approval. A refused change fails the run, and the run records no pass. It fails before the run waits for the heavy lock, and the list alone fails on it too.
 
 The check refuses every edit, delete, rename or mode change of a protected file that exists at the merge base. It refuses a tightening too: telling a loosening from a tightening would need each tool's resolved config, and a tightening is cheap to approve. A new protected file passes only while the merge base holds no protected file apart from the guard's own files. Those are the repo's first configs. Once the repo has a config, a new one waits for the owner too, because a nearer config replaces or extends the one above it: a package's own `eslint.config.mjs` replaces the root config there, and a package's `tsconfig.json` can turn `strict` off.
 
@@ -88,7 +88,7 @@ The owner approves one file at one content. The approval is a line that the bran
 <hash> <path> <date> <reason>
 ```
 
-verify prints the line to fill in, with the hash as it is now. For a whole file it is `git hash-object <path>`. For a file that the list protects by key, such as `package.json`, it is a hash of the protected keys' values, so a later change to a dependency keeps the approval. For a deleted file it is `deleted`. An approved file whose protected content changes again waits again. Only the approvals that the branch adds count, by hash and path, so an old approval cannot pass a return to an old config.
+verify prints the line to fill in, with the hash as it is now. For a whole file it is `git hash-object <path>`. For a file that the list protects by key, such as `package.json`, it is a hash of the protected keys' values, so a later change to a dependency keeps the approval. For a deleted file it is `deleted`. An approved file whose protected content changes again waits again. Only the approvals that the branch adds count: a hash and path on more lines than the merge base holds. So an old approval cannot pass a return to an old config, and the owner approves such a return with the same line again.
 
 Only the session that talks with the owner writes an approval, after the owner's own message says yes to that file, and it names the line in its report. A worker never writes one. It fixes the code, or reports the config change it needs.
 
