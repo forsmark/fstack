@@ -13,6 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, describe, it } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import {
   deviceNumber,
@@ -339,10 +340,24 @@ describe('the heavy-lock command', { skip: spawnSync('flock', ['--version']).err
     assert.equal(result.stdout.trim(), '1');
   });
 
-  it('keeps the lock file out of the job, so the lock ends with this process', () => {
+  it('keeps the lock file out of the job, so a process that the job leaves behind holds no lock', () => {
     const result = heavyLock(['sh', '-c', `ls -l /proc/$$/fd | grep -c ${lock}; true`]);
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stdout.trim(), '0');
+  });
+
+  it('holds the lock until the job ends, also when the command is stopped first', async () => {
+    const mark = join(dir, 'job-ended');
+    const command = spawn('node', [MODULE, 'sh', '-c', `sleep 1; touch ${mark}`], { env, stdio: 'ignore' });
+    // Wait until the command holds the lock, then stop it, and not the job.
+    while (spawnSync('flock', ['--nonblock', lock, 'true']).status === 0) await sleep(20);
+    command.kill('SIGTERM');
+    await new Promise((resolve) => command.once('exit', resolve));
+    assert.equal(existsSync(mark), false);
+    assert.equal(spawnSync('flock', ['--nonblock', lock, 'true']).status, 1);
+    // A flock that waits gets the lock only after the job ended.
+    assert.equal(spawnSync('flock', ['--wait', '10', lock, 'true']).status, 0);
+    assert.equal(existsSync(mark), true);
   });
 
   it('sees its own holder above a job that lost the variable', () => {
