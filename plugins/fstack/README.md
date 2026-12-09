@@ -16,7 +16,7 @@ Opus, whatever model the session runs on. Each agent sets its own effort level:
 
 - `fstack:reader`, low: reads and reports, and changes nothing.
 - `fstack:worker`, medium: does one scoped task, such as a change with its tests.
-- `fstack:verifier`, medium: checks finished work against criteria, and changes nothing.
+- `fstack:verifier`, medium: checks finished work against criteria, and changes nothing in the work. To see a test go red, it breaks the code in a throwaway worktree.
 - `fstack:researcher`, xhigh: answers one open question from many sources, and writes only its findings file.
 
 Install it alone with:

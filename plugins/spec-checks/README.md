@@ -5,7 +5,9 @@ for the specs, the open changes and the project's Markdown files. It has four pa
 
 - The `practice` skill: how a change is proposed, applied and archived, how a
   spec is written, how each scenario maps to a test, and how a sweep finds
-  specs that disagree. Each step's reference loads only at that step.
+  specs that disagree. In apply, each test goes red before its code is
+  built, and a verifier breaks the code to see the tests go red again. Each
+  step's reference loads only at that step.
 - The `spec-checks` CLI, on the Bash PATH while the plugin is on.
 - A hook that runs `spec-checks validate` and `spec-checks dropped` after a
   tool call that touches `openspec/specs`. On a failure, Claude gets the

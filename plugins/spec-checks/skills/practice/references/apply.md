@@ -1,6 +1,6 @@
 # Apply a change
 
-Apply builds what the gate approved. A change can ship with every task ticked and the suite green, and still leave a SHALL sentence untrue. These rules close the two ways that happens: a correction that reaches only one task, and a verification that checks the wrong thing.
+Apply builds what the gate approved. A change can ship with every task ticked and the suite green, and still leave a SHALL sentence untrue. These rules close three ways that happens: a correction that reaches only one task, a verification that checks the wrong thing, and a test that cannot go red.
 
 Run the `openspec-apply-change` skill. Follow these rules as you work through tasks.md.
 
@@ -13,6 +13,16 @@ Write each verification against the spec scenario that the task exists to satisf
 Example from a bike repair booking app. The scenario says *"the booked mechanic SHALL be stored on the booking"*. The clause "a second lookup of the booking makes no request to the roster" checks caching. A design that caches the mechanic in another table passes it, and the booking still holds no mechanic. The clause "the booking's mechanic field holds the booked mechanic" checks the scenario.
 
 No check compares a verification with its scenario. That one is your judgement.
+
+## See each test go red first
+
+A test goes **red** when it runs and fails. A test that never went red may check nothing, and a test written after its code tends to describe the code, not the scenario. So build each scenario that gets a test in the coverage map in this order:
+
+1. Write its test, or change the test that its entry names. Run it.
+2. See the test go red on the assertion that checks the scenario's THEN. For new code, first add the function, the route or the page with a body that does nothing, so the test runs as far as that assertion. A red on a missing module, a missing export or a compile error says nothing about the scenario.
+3. Build the code until the test passes.
+
+When the test passes at step 2, it checks something other than the scenario, or the behavior exists already. Find out which before you build. A scenario that gets a `none` entry has no test to go red.
 
 ## A changed design decision is a stop
 
@@ -47,3 +57,20 @@ Walk the change's delta specs. For each scenario, name the task that verifies it
 Each scenario also needs a test or a reason in the coverage map. See [scenario-coverage.md](scenario-coverage.md).
 
 Done when every task is ticked, every scenario of the delta specs names its task, and every scenario has an entry in the coverage map.
+
+## The verifier sees the tests go red
+
+Your own red step has no witness. A verifier that did not write the tests breaks the code and sees them go red. The session that gives the work to a verifier, such as the `fstack:verifier` agent, commits the work first and gives the verifier:
+
+- **The criteria**: each scenario of the change's delta specs, with its steps as the spec writes them, and each acceptance criterion of the task that carries the change. After the archive, the delta specs are in the change's folder under `openspec/changes/archive/`.
+- **The break list**: each scenario that the change adds or changes and that has a test entry in the coverage map, with that test. A scenario counts as added or changed when the main spec at the base has no scenario of that name under that requirement, or gives it other steps. A scenario that a MODIFIED requirement only repeats stays off the list.
+
+When a code review runs beside the verifier, give it the branch as its target, because the commit leaves no diff in the tree.
+
+For each scenario on the break list, the verifier changes the code in a throwaway worktree, so that the scenario no longer holds for the input its test uses. The test must go red on its assertion. A test that stays green does not check its scenario, and its criterion fails. Fix the test, so that it goes red on the break and passes on the code.
+
+An agent that another session started gives no work to a verifier. It names the change in its report, and the session that started it gives the verifier the criteria and the break list.
+
+A session that archives and merges the change itself gives the verifier the work once, after the archive.
+
+Done when the verifier saw each test on the break list go red. For an agent that another session started, done when its report names the change.
