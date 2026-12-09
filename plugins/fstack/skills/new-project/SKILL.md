@@ -180,7 +180,7 @@ Tell the owner the next step: the first task, which sets up the stack. File it o
 - adds its lint, format and compiler configs, which pass as the repo's first configs, and a line for each other config of the stack in `scripts/verify/protected-configs.txt`;
 - fills in CONFIG in `scripts/verify.mjs` and the layout in `scripts/verify/affected.mjs`, with TESTS_RUN_FROM set to where the test runner runs and PROJECTS set when the test projects have no `package.json` of their own, and changes the sample tests in `scripts/verify/affected.test.mjs` and the end-to-end test in `scripts/verify/record.test.mjs` to match, keeping the `fstack template` line of each of these four files, as the affected-tests skill says;
 - adds the test runners to `coverage.adapters` in `openspec/checks.json`;
-- lists the new commands in `AGENTS.md`.
+- lists the new commands in `AGENTS.md`, and puts the command that runs one test alone, one for each test runner, in place of `<one-test command>` there.
 
 `scripts/verify.mjs` and `scripts/verify/protected-configs.txt` are protected configs, so the change needs two approvals of the owner, one for each file: verify prints each line, and after the owner says yes, the session that talks with the owner adds them to `scripts/verify/config-approvals.txt`.
 

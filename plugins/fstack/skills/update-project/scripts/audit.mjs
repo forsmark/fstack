@@ -38,6 +38,7 @@ const AGENT_RULES = [
   { id: 'rule-spec-checks', what: 'the spec checks run as a command', test: /spec-checks verify/ },
   { id: 'rule-issues', what: 'issues go through backlog:practice', test: /backlog:practice/ },
   { id: 'rule-affected', what: 'the affected list and the affected verify', test: /--affected --list/ },
+  // rule-one-test is read with oneTestCommand in agentFilesPart.
   { id: 'rule-worktrees', what: 'worktrees go in .claude/worktrees/', test: /\.claude\/worktrees/ },
   // rule-merges is read with namesMerges in agentFilesPart.
   { id: 'rule-config-approvals', what: 'only the session that talks with the owner approves a protected config change', test: /config-approvals/ },
@@ -171,6 +172,46 @@ function namesMerges(text) {
   return holds(rule, LOCAL_MERGE) || holds(rule, PR_MERGE);
 }
 
+/** The placeholder in the AGENTS.md template for the command that runs one test alone. */
+export const ONE_TEST_PLACEHOLDER = '<one-test command>';
+/** The words that say a command runs one test alone, as "runs one test alone" or "Run one end to end test alone". */
+const ONE_TEST_WORDS = /\bruns? one (?:[\w-]+ ){0,3}test alone\b/i;
+/** A list item with those words, bulleted or numbered. A paragraph does not count, so a sentence about the rule is not the rule. */
+const ONE_TEST_ITEM = new RegExp(String.raw`^[ \t]*(?:[-*]|\d+\.)[ \t].*${ONE_TEST_WORDS.source}`, 'gim');
+
+/**
+ * How the agent text names the command that runs one test alone. `named` when a
+ * list item names a command in backticks before the words. `placeholder` when
+ * such items name only the template's placeholder. null when no item says it.
+ */
+export function oneTestCommand(text) {
+  let placeholder = false;
+  for (const item of text.match(ONE_TEST_ITEM) ?? []) {
+    const before = item.slice(0, ONE_TEST_WORDS.exec(item).index);
+    for (const [, command] of before.matchAll(/`([^`\n]+)`/g)) {
+      if (command === ONE_TEST_PLACEHOLDER) placeholder = true;
+      else return 'named';
+    }
+  }
+  return placeholder ? 'placeholder' : null;
+}
+
+/** Whether the repo has a test runner: an adapter in openspec/checks.json, or a test script in package.json. */
+export function hasTestRunner(repo) {
+  const json = (file) => {
+    try {
+      const value = JSON.parse(read(join(repo, file)) ?? '{}');
+      return value !== null && typeof value === 'object' ? value : {};
+    } catch {
+      return {};
+    }
+  };
+  const adapters = json('openspec/checks.json').coverage?.adapters;
+  if (Array.isArray(adapters) && adapters.length > 0) return true;
+  const script = json('package.json').scripts?.test;
+  return typeof script === 'string' && !/no test specified/.test(script);
+}
+
 /** The base ref that fits each merge style. Local merges land on main before origin/main has them. */
 const BASE_OF = { local: 'main', pr: 'origin/main' };
 
@@ -232,7 +273,13 @@ function agentFilesPart(repo) {
   for (const rule of AGENT_RULES) {
     checks.push(rule.test.test(text) ? check(rule.id, 'ok', `rule: ${rule.what}`) : check(rule.id, 'missing', `rule: ${rule.what}`));
   }
-  checks.push(namesMerges(text) ? check('rule-merges', 'ok', 'rule: how branches merge, locally or through pull requests') : check('rule-merges', 'missing', 'rule: how branches merge, locally or through pull requests'));
+  const oneTest = oneTestCommand(text);
+  const oneTestRule = 'rule: the command that runs one test alone';
+  if (oneTest === 'named') checks.push(check('rule-one-test', 'ok', oneTestRule));
+  else if (oneTest == null) checks.push(check('rule-one-test', 'missing', oneTestRule));
+  else if (hasTestRunner(repo)) checks.push(check('rule-one-test', 'missing', `${oneTestRule}. The agent files still hold ${ONE_TEST_PLACEHOLDER}, and the repo has a test runner.`));
+  else checks.push(check('rule-one-test', 'ok', `${oneTestRule}. ${ONE_TEST_PLACEHOLDER} waits for the change that adds a test runner.`));
+  checks.push(namesMerges(text) ? check('rule-merges', 'ok','rule: how branches merge, locally or through pull requests') : check('rule-merges', 'missing', 'rule: how branches merge, locally or through pull requests'));
   const words = new RegExp(glossary.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   checks.push(words.test(text) ? check('rule-words', 'ok', `rule: the words in ${glossary} are binding`) : check('rule-words', 'missing', `rule: the words in ${glossary} are binding`));
   return checks;
