@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { after, test } from 'node:test';
-import { AFFECTED_TEMPLATES, NEW_PROJECT_TEMPLATES, audit, compareVersions, definitionOfDone, fingerprint, fingerprintIn, format, mergeStyle, moduleNames, pluginEnabled, testTitles, withoutComments, withoutFormatting } from './audit.mjs';
+import { AFFECTED_TEMPLATES, NEW_PROJECT_TEMPLATES, audit, compareVersions, definitionOfDone, fingerprint, fingerprintIn, format, hasTestRunner, mergeStyle, moduleNames, oneTestCommand, pluginEnabled, testTitles, withoutComments, withoutFormatting } from './audit.mjs';
 
 const scratch = mkdtempSync(join(tmpdir(), 'update-project-'));
 after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -272,6 +272,55 @@ test('AGENTS.md without the check before a merge misses that rule', () => {
   const dir = fullRepo();
   edit(dir, 'AGENTS.md', (text) => text.replace(/^.*protected-configs\.mjs --branch.*\n/m, ''));
   assert.equal(states(audit(dir, env()), 'agent-files')['rule-config-merge'], 'missing');
+});
+
+test('AGENTS.md without the command for one test misses that rule', () => {
+  const dir = fullRepo();
+  assert.equal(states(audit(dir, env()), 'agent-files')['rule-one-test'], 'ok');
+  edit(dir, 'AGENTS.md', (text) => text.replace(/^.*runs one test alone.*\n/m, ''));
+  assert.equal(states(audit(dir, env()), 'agent-files')['rule-one-test'], 'missing');
+});
+
+test('oneTestCommand reads a list item that names a command before the words', () => {
+  assert.equal(oneTestCommand("- `pnpm vitest run <file> -t '<name>'` runs one test alone."), 'named');
+  assert.equal(oneTestCommand('- `pnpm vitest run <file>` and `pnpm playwright test <file>` run one test alone.'), 'named');
+  assert.equal(oneTestCommand('* `node --test --test-name-pattern <name> <file>` runs one unit test alone.'), 'named');
+  assert.equal(oneTestCommand('1. `pnpm playwright test <file> -g <title>` Runs one end to end test alone.'), 'named');
+  assert.equal(oneTestCommand('- `<one-test command>` runs one test alone. The red step of `spec-checks:practice` uses it.'), 'placeholder');
+  assert.equal(oneTestCommand('- The test runner runs one test alone.'), null);
+  assert.equal(oneTestCommand('- Run it. `x` is a word.\n- It runs one test alone.'), null);
+  assert.equal(oneTestCommand('It adds `scripts/verify.mjs`, and the command that runs one test alone.'), null);
+  assert.equal(oneTestCommand(''), null);
+});
+
+test('the placeholder for one test is a gap only once the repo has a test runner', () => {
+  const placeholder = () => {
+    const dir = fullRepo();
+    return [dir, () => states(audit(dir, env()), 'agent-files')['rule-one-test']];
+  };
+
+  const [adapters, adaptersState] = placeholder();
+  write(adapters, 'openspec/checks.json', JSON.stringify({ baseRefs: ['main'], baselines: { coverage: 'e2e/coverage/not-yet.txt' }, coverage: { adapters: [{ kind: 'vitest', roots: ['src'] }] } }));
+  assert.equal(adaptersState(), 'missing');
+  edit(adapters, 'AGENTS.md', (text) => text.replace('`<one-test command>`', "`pnpm vitest run <file> -t '<name>'`"));
+  assert.equal(adaptersState(), 'ok');
+
+  const [script, scriptState] = placeholder();
+  write(script, 'package.json', JSON.stringify({ scripts: { test: 'vitest run' } }));
+  assert.equal(scriptState(), 'missing');
+
+  const [npmDefault, npmDefaultState] = placeholder();
+  write(npmDefault, 'package.json', JSON.stringify({ scripts: { test: 'echo "Error: no test specified" && exit 1' } }));
+  assert.equal(npmDefaultState(), 'ok');
+});
+
+test('hasTestRunner reads a JSON file that holds no object as no runner', () => {
+  const dir = fullRepo();
+  write(dir, 'package.json', 'null');
+  write(dir, 'openspec/checks.json', 'null');
+  assert.equal(hasTestRunner(dir), false);
+  write(dir, 'package.json', '{ broken');
+  assert.equal(hasTestRunner(dir), false);
 });
 
 test('the default list protects the configs of a pnpm and turbo repo, and the guard', async () => {

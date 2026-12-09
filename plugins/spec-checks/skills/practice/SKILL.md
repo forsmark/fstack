@@ -52,6 +52,7 @@ The project states these in its AGENTS.md or its `openspec/config.yaml`. Look th
 - how changes are released or batched,
 - who owns a value such as a retention period,
 - the exact limits the project sets,
-- whether a user flow needs an end-to-end test.
+- whether a user flow needs an end-to-end test,
+- the command that runs one test alone, for each test runner.
 
 The checks and the baselines are in `openspec/checks.json`. Run `spec-checks <command>` from the project root.
