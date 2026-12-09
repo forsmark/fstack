@@ -18,7 +18,7 @@ It works with the four agents of the fstack plugin:
 | --- | --- | --- | --- |
 | `fstack:reader` | Haiku 5.5 | low | Reads and reports, with paths and lines. Changes nothing. |
 | `fstack:worker` | Opus | medium | Does one scoped task, such as a change with its tests. |
-| `fstack:verifier` | Opus | medium | Checks finished work against criteria, and judges findings. Changes nothing. |
+| `fstack:verifier` | Opus | medium | Checks finished work against criteria, and judges findings. Changes nothing in the work. |
 | `fstack:researcher` | Opus | xhigh | Answers one open question from many sources, and weighs them. Writes only its findings file. |
 
 Each agent has its own tools and prompt.

@@ -6,7 +6,7 @@ The proposal gate is the commit at which the reviewer approved the proposal. Eve
 
 ### 1. Write the proposal
 
-Run the `openspec-propose` skill on the issue's branch. Write the delta specs as [writing-specs.md](writing-specs.md) says.
+Run the `openspec-propose` skill on the issue's branch. Write the delta specs as [writing-specs.md](writing-specs.md) says. In tasks.md, for each scenario that gets a test in the coverage map, put the task that writes its test before the task that builds its code. Then the test can go red before the code exists.
 
 Done when proposal.md, the delta specs and tasks.md exist for the change.
 

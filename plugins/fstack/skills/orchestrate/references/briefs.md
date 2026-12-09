@@ -78,9 +78,11 @@ Criteria:
 2. <a criterion, in the words of the task or the spec>
 Read: <the task file or the spec, by path>
 Full check: <the command that runs every check, such as the full verify in AGENTS.md>
+Break list: <each behavior whose test must go red when the behavior is broken, with the test> | none
 Report: gaps that affect correctness. Skip style and preference.
 ```
 
+- A break list shows that a test can fail. Commit the work before you give one, because the verifier breaks the code in a worktree of that commit. For an OpenSpec change, the `spec-checks:practice` skill names the criteria and the break list in its apply step.
 - Give the verifier no conclusion of yours, and no account of how the work was built. A verifier that gets a hypothesis tends to confirm it.
 - Put the objective first. Verifiers often check only shallow things, such as whether the code compiles. A check of the objective catches more failures.
 - Keep the line that skips style. A reviewer that is asked to find problems always finds some, and fixing every one adds code that nothing needs.

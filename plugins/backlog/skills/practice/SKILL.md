@@ -118,7 +118,7 @@ When the base moves on while a task runs, such as when another task merges a cha
 
 The board shows a task Done as soon as its branch commits Done, before the merge. A task is in when the base's own copy shows it Done. That test also holds after a squash merge, which git does not count as merged.
 
-By default, the orchestrator reviews the task branch and merges it locally, in the main checkout: `git merge --no-ff task-12`. A project merges through pull requests only for a reason, such as a CI pipeline that must pass before the merge. Then the task branch merges through its pull request, after the owner's review.
+By default, the orchestrator reviews the task branch and merges it locally, in the main checkout: `git merge --no-ff task-12`. When the task carries an OpenSpec change, the verifier of that review gets the criteria and the break list that the `spec-checks:practice` skill names in its apply step. A project merges through pull requests only for a reason, such as a CI pipeline that must pass before the merge. Then the task branch merges through its pull request, after the owner's review.
 
 The orchestrator releases each claim in the main checkout:
 
