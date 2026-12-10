@@ -147,8 +147,9 @@ Then run `git status --short --ignored`. A tracked file must not turn up as igno
 
 #### design-loop
 
-- **The owner opts in, and the repo has no section.** Add the text of `${CLAUDE_PLUGIN_ROOT}/skills/new-project/templates/design-loop.md` to `AGENTS.md`, with the owner's address in place of `{{OPENPENCIL_MCP}}`. Put it after the section on OpenSpec when the repo has one. When the repo's rule on wireframes differs from the template's, such as other changes that carry them, write the repo's rule.
+- **The owner opts in, and the repo has no section.** Add the text of `${CLAUDE_PLUGIN_ROOT}/skills/new-project/templates/design-loop.md` to `AGENTS.md`, with the owner's address in place of `{{OPENPENCIL_MCP}}`, and the id of the project's document in place of `{{OPENPENCIL_DOCUMENT}}`, as the next item says. Put it after the section on OpenSpec when the repo has one. When the repo's rule on wireframes differs from the template's, such as other changes that carry them, write the repo's rule.
 - **A `missing` line that starts with `rule:`.** The repo has the section, and it lacks that rule. Add the missing words to the section, from the template. For `design-server`, ask the owner for the address: a section that still holds `{{OPENPENCIL_MCP}}` has none.
+- **A missing `design-document` line.** The section names no document. Call `mcp__openpencil__list_documents`. When it shows a document named after the project, ask the owner whether that is the one. Otherwise make one with `mcp__openpencil__create_document` and the project's name. Add the line on the document from the template, with the id. When the session has no `openpencil` tools, leave the line `missing` and tell the owner: the skill `fstack:design-loop` says how to connect.
 - The audit reads only the section. It does not check that the server answers or that Claude Code has the MCP server `openpencil`. The skill `fstack:design-loop` says how a session connects.
 
 ### 5. Check

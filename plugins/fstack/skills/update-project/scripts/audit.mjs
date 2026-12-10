@@ -741,6 +741,7 @@ function designLoopPart(repo) {
     check('design-loop', 'ok', 'the agent files have the section "Design loop"'),
     rule('design-skill', /fstack:design-loop/.test(section), 'the section names the skill fstack:design-loop'),
     rule('design-server', /https?:\/\/[^\s`<>{}]+\/mcp(?![\w/-])/.test(section), "the section names the OpenPencil server's MCP address, which ends in /mcp"),
+    rule('design-document', /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i.test(section), "the section names the id of the project's document on the server"),
     rule('design-changes', /\bcarr(?:y|ies)\b[^.\n]*\bwireframes?\b/i.test(section), 'the section says which changes carry wireframes'),
     rule('design-gate', /openspec\/changes\/[^\s`]*wireframes/.test(section), "the section says the accepted wireframes go in the change's folder"),
   ];

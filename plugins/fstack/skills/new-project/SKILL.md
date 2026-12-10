@@ -94,7 +94,7 @@ Copy `AGENTS.md`, `CLAUDE.md` and `GLOSSARY.md` from `${CLAUDE_SKILL_DIR}/templa
 
 When the owner gave domain words, add each one to `GLOSSARY.md` as a line `**Term**:` and its definition on the next line. Leave the rest of the file as it is.
 
-When the owner said yes to the design loop, add the text of `${CLAUDE_SKILL_DIR}/templates/design-loop.md` to `AGENTS.md`, before the section "Characters in code". Replace `{{OPENPENCIL_MCP}}` with the owner's address. Without a yes, add nothing: a project opts in later with `update-project`.
+When the owner said yes to the design loop, add the text of `${CLAUDE_SKILL_DIR}/templates/design-loop.md` to `AGENTS.md`, before the section "Characters in code". Replace `{{OPENPENCIL_MCP}}` with the owner's address. Then make the project's document: call `mcp__openpencil__create_document` with the project's name, and put the `id` of the result in place of `{{OPENPENCIL_DOCUMENT}}`. It needs no open browser. When the session has no `openpencil` tools, or the call fails, take the line on the document out, and tell the owner: the skill `fstack:design-loop` makes the document at the first drawing and adds the line. Without a yes, add nothing: a project opts in later with `update-project`.
 
 ### 6. Set up Backlog.md
 
