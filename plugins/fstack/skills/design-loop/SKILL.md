@@ -7,12 +7,12 @@ description: Draw and revise wireframes with the owner in OpenPencil through MCP
 
 The design loop is how a session and the owner agree on how a page looks before anyone builds it. You draw a wireframe in OpenPencil, a design editor that runs in the owner's browser. The owner pins comments on it. You read each comment, apply it, and answer in its thread. The loop ends when the owner accepts the wireframe.
 
-This skill applies in a project that opted in. Its `AGENTS.md` then has a section "Design loop" that names the address of the OpenPencil server, and says which changes carry wireframes. Without that section, ask the owner before you draw.
+This skill applies in a project that opted in. Its `AGENTS.md` then has a section "Design loop" that names the address of the OpenPencil server and the id of the project's document, and says which changes carry wireframes. Without that section, ask the owner before you draw.
 
 ## Terms
 
 - The **server** is the project's OpenPencil Cloud server. Its MCP address ends in `/mcp`.
-- A **document** is one design file on the server. A project has one document, named after the project.
+- A **document** is one design file on the server. A project has one document. The section "Design loop" names its id.
 - A **frame** is one top-level layer on a page of the document: one page of the app at one width.
 - A **wireframe** is a frame that shows a page as a change will make it.
 
@@ -34,10 +34,11 @@ Done when `list_documents` answers.
 
 The design tools run in the owner's browser. They work only on a document that a browser has open.
 
-1. Call `list_documents`. Use the document named after the project, or call `create_document` with the project's name when none exists. `create_document` needs no open browser.
-2. When a tool answers that no editor has the document open, give the owner the document's link from `list_documents`, and wait.
-3. Keep one page of the document for each change, named after the change. Make it with `create_page` when `list_pages` does not show it. Pass its id as `page_id` when you draw, read or export for that change: without `page_id`, a tool works on the page the editor shows. A call with `page_id` also moves the owner's editor to that page, a read too. So name the page of the change you work on, and tell the owner before you read from another page.
-4. Keep the frames of the app as it is today on a page named `Current`. Change a frame there only after its change is archived.
+1. Take the document's id from the section "Design loop" of `AGENTS.md`. A document can get another name in the editor, and its id stays. When `list_documents` does not show that id, stop and ask the owner: never make a second document for a project that names one.
+2. When the section names no id, call `list_documents`. When it shows a document named after the project, ask the owner whether that is the one. Otherwise call `create_document` with the project's name, which needs no open browser. Then add the line on the document to the section, as `plugins/fstack/skills/new-project/templates/design-loop.md` of fstack words it: "The project's document on that server has the id `<id>`. Draw only in that document." Commit it as the project's `AGENTS.md` says.
+3. When a tool answers that no editor has the document open, give the owner the document's link from `list_documents`, and wait.
+4. Keep one page of the document for each change, named after the change. Make it with `create_page` when `list_pages` does not show it. Pass its id as `page_id` when you draw, read or export for that change: without `page_id`, a tool works on the page the editor shows. A call with `page_id` also moves the owner's editor to that page, a read too. So name the page of the change you work on, and tell the owner before you read from another page.
+5. Keep the frames of the app as it is today on a page named `Current`. Change a frame there only after its change is archived.
 
 ## One server, many projects
 
@@ -45,7 +46,7 @@ One server holds the documents of every project of the owner. A trial on 2026-12
 
 - Each document has its own pages, variables and comments. A variable collection named `Theme` in one document does not change the `Theme` of another.
 - Every call names its `document_id`, so two sessions of two projects can draw at the same time. Each document needs its own open browser tab.
-- The sign-in is for the owner's account, not for a project. `list_documents` shows the documents of every project, and nothing stops a call on another project's document. Work only on the document named after your project. Never change or delete another one.
+- The sign-in is for the owner's account, not for a project. `list_documents` shows the documents of every project, and nothing stops a call on another project's document. Work only on the document that your project's `AGENTS.md` names. Never change or delete another one.
 - The JSX of `get_jsx` holds its variables as a `defineVars` line. So it draws the same in another document, and makes the variables there.
 - A session reaches the workspaces that `list_workspaces` shows. A document in another workspace does not show in `list_documents`. When the owner names a document you cannot find, ask which workspace holds it.
 

@@ -675,10 +675,11 @@ test('a repo without the section "Design loop" has no gap, and the audit says a 
 
 test('the design-loop template, with the address filled in, has no gap', () => {
   const dir = fullRepo();
-  const section = readFileSync(join(NEW_PROJECT_TEMPLATES, 'design-loop.md'), 'utf8').replace('{{OPENPENCIL_MCP}}', 'https://design.example.ts.net/mcp');
+  const section = readFileSync(join(NEW_PROJECT_TEMPLATES, 'design-loop.md'), 'utf8').replace('{{OPENPENCIL_MCP}}', 'https://design.example.ts.net/mcp').replace('{{OPENPENCIL_DOCUMENT}}', '0a1b2c3d-0000-4000-8000-0123456789ab');
+  assert.doesNotMatch(section, /\{\{/);
   edit(dir, 'AGENTS.md', (text) => text.replace('## Characters in code', `${section}\n## Characters in code`));
   const loop = states(audit(dir, env()), 'design-loop');
-  assert.deepEqual(loop, { 'design-loop': 'ok', 'design-skill': 'ok', 'design-server': 'ok', 'design-changes': 'ok', 'design-gate': 'ok' });
+  assert.deepEqual(loop, { 'design-loop': 'ok', 'design-skill': 'ok', 'design-server': 'ok', 'design-document': 'ok', 'design-changes': 'ok', 'design-gate': 'ok' });
 });
 
 test('a repo that opted in shows each rule its section lacks', () => {
@@ -686,7 +687,7 @@ test('a repo that opted in shows each rule its section lacks', () => {
   // The address is still the placeholder, and the skill is named only outside the section.
   edit(dir, 'AGENTS.md', (text) => `${text}\n## Design loop\n\nThe server is at \`{{OPENPENCIL_MCP}}\`. We draw wireframes first.\n\n## Other\n\nLoad fstack:design-loop. See https://design.example.ts.net/mcp.\n`);
   const result = audit(dir, env());
-  assert.deepEqual(states(result, 'design-loop'), { 'design-loop': 'ok', 'design-skill': 'missing', 'design-server': 'missing', 'design-changes': 'missing', 'design-gate': 'missing' });
+  assert.deepEqual(states(result, 'design-loop'), { 'design-loop': 'ok', 'design-skill': 'missing', 'design-server': 'missing', 'design-document': 'missing', 'design-changes': 'missing', 'design-gate': 'missing' });
   assert.match(format(result), /Parts with gaps: design-loop/);
 });
 
@@ -710,4 +711,13 @@ test('the server rule wants an address, not the words /mcp or a longer path', ()
 test('a fenced block neither opts a repo in nor ends the section', () => {
   assert.equal(designLoopSection('# A\n\n```md\n## Design loop\n```\n'), null);
   assert.equal(designLoopSection('## Design loop\n\n```bash\n# a comment\n```\n\nlast\n'), '\n\n\n\nlast\n');
+});
+
+test('the document rule wants an id, and the placeholder is none', () => {
+  const dir = fullRepo();
+  const section = readFileSync(join(NEW_PROJECT_TEMPLATES, 'design-loop.md'), 'utf8').replace('{{OPENPENCIL_MCP}}', 'https://design.example.ts.net/mcp');
+  edit(dir, 'AGENTS.md', (text) => `${text}\n${section}`);
+  const loop = states(audit(dir, env()), 'design-loop');
+  assert.equal(loop['design-document'], 'missing');
+  assert.equal(loop['design-server'], 'ok');
 });

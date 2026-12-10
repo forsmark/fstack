@@ -11,7 +11,8 @@ You can also start it as `/fstack:design-loop`.
 A project opts in. [new-project](../new-project/README.md) asks about it, and
 [update-project](../update-project/README.md) audits it only in a repo that
 opted in. The section "Design loop" of the project's `AGENTS.md` names the
-OpenPencil server and says which changes carry wireframes.
+OpenPencil server and the project's document on it, and says which changes
+carry wireframes. One server holds the documents of all your projects.
 
 The skill covers:
 
