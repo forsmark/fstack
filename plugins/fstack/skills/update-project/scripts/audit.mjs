@@ -722,7 +722,9 @@ function backlogPart(repo) {
 }
 
 /** The section of the agent files under the heading "Design loop", or null. A project opts in with it. */
-export function designLoopSection(text) {
+export function designLoopSection(all) {
+  // A fenced block can hold a line that starts with #, such as a shell comment.
+  const text = all.replace(/^[ \t]*(```|~~~)[^\n]*\n[\s\S]*?^[ \t]*\1[ \t]*$/gm, '');
   const start = /^(#+)[ \t]+Design loop[ \t]*$/im.exec(text);
   if (!start) return null;
   const rest = text.slice(start.index + start[0].length);

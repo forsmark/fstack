@@ -30,8 +30,10 @@ The skill covers:
 - The server added to Claude Code as the MCP server `openpencil`:
 
   ```
-  claude mcp add --transport http openpencil <address>/mcp
+  claude mcp add --transport http openpencil <address>
   ```
+
+  The address is the server's MCP address, which ends in `/mcp`.
 
 - A browser with the document open while the session draws.
 

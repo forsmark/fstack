@@ -36,24 +36,25 @@ The design tools run in the owner's browser. They work only on a document that a
 
 1. Call `list_documents`. Use the project's document, or call `create_document` with the project's name when none exists.
 2. When a tool answers that no editor has the document open, give the owner the document's link from `list_documents`, and wait.
-3. Keep one page of the document for each change, named after the change. Keep the frames of the app as it is today on a page named `Current`.
+3. Keep one page of the document for each change, named after the change. Make it with `create_page` when `list_pages` does not show it. Pass its id as `page_id` to each tool you call for that change: without `page_id`, a tool works on the page the editor shows.
+4. Keep the frames of the app as it is today on a page named `Current`. Change a frame there only after its change is archived.
 
 ## Draw
 
 1. Call `get_authoring_reference` before the first `render` of a session. It holds the JSX that `render` accepts.
 2. Take the look from the code, never from memory:
-   - Define the project's design tokens as variables, with `defineVars` and the names and values of the code's stylesheet. Bind each colour and size to a variable.
+   - Define the project's design tokens as variables, with `defineVars` and the names and values of the code's stylesheet. Bind each color and size to a variable.
    - Use the fonts the code names. `list_available_fonts` says whether the server can draw one.
    - Take a logo or an icon from its file in the code, such as an SVG. Draw no stand-in for an asset that exists.
    - Write the text that the app shows, with the project's glossary terms.
 3. Draw one frame for each width the project names in `AGENTS.md`. When it names none, draw a phone frame at 390 px wide first.
 4. Name the frame after the page and the width, such as `Home, phone`. Name each layer inside for its role, such as `Header` or `Concert card`. The owner reads these names in the layers panel, and a comment names the frame.
-5. For a change to a page that has a frame on `Current`, copy that frame with `clone_nodes` and change the copy. Then the owner sees the change against the page as it is.
+5. For a change to a page that has a frame on `Current`, start from that frame. `clone_nodes` puts the copy beside the original, on `Current`. Move the copy to the change's page with `reparent_node`, then change it there. The frame on `Current` stays as it is, so the owner sees the change against the page as it is.
 6. Lay content out with `flex` and `gap`. Set `x` and `y` only on a frame and on an overlay.
 
 ## Check your own drawing
 
-After each `render`, call `export_image` on the frame and look at the picture. Fix text that overflows, parts that overlap and a colour with poor contrast before the owner sees them. Then call `zoom_to_fit` on the frame, so the owner's view moves to it.
+After each `render`, call `export_image` on the frame and look at the picture. Fix text that overflows, parts that overlap and a color with poor contrast before the owner sees them. Then call `zoom_to_fit` on the frame, so the owner's view moves to it.
 
 Tell the owner the frame's name, what it shows, and what differs from the real page.
 
@@ -62,7 +63,7 @@ Tell the owner the frame's name, what it shows, and what differs from the real p
 When the owner says they commented:
 
 1. Call `list_comments`. Each thread has its text, its author, the frame it is pinned to and a position inside that frame.
-2. A thread names the frame, not the layer under the pin. Find the layer from the position, with `get_page_tree` or `get_jsx` on the frame.
+2. Find the layer the comment is about. A thread names the layer it is pinned to. In a trial that layer was the frame, also when the pin was on a child. When the thread names the frame, find the child from the position, with `get_page_tree` or `get_jsx` on the frame.
 3. Apply the change. To edit a layer in place, read it with `get_jsx` and `render` the changed JSX with `replace_id`.
 4. Check the drawing again, as above.
 5. Answer with `reply_to_comment` and the author `Claude`: say what you changed, and what still differs from the request.
@@ -78,7 +79,7 @@ A wireframe is accepted when the owner says so. For a change that goes through O
 
 1. Make the folder `openspec/changes/<change>/wireframes/`.
 2. For each accepted frame, call `export_image` with `scale: 2` and `maxEdge: 4096`. Without `maxEdge` the picture is at most 1280 px on its long side. Claude Code saves the picture and names the file in the result, on a line that starts with `[Image: source:`. Copy that file to `wireframes/<frame>.png`, with the frame's name in lower case and hyphens, such as `home-phone.png`. When the result names no file, tell the owner, and ask them to export the frame from the editor.
-3. For each frame, save the text of `get_jsx` as `wireframes/<frame>.jsx`. It holds the exact sizes and colours, and `render` draws the frame again from it. When `get_jsx` leaves deep layers out, say so in the first line of the file.
+3. For each frame, save the text of `get_jsx` as `wireframes/<frame>.jsx`. It holds the exact sizes and colors, and `render` draws the frame again from it. `get_jsx` outlines a frame of more than 12000 characters: it writes the deep layers as `keepChildren` with a comment that names their id. Read each such layer with `get_jsx` too, and put its JSX in place of the outline, so the file is whole. When you cannot, say in the first line of the file that it does not draw the frame again.
 4. Add a section `## Wireframes` to `proposal.md`. It names the document's link, and for each frame its file and one line on what it shows.
 5. Commit the folder with the proposal, in the commit that carries the `Spec-Gate` trailer. The `spec-checks:practice` skill says how that commit is made.
 

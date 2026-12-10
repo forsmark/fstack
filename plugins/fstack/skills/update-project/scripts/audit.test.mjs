@@ -695,3 +695,19 @@ test('the design-loop section ends at the next heading of its level or above', (
   assert.equal(designLoopSection('## Design loop\n\none\n\n### Widths\n\ntwo\n\n## Next\n\nthree\n'), '\n\none\n\n### Widths\n\ntwo\n\n');
   assert.equal(designLoopSection('### design loop\nlast\n'), '\nlast\n');
 });
+
+test('the server rule wants an address, not the words /mcp or a longer path', () => {
+  const server = (line) => {
+    const dir = fullRepo();
+    edit(dir, 'AGENTS.md', (text) => `${text}\n## Design loop\n\n${line}\n`);
+    return states(audit(dir, env()), 'design-loop')['design-server'];
+  };
+  assert.equal(server('The address ends in `/mcp`.'), 'missing');
+  assert.equal(server('The address is `http://host/mcp-server`.'), 'missing');
+  assert.equal(server('The address is `https://design.example.ts.net/mcp`.'), 'ok');
+});
+
+test('a fenced block neither opts a repo in nor ends the section', () => {
+  assert.equal(designLoopSection('# A\n\n```md\n## Design loop\n```\n'), null);
+  assert.equal(designLoopSection('## Design loop\n\n```bash\n# a comment\n```\n\nlast\n'), '\n\n\n\nlast\n');
+});
