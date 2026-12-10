@@ -36,7 +36,7 @@ The design tools run in the owner's browser. They work only on a document that a
 
 1. Call `list_documents`. Use the project's document, or call `create_document` with the project's name when none exists.
 2. When a tool answers that no editor has the document open, give the owner the document's link from `list_documents`, and wait.
-3. Keep one page of the document for each change, named after the change. Make it with `create_page` when `list_pages` does not show it. Pass its id as `page_id` to each tool you call for that change: without `page_id`, a tool works on the page the editor shows.
+3. Keep one page of the document for each change, named after the change. Make it with `create_page` when `list_pages` does not show it. Pass its id as `page_id` when you draw, read or export for that change: without `page_id`, a tool works on the page the editor shows.
 4. Keep the frames of the app as it is today on a page named `Current`. Change a frame there only after its change is archived.
 
 ## Draw
@@ -49,12 +49,12 @@ The design tools run in the owner's browser. They work only on a document that a
    - Write the text that the app shows, with the project's glossary terms.
 3. Draw one frame for each width the project names in `AGENTS.md`. When it names none, draw a phone frame at 390 px wide first.
 4. Name the frame after the page and the width, such as `Home, phone`. Name each layer inside for its role, such as `Header` or `Concert card`. The owner reads these names in the layers panel, and a comment names the frame.
-5. For a change to a page that has a frame on `Current`, start from that frame. `clone_nodes` puts the copy beside the original, on `Current`. Move the copy to the change's page with `reparent_node`, then change it there. The frame on `Current` stays as it is, so the owner sees the change against the page as it is.
+5. For a change to a page that has a frame on `Current`, start from that frame. Read it with `get_jsx` and the `page_id` of `Current`. Then `render` that JSX on the change's page, and change the new frame there. The frame on `Current` stays as it is, so the owner sees the change against the page as it is.
 6. Lay content out with `flex` and `gap`. Set `x` and `y` only on a frame and on an overlay.
 
 ## Check your own drawing
 
-After each `render`, call `export_image` on the frame and look at the picture. Fix text that overflows, parts that overlap and a color with poor contrast before the owner sees them. Then call `zoom_to_fit` on the frame, so the owner's view moves to it.
+After each `render`, call `export_image` on the frame and look at the picture. Fix text that overflows, parts that overlap and a color with poor contrast before the owner sees them. Then show the owner the frame: `zoom_to_fit` works only on the page the editor shows, so call `switch_page` to the change's page first, then `zoom_to_fit` on the frame.
 
 Tell the owner the frame's name, what it shows, and what differs from the real page.
 
@@ -62,7 +62,7 @@ Tell the owner the frame's name, what it shows, and what differs from the real p
 
 When the owner says they commented:
 
-1. Call `list_comments`. Each thread has its text, its author, the frame it is pinned to and a position inside that frame.
+1. Call `list_comments`. Each thread has its text, its author, the layer it is pinned to and a position inside that layer.
 2. Find the layer the comment is about. A thread names the layer it is pinned to. In a trial that layer was the frame, also when the pin was on a child. When the thread names the frame, find the child from the position, with `get_page_tree` or `get_jsx` on the frame.
 3. Apply the change. To edit a layer in place, read it with `get_jsx` and `render` the changed JSX with `replace_id`.
 4. Check the drawing again, as above.
