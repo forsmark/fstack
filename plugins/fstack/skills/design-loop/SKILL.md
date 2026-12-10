@@ -34,10 +34,20 @@ Done when `list_documents` answers.
 
 The design tools run in the owner's browser. They work only on a document that a browser has open.
 
-1. Call `list_documents`. Use the project's document, or call `create_document` with the project's name when none exists.
+1. Call `list_documents`. Use the document named after the project, or call `create_document` with the project's name when none exists. `create_document` needs no open browser.
 2. When a tool answers that no editor has the document open, give the owner the document's link from `list_documents`, and wait.
-3. Keep one page of the document for each change, named after the change. Make it with `create_page` when `list_pages` does not show it. Pass its id as `page_id` when you draw, read or export for that change: without `page_id`, a tool works on the page the editor shows.
+3. Keep one page of the document for each change, named after the change. Make it with `create_page` when `list_pages` does not show it. Pass its id as `page_id` when you draw, read or export for that change: without `page_id`, a tool works on the page the editor shows. A call with `page_id` also moves the owner's editor to that page, a read too. So name the page of the change you work on, and tell the owner before you read from another page.
 4. Keep the frames of the app as it is today on a page named `Current`. Change a frame there only after its change is archived.
+
+## One server, many projects
+
+One server holds the documents of every project of the owner. A trial on 2026-12-10 with two documents showed:
+
+- Each document has its own pages, variables and comments. A variable collection named `Theme` in one document does not change the `Theme` of another.
+- Every call names its `document_id`, so two sessions of two projects can draw at the same time. Each document needs its own open browser tab.
+- The sign-in is for the owner's account, not for a project. `list_documents` shows the documents of every project, and nothing stops a call on another project's document. Work only on the document named after your project. Never change or delete another one.
+- The JSX of `get_jsx` holds its variables as a `defineVars` line. So it draws the same in another document, and makes the variables there.
+- A session reaches the workspaces that `list_workspaces` shows. A document in another workspace does not show in `list_documents`. When the owner names a document you cannot find, ask which workspace holds it.
 
 ## Draw
 
@@ -54,7 +64,7 @@ The design tools run in the owner's browser. They work only on a document that a
 
 ## Check your own drawing
 
-After each `render`, call `export_image` on the frame and look at the picture. Fix text that overflows, parts that overlap and a color with poor contrast before the owner sees them. Then show the owner the frame: `zoom_to_fit` works only on the page the editor shows, so call `switch_page` to the change's page first, then `zoom_to_fit` on the frame.
+After each `render`, call `export_image` on the frame and look at the picture. Fix text that overflows, parts that overlap and a color with poor contrast before the owner sees them. Then call `zoom_to_fit` on the frame with the change's `page_id`, so the owner's view moves to it.
 
 Tell the owner the frame's name, what it shows, and what differs from the real page.
 
@@ -91,6 +101,7 @@ When the change is archived, its wireframes stay in the archived folder. The cod
 
 ## Limits
 
+- The MCP server `openpencil` serves every project when the owner adds it at user scope, with `--scope user`. Added in one project, the other projects' sessions lack it.
 - The loop needs the owner's browser. With no tab open on the document, every design tool fails.
 - The editor works on a phone, but touch is slow. Expect the owner at a laptop or a desktop.
 - A wireframe shows a layout. It does not show behavior: a state that matters, such as an empty list or an error, gets a frame of its own, or a scenario in the delta specs.
