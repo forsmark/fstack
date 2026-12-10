@@ -8,6 +8,7 @@ The plugin that holds the fstack skills. Each skill runs as
 - [new-project](skills/new-project/README.md)
 - [update-project](skills/update-project/README.md)
 - [orchestrate](skills/orchestrate/README.md)
+- [design-loop](skills/design-loop/README.md)
 - [openspec-migrate](skills/openspec-migrate/README.md)
 
 It also holds four agents, which the orchestrate skill hands work to. The

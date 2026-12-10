@@ -721,6 +721,31 @@ function backlogPart(repo) {
   return checks;
 }
 
+/** The section of the agent files under the heading "Design loop", or null. A project opts in with it. */
+export function designLoopSection(all) {
+  // A fenced block can hold a line that starts with #, such as a shell comment.
+  const text = all.replace(/^[ \t]*(```|~~~)[^\n]*\n[\s\S]*?^[ \t]*\1[ \t]*$/gm, '');
+  const start = /^(#+)[ \t]+Design loop[ \t]*$/im.exec(text);
+  if (!start) return null;
+  const rest = text.slice(start.index + start[0].length);
+  const next = new RegExp(String.raw`^#{1,${start[1].length}}[ \t]`, 'm').exec(rest);
+  return next ? rest.slice(0, next.index) : rest;
+}
+
+/** A project opts in to the design loop, so a repo without the section has no gap. */
+function designLoopPart(repo) {
+  const section = designLoopSection(agentText(repo));
+  if (section == null) return [check('design-loop', 'info', 'the repo does not use the design loop. A project with pages opts in.')];
+  const rule = (id, found, what) => check(id, found ? 'ok' : 'missing', `rule: ${what}`);
+  return [
+    check('design-loop', 'ok', 'the agent files have the section "Design loop"'),
+    rule('design-skill', /fstack:design-loop/.test(section), 'the section names the skill fstack:design-loop'),
+    rule('design-server', /https?:\/\/[^\s`<>{}]+\/mcp(?![\w/-])/.test(section), "the section names the OpenPencil server's MCP address, which ends in /mcp"),
+    rule('design-changes', /\bcarr(?:y|ies)\b[^.\n]*\bwireframes?\b/i.test(section), 'the section says which changes carry wireframes'),
+    rule('design-gate', /openspec\/changes\/[^\s`]*wireframes/.test(section), "the section says the accepted wireframes go in the change's folder"),
+  ];
+}
+
 function stackPart(repo) {
   const pkg = read(join(repo, 'package.json'));
   if (pkg == null) return [check('package-json', 'info', 'no package.json at the root')];
@@ -751,6 +776,7 @@ export const PARTS = [
   { name: 'spec-checks', title: 'Spec checks' },
   { name: 'affected-tests', title: 'Affected tests' },
   { name: 'backlog', title: 'Backlog.md' },
+  { name: 'design-loop', title: 'Design loop (a project opts in)' },
   { name: 'stack', title: 'Stack (report only)' },
 ];
 
@@ -770,6 +796,7 @@ export function audit(repo, env) {
     'spec-checks': () => specChecksPart(repo, env),
     'affected-tests': () => affectedTestsPart(repo),
     backlog: () => backlogPart(repo),
+    'design-loop': () => designLoopPart(repo),
     stack: () => stackPart(repo),
   };
   const parts = PARTS.map(({ name, title }) => {

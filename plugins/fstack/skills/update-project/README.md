@@ -12,7 +12,9 @@ it:
 `status` runs the audit and changes nothing. The audit compares the repo with
 the practice, part by part: the agent files, the ignored files, OpenSpec, the
 spec checks, affected tests and Backlog.md. It also reports the stack, but
-never changes it. The affected-tests part covers the protected configs, and
+never changes it. A project opts in to the design loop of the
+[design-loop](../design-loop/README.md) skill, so the audit checks that part
+only in a repo whose `AGENTS.md` has the section "Design loop". The affected-tests part covers the protected configs, and
 the ask rules in `.claude/settings.json` that guard their approvals.
 
 `/fstack:update-project` asks which parts to adopt. It adopts each one on the
