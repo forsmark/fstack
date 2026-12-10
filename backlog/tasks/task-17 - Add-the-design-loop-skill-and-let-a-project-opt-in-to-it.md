@@ -1,9 +1,11 @@
 ---
 id: TASK-17
 title: Add the design-loop skill, and let a project opt in to it
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-12-10T11:53:29Z'
+updated_date: '2026-12-10T11:53:29Z'
 labels: []
 dependencies: []
 ---
