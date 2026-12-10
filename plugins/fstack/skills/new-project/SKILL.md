@@ -15,7 +15,8 @@ The result:
 <project>/
   .git/                     branch main, one commit
   .gitignore
-  AGENTS.md                 what the project is, commands, the OpenSpec rule, merges, words
+  AGENTS.md                 what the project is, commands, the OpenSpec rule, merges, words,
+                            and the design loop when the owner opts in
   CLAUDE.md                 @AGENTS.md
   GLOSSARY.md               the domain words, empty at the start
   backlog/config.yml        the Backlog.md config; the tasks come later
@@ -42,6 +43,7 @@ Ask the owner for these in one message. Offer a default where one is shown:
 - **Purpose.** One or two sentences: what the project does, and for whom.
 - **Stack.** The languages, runtime and main libraries, as one line. The skill only records it. Default: "not chosen yet".
 - **First domain words**, if the owner has some. Each one is a term and one sentence.
+- **Design loop.** Whether the project has pages and uses the design loop of the skill `fstack:design-loop`. With a yes, also the MCP address of the OpenPencil server, which ends in `/mcp`. Default: no.
 
 ### 2. Check the start
 
@@ -91,6 +93,8 @@ context: |
 Copy `AGENTS.md`, `CLAUDE.md` and `GLOSSARY.md` from `${CLAUDE_SKILL_DIR}/templates/` to the project root. In `AGENTS.md`, replace `{{NAME}}`, `{{PURPOSE}}` and `{{STACK}}` with the owner's answers.
 
 When the owner gave domain words, add each one to `GLOSSARY.md` as a line `**Term**:` and its definition on the next line. Leave the rest of the file as it is.
+
+When the owner said yes to the design loop, add the text of `${CLAUDE_SKILL_DIR}/templates/design-loop.md` to `AGENTS.md`, before the section "Characters in code". Replace `{{OPENPENCIL_MCP}}` with the owner's address. Without a yes, add nothing: a project opts in later with `update-project`.
 
 ### 6. Set up Backlog.md
 

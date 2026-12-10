@@ -8,7 +8,9 @@ The proposal gate is the commit at which the reviewer approved the proposal. Eve
 
 Run the `openspec-propose` skill on the issue's branch. Write the delta specs as [writing-specs.md](writing-specs.md) says. In tasks.md, for each scenario that gets a test in the coverage map, put the task that writes its test before the task that builds its code. Then the test can go red before the code exists.
 
-Done when proposal.md, the delta specs and tasks.md exist for the change.
+When the project's AGENTS.md has a section "Design loop", and the change is one that carries wireframes there, draw them with the owner now. Follow the skill `fstack:design-loop`. The accepted wireframes go in `openspec/changes/<change>/wireframes/`, and proposal.md names them.
+
+Done when proposal.md, the delta specs and tasks.md exist for the change, and its wireframes when it carries them.
 
 ### 2. Check the change against the claims it meets
 
@@ -72,5 +74,7 @@ git commit -m "Propose <change>" --trailer "Spec-Gate: <change>"
 ```
 
 A commit that corrects the proposal before apply starts carries the same trailer. The newest commit with `Spec-Gate: <change>` is the gate. If no commit has the trailer, the gate is the commit that added the change's proposal.md. When the change has neither, name the gate by hand with `spec-checks gate <change> --gate <commit>`. A trailer names the gate in the commit itself, because a commit hash changes when the branch is rebased.
+
+The gate commit holds the change's wireframes too, when it carries them.
 
 Done when the reviewer approved the proposal and the gate commit is on the branch. When the project merges through pull requests, push the gate commit too.

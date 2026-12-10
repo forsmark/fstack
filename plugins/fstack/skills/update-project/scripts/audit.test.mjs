@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { after, test } from 'node:test';
-import { AFFECTED_TEMPLATES, NEW_PROJECT_TEMPLATES, audit, compareVersions, definitionOfDone, fingerprint, fingerprintIn, format, hasTestRunner, mergeStyle, moduleNames, oneTestCommand, pluginEnabled, testTitles, withoutComments, withoutFormatting } from './audit.mjs';
+import { AFFECTED_TEMPLATES, NEW_PROJECT_TEMPLATES, audit, compareVersions, definitionOfDone, designLoopSection, fingerprint, fingerprintIn, format, hasTestRunner, mergeStyle, moduleNames, oneTestCommand, pluginEnabled, testTitles, withoutComments, withoutFormatting } from './audit.mjs';
 
 const scratch = mkdtempSync(join(tmpdir(), 'update-project-'));
 after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -663,4 +663,35 @@ test('missing tools and plugins show in the tools part', () => {
   assert.equal(tools['backlog-cli'], 'missing');
   assert.equal(tools['spec-checks-cli'], 'missing');
   assert.equal(tools['plugin-backlog@fstack'], 'missing');
+});
+
+test('a repo without the section "Design loop" has no gap, and the audit says a project opts in', () => {
+  const dir = fullRepo();
+  const result = audit(dir, env());
+  const part = result.parts.find((p) => p.name === 'design-loop');
+  assert.deepEqual(part.checks.map((c) => [c.id, c.state]), [['design-loop', 'info']]);
+  assert.equal(part.gaps, 0);
+});
+
+test('the design-loop template, with the address filled in, has no gap', () => {
+  const dir = fullRepo();
+  const section = readFileSync(join(NEW_PROJECT_TEMPLATES, 'design-loop.md'), 'utf8').replace('{{OPENPENCIL_MCP}}', 'https://design.example.ts.net/mcp');
+  edit(dir, 'AGENTS.md', (text) => text.replace('## Characters in code', `${section}\n## Characters in code`));
+  const loop = states(audit(dir, env()), 'design-loop');
+  assert.deepEqual(loop, { 'design-loop': 'ok', 'design-skill': 'ok', 'design-server': 'ok', 'design-changes': 'ok', 'design-gate': 'ok' });
+});
+
+test('a repo that opted in shows each rule its section lacks', () => {
+  const dir = fullRepo();
+  // The address is still the placeholder, and the skill is named only outside the section.
+  edit(dir, 'AGENTS.md', (text) => `${text}\n## Design loop\n\nThe server is at \`{{OPENPENCIL_MCP}}\`. We draw wireframes first.\n\n## Other\n\nLoad fstack:design-loop. See https://design.example.ts.net/mcp.\n`);
+  const result = audit(dir, env());
+  assert.deepEqual(states(result, 'design-loop'), { 'design-loop': 'ok', 'design-skill': 'missing', 'design-server': 'missing', 'design-changes': 'missing', 'design-gate': 'missing' });
+  assert.match(format(result), /Parts with gaps: design-loop/);
+});
+
+test('the design-loop section ends at the next heading of its level or above', () => {
+  assert.equal(designLoopSection('# A\n\n## Other\n\ntext\n'), null);
+  assert.equal(designLoopSection('## Design loop\n\none\n\n### Widths\n\ntwo\n\n## Next\n\nthree\n'), '\n\none\n\n### Widths\n\ntwo\n\n');
+  assert.equal(designLoopSection('### design loop\nlast\n'), '\nlast\n');
 });

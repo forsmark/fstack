@@ -6,7 +6,10 @@ Sets up the agent layer of a new project. Only you start it:
 /fstack:new-project lendly
 ```
 
-It asks for the folder, the purpose, the stack and the first domain words.
+It asks for the folder, the purpose, the stack and the first domain words,
+and whether the project uses the design loop of the
+[design-loop](../design-loop/README.md) skill. With a yes, `AGENTS.md` gets
+the section "Design loop" with the address of your OpenPencil server.
 Then it makes a git repo on `main` with these parts:
 
 - `AGENTS.md`, and a `CLAUDE.md` that imports it;

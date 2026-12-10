@@ -7,7 +7,7 @@ disable-model-invocation: true
 
 # Update project
 
-The fstack practice is what `new-project` sets up in a new repo: the agent files, the ignored files, OpenSpec, the spec checks, affected tests and Backlog.md. This skill brings a repo that already has code up to that practice. The repo keeps its own text, its own commands and its stack. The skill adopts a part only when the owner says yes.
+The fstack practice is what `new-project` sets up in a new repo: the agent files, the ignored files, OpenSpec, the spec checks, affected tests and Backlog.md, and the design loop for a project that opts in. This skill brings a repo that already has code up to that practice. The repo keeps its own text, its own commands and its stack. The skill adopts a part only when the owner says yes.
 
 There are two modes:
 
@@ -60,6 +60,9 @@ Show the audit. Then ask the owner in one message which parts to adopt. List onl
 4. `spec-checks`, which needs OpenSpec
 5. `affected-tests`
 6. `backlog`, whose Definition of Done names the affected verify
+7. `design-loop`, only when the repo opted in
+
+A project opts in to the design loop. The audit shows one `info` line for a repo without the section "Design loop" in its agent files, and that is no gap. Offer the design loop only when the repo has pages, such as a web front end in the stack part, or when the owner asks for it. With a yes, ask for the MCP address of the OpenPencil server, which ends in `/mcp`.
 
 For each `differs` line, ask what the owner wants: keep the repo's form, or move to the practice's form. Also ask for the purpose and the stack when `AGENTS.md` is missing and the README does not say them.
 
@@ -141,6 +144,12 @@ Then run `git status --short --ignored`. A tracked file must not turn up as igno
 - **No `backlog/config.yml`.** Follow step 6 of new-project. The repo's open issues stay where they are. Move them only when the owner asks, as Backlog.md tasks under the `backlog:practice` skill.
 - **No Definition of Done that names the affected verify.** Take the item from new-project step 6, with the repo's command for the affected verify. When `backlog/config.yml` has a `definition_of_done` list, add the item to that list. Otherwise add the block at the end of the file. YAML allows the key only once.
 - **`remote_operations` is not false.** Run `backlog config set remoteOperations false`.
+
+#### design-loop
+
+- **The owner opts in, and the repo has no section.** Add the text of `${CLAUDE_PLUGIN_ROOT}/skills/new-project/templates/design-loop.md` to `AGENTS.md`, with the owner's address in place of `{{OPENPENCIL_MCP}}`. Put it after the section on OpenSpec when the repo has one. When the repo's rule on wireframes differs from the template's, such as other changes that carry them, write the repo's rule.
+- **A `missing` line that starts with `rule:`.** The repo has the section, and it lacks that rule. Add the missing words to the section, from the template. For `design-server`, ask the owner for the address: a section that still holds `{{OPENPENCIL_MCP}}` has none.
+- The audit reads only the section. It does not check that the server answers or that Claude Code has the MCP server `openpencil`. The skill `fstack:design-loop` says how a session connects.
 
 ### 5. Check
 
