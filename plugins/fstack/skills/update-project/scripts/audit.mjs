@@ -44,6 +44,7 @@ const AGENT_RULES = [
   { id: 'rule-config-approvals', what: 'only the session that talks with the owner approves a protected config change', test: /config-approvals/ },
   { id: 'rule-config-merge', what: 'the session that merges checks the protected configs from the base first', test: /protected-configs\.mjs --branch/ },
   { id: 'rule-word-checks', what: 'a word that conflicts with the glossary, or is vague, goes to the owner', test: /propose one exact term/ },
+  { id: 'rule-glossary-content', what: 'the glossary holds only domain words, each defined in one or two sentences', test: /general programming terms/ },
   { id: 'rule-characters', what: 'invisible characters are written as braced escapes', test: /braced escape|\\u\{/ },
   // rule-words is built from the glossary file name in agentFilesPart.
 ];
@@ -255,6 +256,9 @@ function glossaryOf(repo) {
   return 'GLOSSARY.md';
 }
 
+/** An HTML comment that names the domain-modeling skill, as the GLOSSARY.md template once wrote. */
+const OLD_GLOSSARY_POINTER = /<!--(?:(?!-->)[\s\S])*domain-modeling skill(?:(?!-->)[\s\S])*-->/;
+
 function agentFilesPart(repo) {
   const checks = [];
   const agents = read(join(repo, 'AGENTS.md'));
@@ -269,9 +273,10 @@ function agentFilesPart(repo) {
   if (glossary === 'CONTEXT.md') checks.push(check('glossary', 'differs', 'CONTEXT.md holds the domain words. The practice names the file GLOSSARY.md, or names another file in openspec/checks.json.'));
   else if (existsSync(join(repo, glossary))) checks.push(check('glossary', 'ok', named ? `${glossary}, named in openspec/checks.json` : glossary));
   else checks.push(check('glossary', 'missing', glossary));
-  const glossaryText = read(join(repo, glossary));
+  // CONTEXT.md is the repo's own file, never the template's, so its text is the repo's.
+  const glossaryText = glossary === 'CONTEXT.md' ? null : read(join(repo, glossary));
   if (glossaryText != null) {
-    checks.push(/domain-modeling skill/.test(glossaryText)
+    checks.push(OLD_GLOSSARY_POINTER.test(glossaryText)
       ? check('glossary-pointer', 'old', `${glossary} points to the domain-modeling skill. The section "Words" of AGENTS.md holds its rules now.`)
       : check('glossary-pointer', 'ok', `${glossary} points to no removed skill`));
   }
