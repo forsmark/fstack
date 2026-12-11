@@ -249,6 +249,38 @@ test('a relative cd works when the cwd after the call is the new folder', () => 
   assert.equal(read(join(root, '.claude/worktrees/a'), '.env'), 'KEY=main-secret\n');
 });
 
+test('the step after the call reads the recorded repo, also from a cwd outside it', () => {
+  const root = project();
+  const away = folder();
+  const result = call(`cd ${root} && git worktree add .claude/worktrees/a -b a`, () => git(root, 'worktree', 'add', '-q', '.claude/worktrees/a', '-b', 'a'), { cwd: away });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(read(join(root, '.claude/worktrees/a'), '.env'), 'KEY=main-secret\n');
+});
+
+test('the records sit in a folder that only the user can open, and hold no contents', () => {
+  const root = project();
+  mkdirSync(STATE, { recursive: true });
+  chmodSync(STATE, 0o775);
+  const payload = { hook_event_name: 'PreToolUse', session_id: 'test', tool_use_id: 'toolu_mode', tool_name: 'Bash', tool_input: { command: 'git worktree add x' }, cwd: root };
+  assert.equal(runHook(payload).status, 0);
+  assert.equal(statSync(STATE).mode & 0o777, 0o700);
+  const record = join(STATE, 'test-toolu_mode.json');
+  assert.equal(statSync(record).mode & 0o777, 0o600);
+  assert.doesNotMatch(readFileSync(record, 'utf8'), /main-secret/);
+  rmSync(record);
+});
+
+test('the step before the call takes no record folder that is a link', () => {
+  const root = project();
+  const real = folder();
+  const link = join(folder(), 'state');
+  symlinkSync(real, link);
+  const payload = { hook_event_name: 'PreToolUse', session_id: 'test', tool_use_id: 'toolu_link', tool_name: 'Bash', tool_input: { command: 'git worktree add x' }, cwd: root };
+  const result = spawnSync(process.execPath, [HOOK], { input: JSON.stringify(payload), encoding: 'utf8', env: { ...ENV, WORKTREE_INCLUDE_STATE: link } });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readdirSync(real), []);
+});
+
 test('a call that fails after the worktree add still copies', () => {
   const root = project();
   const result = call('git worktree add .claude/worktrees/a -b a && false', () => git(root, 'worktree', 'add', '-q', '.claude/worktrees/a', '-b', 'a'), { cwd: root, event: 'PostToolUseFailure' });
@@ -272,4 +304,9 @@ test('a folder in no git repo is left alone, and the step before never blocks', 
   assert.equal(result.stdout, '');
   const gone = runHook({ hook_event_name: 'PreToolUse', session_id: 'test', tool_use_id: 'toolu_gone', tool_name: 'Bash', tool_input: { command: 'git worktree add x' }, cwd: join(dir, 'missing') });
   assert.equal(gone.status, 0, gone.stderr);
+  for (const input of ['null', '42', '"text"', 'not json']) {
+    const odd = spawnSync(process.execPath, [HOOK], { input, encoding: 'utf8', env: ENV });
+    assert.equal(odd.status, 0, `${input}: ${odd.stderr}`);
+    assert.equal(odd.stdout, '');
+  }
 });

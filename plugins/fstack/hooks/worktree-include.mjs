@@ -32,7 +32,9 @@
  *
  * The record step never blocks a call: it always exits 0. The copy step tries
  * every file in every new worktree, and reports a failure through exit 2.
- * WORKTREE_INCLUDE_STATE names another folder for the records, for the tests.
+ * The records sit in a folder of the user's own in the temp folder, which
+ * only that user can open. WORKTREE_INCLUDE_STATE names another folder for
+ * the records, for the tests.
  */
 import { spawnSync } from 'node:child_process';
 import { chmodSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -106,8 +108,21 @@ export function worktreesOf(dir) {
   return entries.map(({ path, prunable }) => ({ path, prunable }));
 }
 
-/** The folder of the records. */
-const stateDir = () => process.env.WORKTREE_INCLUDE_STATE || join(tmpdir(), 'fstack-worktree-include');
+/** The folder of the records, one for each user, so no other user can make it first. */
+const stateDir = () => process.env.WORKTREE_INCLUDE_STATE || join(tmpdir(), `fstack-worktree-include-${process.getuid?.() ?? 'user'}`);
+
+/**
+ * Makes the record folder, or takes the one there, only when it is a real
+ * folder of this user. It then lets only this user in. Returns whether the
+ * folder can hold records.
+ */
+function privateDir(dir) {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const stat = lstatSync(dir);
+  if (!stat.isDirectory() || (process.getuid && stat.uid !== process.getuid())) return false;
+  chmodSync(dir, 0o700);
+  return true;
+}
 
 /** The record file of one tool call. */
 function recordFile(payload) {
@@ -127,12 +142,20 @@ export function record(payload) {
   for (const start of starts) {
     const worktrees = worktreesOf(start);
     if (!worktrees) continue;
-    mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
+    if (!privateDir(stateDir())) return;
     for (const name of readdirSync(stateDir())) {
-      const file = join(stateDir(), name);
-      if (Date.now() - statSync(file).mtimeMs > STALE_MS) rmSync(file, { force: true });
+      // Another session's step can delete its record at the same moment.
+      try {
+        const file = join(stateDir(), name);
+        if (Date.now() - lstatSync(file).mtimeMs > STALE_MS) rmSync(file, { force: true });
+      } catch {
+        // Gone already.
+      }
     }
-    writeFileSync(recordFile(payload), JSON.stringify({ main: worktrees[0].path, before: worktrees.map((tree) => tree.path) }));
+    const file = recordFile(payload);
+    rmSync(file, { force: true });
+    // wx never follows a link that someone put in place of the record.
+    writeFileSync(file, JSON.stringify({ main: worktrees[0].path, before: worktrees.map((tree) => tree.path) }), { mode: 0o600, flag: 'wx' });
     return;
   }
 }
@@ -276,6 +299,7 @@ function main() {
   } catch {
     return 0;
   }
+  if (!payload || typeof payload !== 'object') return 0;
   if (payload.hook_event_name === 'PreToolUse') {
     try {
       record(payload);
