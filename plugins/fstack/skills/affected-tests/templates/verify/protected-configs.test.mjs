@@ -271,6 +271,50 @@ describe('checkProtectedConfigs', () => {
     assert.deepEqual(verdicts(result).sort(), ['eslint.config.mjs new first', 'package.json new first', 'tsconfig.json new first']);
   });
 
+  /** The spec-checks files that new-project's first commit holds, and their lines in the list. */
+  const SPEC_FILES = {
+    'tools/spec-checks/bin/spec-checks': '// the CLI\n',
+    'openspec/checks.json': '{ "checks": ["validate", "coverage"], "extra": [], "coverage": { "adapters": [] } }\n',
+  };
+  const SPEC_LIST = `${LIST}tools/spec-checks/**\nopenspec/checks.json checks extra\n`;
+
+  it('passes a new protected file while the merge base holds only the spec-checks files besides the guard', () => {
+    const r = repo(SPEC_FILES, { list: SPEC_LIST });
+    r.write('eslint.config.mjs', CONFIGS['eslint.config.mjs']);
+    r.write('tsconfig.json', CONFIGS['tsconfig.json']);
+    // The first stack change adds its test runners to coverage.adapters. That key is open.
+    r.write('openspec/checks.json', '{ "checks": ["validate", "coverage"], "extra": [], "coverage": { "adapters": [{ "kind": "vitest", "roots": ["src"] }] } }\n');
+    r.commit();
+    const result = r.check();
+    assert.equal(result.ok, true);
+    assert.deepEqual(verdicts(result).sort(), ['eslint.config.mjs new first', 'tsconfig.json new first']);
+  });
+
+  it('refuses a new file in the vendored CLI while the merge base holds only the CLI besides the guard', () => {
+    const r = repo({ 'tools/spec-checks/bin/spec-checks': '// the CLI\n' }, { list: SPEC_LIST });
+    r.write('tools/spec-checks/lib/new.mjs', '// new\n');
+    r.write('tools/spec-checks/package.json', '{}\n');
+    r.write('eslint.config.mjs', CONFIGS['eslint.config.mjs']);
+    r.commit();
+    assert.deepEqual(verdicts(r.check()).sort(), ['eslint.config.mjs new first', 'tools/spec-checks/lib/new.mjs new refused', 'tools/spec-checks/package.json new refused']);
+  });
+
+  it('refuses a change to the vendored CLI, a new file in it, and a change to the keys that turn spec checks off', () => {
+    for (const [path, text, verdict] of [
+      ['tools/spec-checks/bin/spec-checks', '// a stub\n', 'tools/spec-checks/bin/spec-checks changed refused'],
+      ['tools/spec-checks/lib/new.mjs', '// new\n', 'tools/spec-checks/lib/new.mjs new refused'],
+      ['openspec/checks.json', '{ "checks": [], "extra": [], "coverage": { "adapters": [] } }\n', 'openspec/checks.json changed refused'],
+      ['openspec/checks.json', '{ "checks": ["validate", "coverage"], "coverage": { "adapters": [] } }\n', 'openspec/checks.json changed refused'],
+    ]) {
+      const r = repo(SPEC_FILES, { list: SPEC_LIST });
+      r.write(path, text);
+      r.commit();
+      const result = r.check();
+      assert.equal(result.ok, false, path);
+      assert.deepEqual(verdicts(result), [verdict]);
+    }
+  });
+
   it('refuses a new protected file once the merge base holds one', () => {
     const r = repo(CONFIGS);
     r.write('packages/a/tsconfig.json', '{ "extends": "../../tsconfig.json", "compilerOptions": { "strict": false } }\n');

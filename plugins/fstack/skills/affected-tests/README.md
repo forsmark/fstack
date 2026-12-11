@@ -20,7 +20,11 @@ a project's scripts folder, and the project owns them:
 - A record of a pass on a clean tree that holds the base, so a merge step skips a second run.
 - The protected configs: verify fails when a branch changes a lint, format or
   compiler config, such as `eslint.config.mjs`, `.prettierrc` or
-  `tsconfig.json`, or the guard itself, without the owner's approval. verify
+  `tsconfig.json`, the vendored spec-checks CLI, the `checks` and `extra`
+  keys of `openspec/checks.json`, or the guard itself, without the owner's
+  approval. A `spec-checks vendor` upgrade needs one line for each changed
+  file. The session commits the vendored files, runs `spec-checks vendor`
+  again itself and sees no change, then the owner approves the upgrade with one answer. verify
   runs the base's copy of the check. Since the branch's own `verify.mjs` can
   be changed to pass, the session that merges also runs
   `node scripts/verify/protected-configs.mjs --branch <branch>` from the base
