@@ -42,7 +42,7 @@ Ask the owner for these in one message. Offer a default where one is shown:
 - **Folder.** Default: `~/dev/<name>`.
 - **Purpose.** One or two sentences: what the project does, and for whom.
 - **Stack.** The languages, runtime and main libraries, as one line. The skill only records it. Default: "not chosen yet".
-- **First domain words**, if the owner has some. Each one is a term and one sentence.
+- **First domain words**, if the owner has some. Each one is a term and one sentence, and the synonyms to avoid when the owner knows them.
 - **Design loop.** Whether the project has pages and uses the design loop of the skill `fstack:design-loop`. With a yes, also the MCP address of the OpenPencil server, which ends in `/mcp`. Default: no.
 
 ### 2. Check the start
@@ -92,7 +92,7 @@ context: |
 
 Copy `AGENTS.md`, `CLAUDE.md` and `GLOSSARY.md` from `${CLAUDE_SKILL_DIR}/templates/` to the project root. In `AGENTS.md`, replace `{{NAME}}`, `{{PURPOSE}}` and `{{STACK}}` with the owner's answers.
 
-When the owner gave domain words, add each one to `GLOSSARY.md` as a line `**Term**:` and its definition on the next line. Leave the rest of the file as it is.
+When the owner gave domain words, add each one to `GLOSSARY.md` as a line `**Term**:` and its definition on the next line. When the owner named synonyms to avoid, add them on a third line, `_Avoid_:` and the synonyms. Leave the rest of the file as it is.
 
 When the owner said yes to the design loop, add the text of `${CLAUDE_SKILL_DIR}/templates/design-loop.md` to `AGENTS.md`, before the section "Characters in code". Replace `{{OPENPENCIL_MCP}}` with the owner's address. Then make the project's document: call `mcp__openpencil__create_document` with the project's name, and put the `id` of the result in place of `{{OPENPENCIL_DOCUMENT}}`. It needs no open browser. When the session has no `openpencil` tools, or the call fails, take the line on the document out, and tell the owner: the skill `fstack:design-loop` makes the document at the first drawing and adds the line. Without a yes, add nothing: a project opts in later with `update-project`.
 

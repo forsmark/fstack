@@ -102,6 +102,7 @@ Adopt the parts the owner picked, in the order of step 2. Commit each part on it
   - Otherwise copy the item on one test from the section "Commands" of the template into the repo's list of commands, with the repo's command in place of `<one-test command>`.
   - A repo with no test runner keeps `<one-test command>`. The audit reports it `ok` until the repo has a test runner, then `missing`. The change that adds the runner puts its command in.
 - **No glossary.** Copy `GLOSSARY.md`.
+- **A `glossary-pointer` line that is `old`.** The glossary still holds the comment that an older template wrote, which points to the domain-modeling skill. That comment is the template's text, not the repo's own, so replace it with the comment at the end of the template `GLOSSARY.md`. When the glossary lacks the template's sentence on the `_Avoid_:` line, add it to the paragraph on the `**Term**:` lines. The rules on words in `AGENTS.md` come with the `rule-word-checks` and `rule-glossary-content` lines.
 - **`CONTEXT.md` holds the words.** The owner chose in step 2. To move to the practice, rename the file to `GLOSSARY.md` with `git mv`, and change each mention of `CONTEXT.md` in the agent files and `openspec/config.yaml`. To keep `CONTEXT.md`, leave the `differs` line: the audit reads the rules against `CONTEXT.md`. With the spec checks, also set the `glossary` field of `openspec/checks.json` to `CONTEXT.md`. The `claims` check reads `**Term**:` lines, so tell the owner when the file has another form.
 
 #### gitignore
