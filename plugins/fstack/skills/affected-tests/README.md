@@ -8,6 +8,8 @@ a project's scripts folder, and the project owns them:
 - `verify.mjs`, with `--affected` and `--base <ref>`. `--list` prints each
   changed file, the rule it matched and the commands a run starts, and runs
   nothing. `--affected` refuses to run until `--list` printed the same list.
+  When the project has the vendored spec checks at
+  `tools/spec-checks/bin/spec-checks`, verify runs them too, before the tests.
 - The scope rules, and a guard test that fails when a test reads a file in
   another package with no entry that runs it.
 - A machine-wide lock, so only one heavy job runs at a time.

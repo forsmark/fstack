@@ -8,7 +8,7 @@
  * differ, keep each test, and keep the next line: the fstack audit reads it to
  * tell this copy from an older one. The line is a hash of the template's code,
  * without its comments. When you merge in a newer template, take its line too.
- * fstack template 87e111551562
+ * fstack template 8440e9da8c78
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -706,5 +706,81 @@ describe('verify.mjs', () => {
     const { status } = verify(['--affected', '--base', 'origin/nowhere']);
     assert.notEqual(status, 0);
     assert.deepEqual(recorded(), []);
+  });
+
+  const SPEC_LINE = '  node tools/spec-checks/bin/spec-checks verify';
+
+  /**
+   * Runs `steps` on the branch `spec`, which adds a stand-in for the vendored
+   * spec-checks CLI. It prints `ran spec-checks <args>` and exits with
+   * FAKE_SPEC_STATUS, or 0.
+   */
+  function onSpecChecksBranch(steps) {
+    git('checkout', '-q', '-b', 'spec');
+    try {
+      mkdirSync(join(work, 'tools/spec-checks/bin'), { recursive: true });
+      writeFileSync(
+        join(work, 'tools/spec-checks/bin/spec-checks'),
+        "console.log(`ran spec-checks ${process.argv.slice(2).join(' ')}`);\n" +
+          'process.exitCode = Number(process.env.FAKE_SPEC_STATUS ?? 0);\n',
+      );
+      git('add', '-A');
+      git('commit', '-q', '-m', 'Vendor the spec checks');
+      steps();
+    } finally {
+      git('checkout', '-q', '-f', 'main');
+      git('branch', '-q', '-D', 'spec');
+    }
+  }
+
+  /** The commands that a list names, in order. */
+  const listed = (out) => {
+    const lines = out.split('\n');
+    const start = lines.indexOf('verify: this run starts, in order:');
+    if (start < 0) return [];
+    const end = lines.findIndex((line, at) => at > start && !line.startsWith('  '));
+    return lines.slice(start + 1, end < 0 ? lines.length : end);
+  };
+
+  it('starts no spec checks without tools/spec-checks/bin/spec-checks', () => {
+    for (const args of [['--list'], ['--affected', '--list']]) {
+      const { status, out } = verify([...args, '--base', 'base']);
+      assert.equal(status, 0, out);
+      assert.doesNotMatch(out, /spec-checks/);
+    }
+    const { status, out } = verify(['--base', 'base']);
+    assert.equal(status, 0, out);
+    assert.doesNotMatch(out, /spec-checks/);
+  });
+
+  it('runs the spec checks before the tests, in a full and an affected run, and --list names them', () => {
+    onSpecChecksBranch(() => {
+      for (const args of [[], ['--affected']]) {
+        const list = verify([...args, '--list', '--base', 'base']);
+        assert.equal(list.status, 0, list.out);
+        const commands = listed(list.out);
+        const at = commands.indexOf(SPEC_LINE);
+        assert.ok(at >= 0, list.out);
+        // The tests come after the spec checks.
+        assert.ok(at < commands.length - 1, list.out);
+
+        const { status, out } = verify([...args, '--base', 'base']);
+        assert.equal(status, 0, out);
+        assert.match(out, /^ran spec-checks verify$/m);
+      }
+      assert.deepEqual(recorded().map((record) => record.scope).sort(), ['affected', 'full']);
+    });
+  });
+
+  it('fails and records nothing when the spec checks fail, and starts no test after them', () => {
+    onSpecChecksBranch(() => {
+      for (const args of [[], ['--affected']]) {
+        const { status, out } = listThenVerify([...args, '--base', 'base'], { FAKE_SPEC_STATUS: '1' });
+        assert.equal(status, 1, out);
+        const ran = out.split('\n').filter((line) => line.startsWith('ran '));
+        assert.equal(ran.at(-1), 'ran spec-checks verify', out);
+        assert.deepEqual(recorded(), []);
+      }
+    });
   });
 });

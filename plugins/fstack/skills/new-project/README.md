@@ -17,7 +17,8 @@ Then it makes a git repo on `main` with these parts:
 - Backlog.md for the issues, with the `backlog:practice` skill named in
   `AGENTS.md`;
 - OpenSpec, with project skills until the global skills exist;
-- the spec checks, opted in with empty baselines and a vendored CLI;
+- the spec checks, opted in with empty baselines and a vendored CLI, which
+  verify also runs;
 - the affected-tests scripts, with the protected configs: verify fails when a
   branch changes a lint, format or compiler config without your approval, the
   session that merges checks each branch from `main` first, and

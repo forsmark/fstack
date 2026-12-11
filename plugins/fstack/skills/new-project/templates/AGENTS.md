@@ -10,7 +10,7 @@ Stack: {{STACK}}
 - `node scripts/verify.mjs --affected` runs the checks and the tests that the changes since `main` can reach. Run it once, at the end of your work, on a clean tree.
 - `node scripts/verify.mjs` runs everything. It runs before a release.
 - `<one-test command>` runs one test alone, one command for each test runner. The red step of the skill `spec-checks:practice` and a verifier's break list run one test at a time with it.
-- `node tools/spec-checks/bin/spec-checks verify` runs the spec checks. Run it before you archive a change. Before a branch merges into `main`, merge `main` into the branch, and run it there when either side touched `openspec/`. On `main` itself it compares nothing, because `main` is its own base.
+- `node tools/spec-checks/bin/spec-checks verify` runs the spec checks. `node scripts/verify.mjs` runs them too, in the full and the affected run. Run it before you archive a change. Before a branch merges into `main`, merge `main` into the branch, and run it there when either side touched `openspec/`. On `main` itself it compares nothing, because `main` is its own base.
 - Heavy jobs wait for one machine-wide lock. Start other heavy commands with `node scripts/heavy-lock.mjs <command>`.
 
 The first OpenSpec change sets up the stack. It adds the lint, typecheck and test commands to CONFIG in `scripts/verify.mjs`, the test runners to `coverage.adapters` in `openspec/checks.json`, and the commands to this list. It puts the command for one test of each runner in place of `<one-test command>`.
