@@ -170,7 +170,7 @@ export const PROJECTS = [
 
    | File | What it does |
    | --- | --- |
-   | `verify.mjs` | Runs the checks and the tests. `--affected` and `--base <ref>` select. `--list` prints what a run starts, and runs nothing. `--affected` runs only after `--list`. |
+   | `verify.mjs` | Runs the checks, the spec checks when the project has them, and the tests. `--affected` and `--base <ref>` select. `--list` prints what a run starts, and runs nothing. `--affected` runs only after `--list`. |
    | `verify/affected.mjs` | The scope rules, EXTRA_TESTS and READS_THE_WHOLE_REPO. |
    | `verify/reads-across.mjs` | Finds the reads across folders for the guard. |
    | `verify/affected.test.mjs` | Tests the scope rules, and holds the guard. |
@@ -182,7 +182,7 @@ export const PROJECTS = [
    | `*.test.mjs` | The tests of the files above. |
 
 3. Read `verify/protected-configs.txt`, and add a line for any other lint, format or compiler config that the project has. Change `scripts/` in its last lines when the scripts folder has another name. Add the ask rules of [Approve a change](#approve-a-change) to the project's `.claude/settings.json`, and keep the settings that are there.
-4. Edit CONFIG at the top of `verify.mjs`: the base, the test commands, and the lint and typecheck steps at the lines marked `PROJECT:`. The template sets the base to `main`, for local merges. Keep the rest of the file and its `fstack template` line.
+4. Edit CONFIG at the top of `verify.mjs`: the base, the test commands, and the lint and typecheck steps at the lines marked `PROJECT:`. The template sets the base to `main`, for local merges. The spec checks compare with the first entry of `baseRefs` in `openspec/checks.json`, not with CONFIG.base, so that entry must name the same ref as CONFIG.base. Keep the rest of the file and its `fstack template` line. Keep the spec checks out of `CONFIG.checks`. When `tools/spec-checks/bin/spec-checks` exists, verify runs `node tools/spec-checks/bin/spec-checks verify` from the root by itself, in the full and the affected run, after `CONFIG.checks` and before the tests. The list names it, and when it fails, the run stops and records no pass. When a command in `CONFIG.checks` already runs that file, as in an older copy, verify adds no second run. When `openspec/checks.json` exists and the file does not, verify and the list fail before any command, and the list says to run `spec-checks vendor`. With neither file, verify starts nothing for the spec checks, so the end-to-end test, which runs verify in a copy without `tools/` and `openspec/`, passes.
 5. Edit the layout at the top of `verify/affected.mjs`: PACKAGE, SCRIPTS_DIR, TESTS_RUN_FROM, PROJECTS and NO_TESTS. Set TESTS_RUN_FROM to `'root'` when the test command in CONFIG starts one runner at the root, as the reference for the runner says. Set PROJECTS when the test projects have no `package.json` of their own, as [Test projects without a package.json](#test-projects-without-a-packagejson) says. The sample tests in `affected.test.mjs` name PROJECTS in each call, so they pass whatever PROJECTS says. When you change PACKAGE or SCRIPTS_DIR, change the sample tests to match. The end-to-end test in `verify/record.test.mjs` changes a file in `packages/core` and checks turbo's `--filter`. Change it where the layout and `testFiltered` differ. Keep each test, each top-level name of `verify/affected.mjs`, and the `fstack template` line of `verify.mjs`, `verify/affected.mjs`, `verify/affected.test.mjs` and `verify/record.test.mjs`. The update-project audit reads that line to tell an edited copy from an older one, and checks that the copy still holds the template's tests or names.
 6. Run the tests:
 
@@ -191,7 +191,7 @@ export const PROJECTS = [
    ```
 
    The guard lists each read that lacks an entry. Read each test it names, and add the entry or the READS_THE_WHOLE_REPO line.
-7. Add `"verify": "node scripts/verify.mjs"` to the root `package.json`. When the project has CI, make CI run the full verify. CI needs the history down to the merge base.
+7. Add `"verify": "node scripts/verify.mjs"` to the root `package.json`. When the project has CI, make CI run the full verify. CI needs the history down to the merge base. When the project vendored the spec checks, the CI job also needs the `openspec` CLI on the PATH and the project's dependencies, for the `typescript` that the coverage check loads: copy the install steps of `templates/ci/spec-checks.yml` in the spec-checks plugin.
 8. Tell the agents. Add lines like these to the project's `AGENTS.md`:
 
    ```markdown

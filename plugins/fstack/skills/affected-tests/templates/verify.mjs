@@ -19,6 +19,11 @@
  * a command. The full run needs no list. It runs once per batch, before a
  * release. The scope rules live in verify/affected.mjs.
  *
+ * When the project vendored the spec checks at tools/spec-checks/bin/spec-checks,
+ * a run also starts `spec-checks verify`, after CONFIG.checks and before the
+ * tests. A project with openspec/checks.json and without that file fails
+ * before any command. A project with neither starts nothing for them.
+ *
  * A run that passes on a clean tree leaves a record, so a later merge step can
  * skip its own run. See verify/record.mjs.
  *
@@ -34,11 +39,11 @@
  * audit reads it to tell this copy from an older one. The line is a hash of
  * the template's code, without its comments. When you merge in a newer
  * template, take its line too.
- * fstack template 23d9eb081669
+ * fstack template ab7d5112bffb
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -54,7 +59,8 @@ const CONFIG = {
   base: 'main',
   /**
    * The checks that run before the tests, in order, on the whole repository.
-   * The first that fails stops the run.
+   * The first that fails stops the run. Leave the spec checks out: verify runs
+   * them after these by itself, when the project has SPEC_CHECKS.
    *
    * pnpm 12 installs before it runs a script when package.json and the lockfile
    * differ. That install rewrites pnpm-lock.yaml and node_modules, can need the
@@ -240,8 +246,26 @@ if (affected) {
   scope = scopeOf(files);
 }
 
-/** The checks, then the tests that the scope selects, in the order they run. */
+/**
+ * The vendored spec-checks CLI, from the root. A copy without it and without
+ * openspec/checks.json, such as the scratch repository of
+ * verify/record.test.mjs, runs no spec checks.
+ */
+const SPEC_CHECKS = 'tools/spec-checks/bin/spec-checks';
+const hasSpecChecks = existsSync(join(TOP, SPEC_CHECKS));
+/** The project opted in to the spec checks, but the CLI is gone, so the run fails. */
+const lacksSpecChecks = !hasSpecChecks && existsSync(join(TOP, 'openspec', 'checks.json'));
+/** An older copy can run the spec checks from CONFIG.checks. They run once. */
+const checksRunSpecChecks = CONFIG.checks.some((command) =>
+  command.some((arg) => arg.replace(/^\.\//, '') === SPEC_CHECKS),
+);
+
+/**
+ * The checks, the spec checks when the project has them, then the tests that
+ * the scope selects, in the order they run. The first that fails stops the run.
+ */
 const commands = [...CONFIG.checks];
+if (hasSpecChecks && !checksRunSpecChecks) commands.push(['node', SPEC_CHECKS, 'verify']);
 if (scope.packages !== 'none') {
   commands.push(
     scope.packages === 'all'
@@ -275,6 +299,11 @@ if (affected) {
   list.push('verify: full run: every check and every test.');
 }
 list.push(...protectedConfigs.describeProtected(configs, guard));
+if (lacksSpecChecks) {
+  list.push(
+    `verify: spec checks: openspec/checks.json exists, but ${SPEC_CHECKS} does not, so the run fails. Run \`spec-checks vendor\` and commit the copy.`,
+  );
+}
 if (commands.length === 0) list.push('verify: this run starts no command.');
 else {
   list.push('verify: this run starts, in order:');
@@ -373,6 +402,10 @@ if (isListOnly) {
     // The run would fail on the protected configs, so the list fails too.
     console.log('verify: --list ran nothing. A run starts none of these until the protected configs pass.');
     process.exitCode = 1;
+  } else if (lacksSpecChecks) {
+    // The run would fail on the missing spec-checks CLI, so the list fails too.
+    console.log('verify: --list ran nothing. A run starts none of these until the spec-checks CLI is back.');
+    process.exitCode = 1;
   } else if (!affected || keepList()) {
     console.log('verify: --list ran nothing. Run the same command without --list to run these.');
   } else {
@@ -380,8 +413,8 @@ if (isListOnly) {
   }
 } else if (affected && !isListed()) {
   process.exitCode = 1;
-} else if (!configs.ok) {
-  // A refused config change fails the run before it waits for the lock.
+} else if (!configs.ok || lacksSpecChecks) {
+  // A refused config change, or a missing spec-checks CLI, fails the run before it waits for the lock.
   for (const line of list) console.log(line);
   process.exitCode = 1;
 } else {
