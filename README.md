@@ -118,8 +118,9 @@ removes the scratch files, worktrees and merged local branches that the round
 made. Work goes on a branch in a worktree, and the branch merges locally
 into the base. A pull request opens only for a reason, such as CI. The file
 also holds the owner's stack for new projects: pnpm with turbo,
-TypeScript 6, ESLint and Prettier. A web front end adds React, TanStack
-Router, TanStack Query, Tailwind CSS and Motion. The ketch rules moved to the
+TypeScript 6, ESLint and Prettier. Projects stay on TypeScript 6 until
+tooling such as ESLint supports TypeScript 7. A web front end adds React,
+TanStack Router, TanStack Query, Tailwind CSS and Motion. The ketch rules moved to the
 ketch-first plugin.
 
 ## Deny list
