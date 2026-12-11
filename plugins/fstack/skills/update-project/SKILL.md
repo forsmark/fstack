@@ -124,7 +124,7 @@ Then run `git status --short --ignored`. A tracked file must not turn up as igno
 
 - **No `openspec/checks.json`.** Follow [references/adopt-checks.md](references/adopt-checks.md). A repo with code has gaps, so the baselines start with today's gaps.
 - **A missing baseline.** Copy it from the spec-checks templates, then run that check with `--write`.
-- **An old vendored CLI.** Run `spec-checks vendor`. When the repo's list protects `tools/spec-checks/`, verify then refuses each changed file. Approve the upgrade as "Approve a change" in the `affected-tests` skill says: run `spec-checks vendor` on the branch and see no change in `git status --short tools/spec-checks`, then ask the owner one question with that check, the two versions and the file count, and after the yes add each line that verify prints for `tools/spec-checks/`.
+- **An old vendored CLI.** Run `spec-checks vendor`. When the repo's list protects `tools/spec-checks/`, verify then refuses each changed file. Approve the upgrade as "Approve a change" in the `affected-tests` skill says: commit the vendored files, run `spec-checks vendor` again on the branch and see no change in `git status --short tools/spec-checks`, then ask the owner one question with that check, the two versions and the file count, and after the yes add each line that verify prints for `tools/spec-checks/`.
 - **A `base-ref` line that differs.** In `baseRefs` of `openspec/checks.json`, replace `main` or `origin/main` with the ref the line names: `main` for local merges, `origin/main` for pull requests. Keep the other refs, such as a release branch.
 
 #### affected-tests

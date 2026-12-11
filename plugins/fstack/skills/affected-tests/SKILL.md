@@ -94,9 +94,9 @@ verify prints the line to fill in, with the hash as it is now. For a whole file 
 
 Only the session that talks with the owner writes an approval, after the owner's own message says yes to that file, and it names the line in its report. A worker never writes one. It fixes the code, or reports the config change it needs.
 
-A `spec-checks vendor` upgrade changes many files of `tools/spec-checks/` at once, and each needs its line. So is a first vendoring in a repo whose list already protects `tools/spec-checks/**`. Approve either with one question:
+A `spec-checks vendor` upgrade changes many files of `tools/spec-checks/` at once, and each needs its line. So does a first vendoring in a repo whose list already protects `tools/spec-checks/**`. Approve either with one question:
 
-1. On the branch, run `spec-checks vendor` yourself, with the installed plugin. Then run `git status --short tools/spec-checks`. Done when it shows no change: that proves the branch's files are the plugin's own. When it shows a change, the branch's copy differs from the plugin. Ask no single question then: tell the owner which files differ.
+1. Commit the vendored files on the branch. Then run `spec-checks vendor` yourself, with the installed plugin. Then run `git status --short tools/spec-checks`. Done when it shows no change: that proves the branch's files are the plugin's own. When it shows a change, the branch's copy differs from the plugin. Ask no single question then: tell the owner which files differ.
 2. Ask the owner one question. It names the check of step 1, the old and the new version from `tools/spec-checks/VERSION`, or only the plugin's version for a first vendoring, the number of files under `tools/spec-checks/` that verify refuses, and that the yes approves each of them, and only them.
 3. After the yes, add every approval line that verify prints for `tools/spec-checks/`, and no other. A yes to that question is the owner's yes to each of those files. When verify refuses another file too, ask about that file on its own.
 
