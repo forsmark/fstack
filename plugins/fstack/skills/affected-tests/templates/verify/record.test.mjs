@@ -8,7 +8,7 @@
  * differ, keep each test, and keep the next line: the fstack audit reads it to
  * tell this copy from an older one. The line is a hash of the template's code,
  * without its comments. When you merge in a newer template, take its line too.
- * fstack template 8440e9da8c78
+ * fstack template 16cc53ddab08
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -709,21 +709,39 @@ describe('verify.mjs', () => {
   });
 
   const SPEC_LINE = '  node tools/spec-checks/bin/spec-checks verify';
+  const SPEC_CLI = 'tools/spec-checks/bin/spec-checks';
+  const VERIFY = relative(ROOT, join(dirname(HERE), 'verify.mjs'));
 
   /**
-   * Runs `steps` on the branch `spec`, which adds a stand-in for the vendored
-   * spec-checks CLI. It prints `ran spec-checks <args>` and exits with
-   * FAKE_SPEC_STATUS, or 0.
+   * Runs `steps` on the branch `spec`. With `cli`, the branch adds a stand-in
+   * for the vendored spec-checks CLI, which prints `ran spec-checks <args>` and
+   * exits with FAKE_SPEC_STATUS, or 0. With `optIn`, it adds
+   * openspec/checks.json. With `checks`, it puts these commands first in
+   * CONFIG.checks of the branch's verify.mjs. The merge base has no list of
+   * protected configs, so that change passes.
    */
-  function onSpecChecksBranch(steps) {
+  function onSpecChecksBranch({ cli = true, optIn = false, checks = [] }, steps) {
     git('checkout', '-q', '-b', 'spec');
     try {
-      mkdirSync(join(work, 'tools/spec-checks/bin'), { recursive: true });
-      writeFileSync(
-        join(work, 'tools/spec-checks/bin/spec-checks'),
-        "console.log(`ran spec-checks ${process.argv.slice(2).join(' ')}`);\n" +
-          'process.exitCode = Number(process.env.FAKE_SPEC_STATUS ?? 0);\n',
-      );
+      if (cli) {
+        mkdirSync(join(work, dirname(SPEC_CLI)), { recursive: true });
+        writeFileSync(
+          join(work, SPEC_CLI),
+          "console.log(`ran spec-checks ${process.argv.slice(2).join(' ')}`);\n" +
+            'process.exitCode = Number(process.env.FAKE_SPEC_STATUS ?? 0);\n',
+        );
+      }
+      if (optIn) {
+        mkdirSync(join(work, 'openspec'), { recursive: true });
+        writeFileSync(join(work, 'openspec/checks.json'), '{}\n');
+      }
+      if (checks.length > 0) {
+        const code = readFileSync(join(work, VERIFY), 'utf8');
+        const start = /^([ \t]*checks: \[)/m;
+        assert.match(code, start, `found no CONFIG.checks in ${VERIFY} to put a check in`);
+        const added = checks.map((command) => JSON.stringify(command)).join(', ');
+        writeFileSync(join(work, VERIFY), code.replace(start, `$1${added},`));
+      }
       git('add', '-A');
       git('commit', '-q', '-m', 'Vendor the spec checks');
       steps();
@@ -741,6 +759,7 @@ describe('verify.mjs', () => {
     const end = lines.findIndex((line, at) => at > start && !line.startsWith('  '));
     return lines.slice(start + 1, end < 0 ? lines.length : end);
   };
+  const ranLines = (out) => out.split('\n').filter((line) => line.startsWith('ran '));
 
   it('starts no spec checks without tools/spec-checks/bin/spec-checks', () => {
     for (const args of [['--list'], ['--affected', '--list']]) {
@@ -753,34 +772,73 @@ describe('verify.mjs', () => {
     assert.doesNotMatch(out, /spec-checks/);
   });
 
-  it('runs the spec checks before the tests, in a full and an affected run, and --list names them', () => {
-    onSpecChecksBranch(() => {
-      for (const args of [[], ['--affected']]) {
-        const list = verify([...args, '--list', '--base', 'base']);
-        assert.equal(list.status, 0, list.out);
-        const commands = listed(list.out);
-        const at = commands.indexOf(SPEC_LINE);
-        assert.ok(at >= 0, list.out);
-        // The tests come after the spec checks.
-        assert.ok(at < commands.length - 1, list.out);
+  it('runs the spec checks after CONFIG.checks and before the tests in a full run, and --list names them', () => {
+    onSpecChecksBranch({ checks: [['pnpm', 'run', 'stub-check']] }, () => {
+      const list = verify(['--list', '--base', 'base']);
+      assert.equal(list.status, 0, list.out);
+      const commands = listed(list.out);
+      // A full run starts CONFIG.checks, the spec checks, then CONFIG.testAll
+      // and, with a scripts folder, CONFIG.testScripts. So the commands after
+      // the spec checks are the tests, and the ones before are CONFIG.checks.
+      const tests = SCRIPTS_DIR === null ? 1 : 2;
+      assert.equal(commands[0], '  pnpm run stub-check', list.out);
+      assert.equal(commands.filter((line) => line === SPEC_LINE).length, 1, list.out);
+      assert.equal(commands.indexOf(SPEC_LINE), commands.length - tests - 1, list.out);
 
-        const { status, out } = verify([...args, '--base', 'base']);
-        assert.equal(status, 0, out);
-        assert.match(out, /^ran spec-checks verify$/m);
-      }
-      assert.deepEqual(recorded().map((record) => record.scope).sort(), ['affected', 'full']);
+      const { status, out } = verify(['--base', 'base']);
+      assert.equal(status, 0, out);
+      const ran = ranLines(out);
+      assert.equal(ran[0], 'ran pnpm run stub-check', out);
+      assert.ok(ran.indexOf('ran spec-checks verify') > 0, out);
+      assert.deepEqual(recorded().map((record) => record.scope), ['full']);
+    });
+  });
+
+  it('runs the spec checks in an affected run, and --list names them', () => {
+    onSpecChecksBranch({}, () => {
+      const { status, out } = listThenVerify(['--affected', '--base', 'base']);
+      assert.equal(status, 0, out);
+      assert.ok(listed(out).includes(SPEC_LINE), out);
+      assert.match(out, /^ran spec-checks verify$/m);
+      assert.deepEqual(recorded().map((record) => record.scope), ['affected']);
+    });
+  });
+
+  it('runs the spec checks once when CONFIG.checks already runs them', () => {
+    onSpecChecksBranch({ checks: [['node', SPEC_CLI, 'verify']] }, () => {
+      const list = verify(['--list', '--base', 'base']);
+      assert.equal(list.status, 0, list.out);
+      assert.equal(listed(list.out).filter((line) => line === SPEC_LINE).length, 1, list.out);
+      const { status, out } = verify(['--base', 'base']);
+      assert.equal(status, 0, out);
+      assert.equal(ranLines(out).filter((line) => line === 'ran spec-checks verify').length, 1, out);
     });
   });
 
   it('fails and records nothing when the spec checks fail, and starts no test after them', () => {
-    onSpecChecksBranch(() => {
+    onSpecChecksBranch({}, () => {
       for (const args of [[], ['--affected']]) {
         const { status, out } = listThenVerify([...args, '--base', 'base'], { FAKE_SPEC_STATUS: '1' });
         assert.equal(status, 1, out);
-        const ran = out.split('\n').filter((line) => line.startsWith('ran '));
-        assert.equal(ran.at(-1), 'ran spec-checks verify', out);
+        assert.equal(ranLines(out).at(-1), 'ran spec-checks verify', out);
         assert.deepEqual(recorded(), []);
       }
+    });
+  });
+
+  it('fails before any command when openspec/checks.json exists and the spec-checks CLI does not', () => {
+    onSpecChecksBranch({ cli: false, optIn: true }, () => {
+      for (const args of [['--list'], ['--affected', '--list'], []]) {
+        const { status, out } = verify([...args, '--base', 'base']);
+        assert.equal(status, 1, out);
+        assert.match(out, /openspec\/checks\.json exists, but tools\/spec-checks\/bin\/spec-checks does not.*spec-checks vendor/);
+        assert.doesNotMatch(out, /^ran /m);
+      }
+      // The list failed, so it kept no hash, and the gate refuses the affected run.
+      const affected = verify(['--affected', '--base', 'base']);
+      assert.equal(affected.status, 1, affected.out);
+      assert.doesNotMatch(affected.out, /^ran /m);
+      assert.deepEqual(recorded(), []);
     });
   });
 });

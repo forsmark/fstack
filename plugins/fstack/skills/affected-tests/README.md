@@ -10,6 +10,10 @@ a project's scripts folder, and the project owns them:
   nothing. `--affected` refuses to run until `--list` printed the same list.
   When the project has the vendored spec checks at
   `tools/spec-checks/bin/spec-checks`, verify runs them too, before the tests.
+  It fails when `openspec/checks.json` exists and the CLI does not. A CI job
+  that runs verify then needs the install steps of the spec-checks plugin's
+  `templates/ci/spec-checks.yml`: the `openspec` CLI, and the project's
+  dependencies for `typescript`.
 - The scope rules, and a guard test that fails when a test reads a file in
   another package with no entry that runs it.
 - A machine-wide lock, so only one heavy job runs at a time.
