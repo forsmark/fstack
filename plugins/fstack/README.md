@@ -24,6 +24,26 @@ Opus, whatever model the session runs on. Each agent sets its own effort level:
 - `fstack:verifier`, medium: checks finished work against criteria, and changes nothing in the work. To see a test go red, it breaks the code in a throwaway worktree.
 - `fstack:researcher`, xhigh: answers one open question from many sources, and writes only its findings file.
 
+It also holds a hook that copies the main checkout's `.env` files into each
+new worktree. The fstack deny list stops Claude from reading a `.env` file, and
+Claude Code counts a `cp` of one as a read, so Claude cannot copy it itself.
+After a Bash call that runs `git worktree add`, and after `EnterWorktree`, the
+hook copies the files in its own process, and Claude gets only their names:
+
+- It copies the files that git ignores and that `.worktreeinclude` in the main
+  checkout names, in `.gitignore` syntax. Claude Code reads the same file for
+  the worktrees that it makes itself. Without the file, the patterns are
+  `.env` and `.env.*`.
+- It skips a file in a folder that git ignores as a whole, such as
+  `node_modules`, and a file that git does not ignore in the worktree.
+- It never overwrites a file that the worktree has.
+- It copies only into worktrees inside the main checkout, such as
+  `.claude/worktrees/<name>`. The deny list covers `.env` files only under the
+  session's folder, so a copy elsewhere, such as in `/tmp`, would be readable.
+
+Run its tests with `node --test plugins/fstack/test/*.test.mjs` from the repo
+root.
+
 Install it alone with:
 
 ```

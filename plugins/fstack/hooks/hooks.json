@@ -1,0 +1,41 @@
+{
+  "description": "Copy the main checkout's .env files, or the files that .worktreeinclude names, into each new worktree inside the checkout, after a tool call that can have made one. The deny list stops Claude from copying them itself.",
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "if": "Bash(git *)",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/worktree-include.mjs\"",
+            "timeout": 30
+          }
+        ]
+      },
+      {
+        "matcher": "EnterWorktree",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/worktree-include.mjs\"",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "if": "Bash(git *)",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/worktree-include.mjs\"",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}
