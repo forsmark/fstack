@@ -152,8 +152,9 @@ The list blocks:
 The `.env` rule also stops Claude from copying a `.env` file into a worktree:
 Claude Code counts `cp .env <folder>` as a read, and a Read rule also stops
 Write. A hook of the [fstack plugin](plugins/fstack/README.md) copies the
-files instead, after each `git worktree add`, into each new worktree inside the
-checkout. Claude gets only the names of the files.
+files instead. After a `git worktree add` or an `EnterWorktree`, it copies them
+into each worktree that the call made inside the checkout. Claude gets only
+the names of the files.
 
 Where the rules apply, as the
 [Claude Code permission docs](https://code.claude.com/docs/en/permissions)

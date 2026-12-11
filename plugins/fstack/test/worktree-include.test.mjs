@@ -1,15 +1,21 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { addsWorktree, dirOfCommand, matching } from '../hooks/worktree-include.mjs';
+import { addsWorktree, folderOf, matching } from '../hooks/worktree-include.mjs';
 
 const HOOK = fileURLToPath(new URL('../hooks/worktree-include.mjs', import.meta.url));
 
-// Git reads no config of this machine, and every commit has the same author.
+const scratch = mkdtempSync(join(tmpdir(), 'worktree-include-test-'));
+after(() => rmSync(scratch, { recursive: true, force: true }));
+
+const STATE = join(scratch, 'state');
+
+// Git reads no config of this machine, every commit has the same author, and
+// the records go to a folder of the test.
 const ENV = {
   ...process.env,
   GIT_CONFIG_GLOBAL: '/dev/null',
@@ -18,10 +24,8 @@ const ENV = {
   GIT_AUTHOR_EMAIL: 'test@example.com',
   GIT_COMMITTER_NAME: 'Test',
   GIT_COMMITTER_EMAIL: 'test@example.com',
+  WORKTREE_INCLUDE_STATE: STATE,
 };
-
-const scratch = mkdtempSync(join(tmpdir(), 'worktree-include-test-'));
-after(() => rmSync(scratch, { recursive: true, force: true }));
 
 let count = 0;
 const folder = () => {
@@ -46,7 +50,20 @@ const read = (root, file) => readFileSync(join(root, file), 'utf8');
 /** Runs the hook as Claude Code does, with the payload on stdin. */
 const runHook = (payload) => spawnSync(process.execPath, [HOOK], { input: JSON.stringify(payload), encoding: 'utf8', env: ENV });
 
-const bash = (cwd, command) => ({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command }, cwd });
+/**
+ * Runs one Bash call as Claude Code does: the hook before it, `action`, then
+ * the hook after it, with the cwd of each step. Returns the result of the hook
+ * after the call.
+ */
+function call(command, action, { cwd, cwdAfter = cwd, event = 'PostToolUse' }) {
+  const id = `toolu_${count++}`;
+  const payload = (hook_event_name, at) => ({ hook_event_name, session_id: 'test', tool_use_id: id, tool_name: 'Bash', tool_input: { command }, cwd: at });
+  const before = runHook(payload('PreToolUse', cwd));
+  assert.equal(before.status, 0, before.stderr);
+  assert.equal(before.stdout, '');
+  action();
+  return runHook(payload(event, cwdAfter));
+}
 
 /**
  * A repo with local files as a project has them: a .env that only its owner
@@ -69,11 +86,9 @@ function project() {
   return root;
 }
 
-/** Adds a worktree on a new branch, then runs the hook on that command. */
+/** Adds a worktree on a new branch through the hook, as Claude's Bash call does. */
 function addWorktree(root, path, branch = `b${count++}`) {
-  const command = `git worktree add ${path} -b ${branch}`;
-  git(root, 'worktree', 'add', '-q', path, '-b', branch);
-  return runHook(bash(root, command));
+  return call(`git worktree add ${path} -b ${branch}`, () => git(root, 'worktree', 'add', '-q', path, '-b', branch), { cwd: root });
 }
 
 test('a git worktree add counts, also with git -C, and EnterWorktree counts', () => {
@@ -84,10 +99,12 @@ test('a git worktree add counts, also with git -C, and EnterWorktree counts', ()
   assert.equal(addsWorktree({ tool_name: 'Bash', tool_input: { command: 'git status' } }), false);
 });
 
-test('the folder of a command comes from a leading cd or a git -C', () => {
-  assert.equal(dirOfCommand('cd /repo && git worktree add x'), '/repo');
-  assert.equal(dirOfCommand('git -C "/my repo" worktree add x'), '/my repo');
-  assert.equal(dirOfCommand('git worktree add x'), null);
+test('the folder of the worktree add comes from a leading cd, then its own git -C', () => {
+  assert.equal(folderOf('cd /repo && git worktree add x', '/cwd'), '/repo');
+  assert.equal(folderOf('git -C "/my repo" worktree add x', '/cwd'), '/my repo');
+  assert.equal(folderOf('cd /a && git -C b worktree add x', '/cwd'), '/a/b');
+  assert.equal(folderOf('git -C /other fetch && git worktree add x', '/cwd'), '/cwd');
+  assert.equal(folderOf('git worktree add x', '/cwd'), '/cwd');
 });
 
 test('patterns match by the rules of .gitignore', () => {
@@ -122,12 +139,34 @@ test('the note names the copied files and holds none of their contents', () => {
   assert.doesNotMatch(result.stdout, /main-secret|WEB=local/);
 });
 
-test('a file the worktree already has stays as it is', () => {
+test('only the worktree that the call made gets files', () => {
+  const root = project();
+  addWorktree(root, '.claude/worktrees/a');
+  const old = join(root, '.claude/worktrees/a');
+  rmSync(join(old, '.env'));
+  const result = addWorktree(root, '.claude/worktrees/b');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(read(join(root, '.claude/worktrees/b'), '.env'), 'KEY=main-secret\n');
+  assert.equal(existsSync(join(old, '.env')), false);
+  assert.doesNotMatch(result.stdout, /worktrees\/a/);
+});
+
+test('a call that names a worktree add but makes none copies nothing', () => {
   const root = project();
   git(root, 'worktree', 'add', '-q', '.claude/worktrees/a', '-b', 'a');
+  const result = call('git commit --allow-empty -m "note on git worktree add"', () => git(root, 'commit', '-q', '--allow-empty', '-m', 'note'), { cwd: root });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, '');
+  assert.equal(existsSync(join(root, '.claude/worktrees/a/.env')), false);
+});
+
+test('a file the worktree already has stays as it is', () => {
+  const root = project();
   const tree = join(root, '.claude/worktrees/a');
-  write(tree, '.env', 'KEY=own\n');
-  const result = runHook(bash(root, 'git worktree add .claude/worktrees/a -b a'));
+  const result = call('git worktree add .claude/worktrees/a -b a', () => {
+    git(root, 'worktree', 'add', '-q', '.claude/worktrees/a', '-b', 'a');
+    write(tree, '.env', 'KEY=own\n');
+  }, { cwd: root });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(read(tree, '.env'), 'KEY=own\n');
   assert.equal(read(tree, 'apps/web/.env.local'), 'WEB=local\n');
@@ -162,30 +201,75 @@ test('a file that git does not ignore in the worktree stays out of it', () => {
   git(root, 'commit', '-q', '-am', 'only .env');
   git(root, 'switch', '-q', 'main');
   const tree = join(root, '.claude/worktrees/p');
-  git(root, 'worktree', 'add', '-q', '.claude/worktrees/p', 'plain');
-  runHook(bash(root, 'git worktree add .claude/worktrees/p plain'));
+  call('git worktree add .claude/worktrees/p plain', () => git(root, 'worktree', 'add', '-q', '.claude/worktrees/p', 'plain'), { cwd: root });
   assert.equal(read(tree, '.env'), 'KEY=main-secret\n');
   assert.equal(existsSync(join(tree, 'apps/web/.env.local')), false);
 });
 
-test('a command that adds no worktree copies nothing', () => {
+test('a folder that a pattern matches, a link to a folder and a broken link are skipped', () => {
   const root = project();
-  git(root, 'worktree', 'add', '-q', '.claude/worktrees/a', '-b', 'a');
-  const result = runHook(bash(root, 'git status'));
+  write(root, '.env.d/one', 'ONE=1\n');
+  symlinkSync(join(root, '.env.d'), join(root, '.env.dir'));
+  symlinkSync(join(root, 'gone'), join(root, '.env.broken'));
+  write(root, 'shared/web.env', 'SHARED=1\n');
+  symlinkSync(join(root, 'shared/web.env'), join(root, '.env.shared'));
+  const result = addWorktree(root, '.claude/worktrees/a');
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(existsSync(join(root, '.claude/worktrees/a/.env')), false);
+  const tree = join(root, '.claude/worktrees/a');
+  assert.equal(read(tree, '.env'), 'KEY=main-secret\n');
+  assert.equal(existsSync(join(tree, '.env.d')), false);
+  assert.equal(existsSync(join(tree, '.env.dir')), false);
+  assert.equal(existsSync(join(tree, '.env.broken')), false);
+  // A link to a file comes over as a regular file.
+  assert.equal(read(tree, '.env.shared'), 'SHARED=1\n');
+  assert.equal(statSync(join(tree, '.env.shared')).isFile(), true);
 });
 
-test('a worktree add from a cd into the repo finds the repo', () => {
+test('a path that git cannot judge in the worktree is skipped, and the other files come over', () => {
   const root = project();
-  git(root, 'worktree', 'add', '-q', '.claude/worktrees/a', '-b', 'a');
-  const result = runHook(bash(folder(), `cd ${root} && git worktree add .claude/worktrees/a -b a`));
+  git(root, 'switch', '-q', '-c', 'linked');
+  rmSync(join(root, 'apps/web'), { recursive: true });
+  symlinkSync(join(folder()), join(root, 'apps/web'));
+  git(root, 'add', '-A');
+  git(root, 'commit', '-q', '-m', 'apps/web is a link');
+  git(root, 'switch', '-q', 'main');
+  write(root, 'apps/web/.env.local', 'WEB=local\n');
+  const tree = join(root, '.claude/worktrees/l');
+  const result = call('git worktree add .claude/worktrees/l linked', () => git(root, 'worktree', 'add', '-q', '.claude/worktrees/l', 'linked'), { cwd: root });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(read(tree, '.env'), 'KEY=main-secret\n');
+  assert.deepEqual(readdirSync(join(tree, 'apps/web')), []);
+});
+
+test('a relative cd works when the cwd after the call is the new folder', () => {
+  const root = project();
+  const sub = join(root, 'apps/web');
+  const result = call('cd apps/web && git worktree add ../../.claude/worktrees/a -b a', () => git(sub, 'worktree', 'add', '-q', '../../.claude/worktrees/a', '-b', 'a'), { cwd: root, cwdAfter: sub });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(read(join(root, '.claude/worktrees/a'), '.env'), 'KEY=main-secret\n');
 });
 
-test('a folder in no git repo is left alone', () => {
-  const result = runHook(bash(folder(), 'git worktree add x'));
+test('a call that fails after the worktree add still copies', () => {
+  const root = project();
+  const result = call('git worktree add .claude/worktrees/a -b a && false', () => git(root, 'worktree', 'add', '-q', '.claude/worktrees/a', '-b', 'a'), { cwd: root, event: 'PostToolUseFailure' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).hookSpecificOutput.hookEventName, 'PostToolUseFailure');
+  assert.equal(read(join(root, '.claude/worktrees/a'), '.env'), 'KEY=main-secret\n');
+});
+
+test('a step after the call with no record copies nothing', () => {
+  const root = project();
+  git(root, 'worktree', 'add', '-q', '.claude/worktrees/a', '-b', 'a');
+  const result = runHook({ hook_event_name: 'PostToolUse', session_id: 'test', tool_use_id: 'toolu_none', tool_name: 'Bash', tool_input: { command: 'git worktree add .claude/worktrees/a -b a' }, cwd: root });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(existsSync(join(root, '.claude/worktrees/a/.env')), false);
+});
+
+test('a folder in no git repo is left alone, and the step before never blocks', () => {
+  const dir = folder();
+  const result = call('git worktree add x', () => {}, { cwd: dir });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout, '');
+  const gone = runHook({ hook_event_name: 'PreToolUse', session_id: 'test', tool_use_id: 'toolu_gone', tool_name: 'Bash', tool_input: { command: 'git worktree add x' }, cwd: join(dir, 'missing') });
+  assert.equal(gone.status, 0, gone.stderr);
 });

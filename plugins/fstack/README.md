@@ -25,18 +25,26 @@ Opus, whatever model the session runs on. Each agent sets its own effort level:
 - `fstack:researcher`, xhigh: answers one open question from many sources, and writes only its findings file.
 
 It also holds a hook that copies the main checkout's `.env` files into each
-new worktree. The fstack deny list stops Claude from reading a `.env` file, and
-Claude Code counts a `cp` of one as a read, so Claude cannot copy it itself.
-After a Bash call that runs `git worktree add`, and after `EnterWorktree`, the
-hook copies the files in its own process, and Claude gets only their names:
+worktree that Claude makes. The fstack deny list stops Claude from reading a
+`.env` file, and Claude Code counts a `cp` of one as a read, so Claude cannot
+copy it itself. The hook copies the files in its own process, and Claude gets
+only their names:
 
+- Before a Bash call that runs `git worktree add`, and before `EnterWorktree`,
+  the hook records the repo's worktrees. After the call, it copies only into
+  the worktrees that the call made. A worktree that was there before, such as
+  one of another session, stays as it is.
 - It copies the files that git ignores and that `.worktreeinclude` in the main
   checkout names, in `.gitignore` syntax. Claude Code reads the same file for
   the worktrees that it makes itself. Without the file, the patterns are
   `.env` and `.env.*`.
-- It skips a file in a folder that git ignores as a whole, such as
-  `node_modules`, and a file that git does not ignore in the worktree.
-- It never overwrites a file that the worktree has.
+- Unlike Claude Code, it copies no file out of a folder that git ignores as a
+  whole, such as `node_modules`, even when `.worktreeinclude` names the file.
+  To have such a file copied, ignore the file in `.gitignore`, not its folder.
+- It copies a regular file, or a link to one as a regular file. It skips a
+  folder, a broken link, and a file that git does not ignore in the worktree.
+- It never overwrites a file that the worktree has, and it keeps the file's
+  mode.
 - It copies only into worktrees inside the main checkout, such as
   `.claude/worktrees/<name>`. The deny list covers `.env` files only under the
   session's folder, so a copy elsewhere, such as in `/tmp`, would be readable.
