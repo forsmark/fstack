@@ -1,6 +1,6 @@
 # Apply a change
 
-Apply builds what the gate approved. A change can ship with every task ticked and the suite green, and still leave a SHALL sentence untrue. These rules close four ways that happens: a correction that reaches only one task, a verification that checks the wrong thing, a test that cannot go red, and a test that cannot disagree with the code.
+Apply builds what the gate approved. A change can ship with every task ticked and the suite green, and still leave a SHALL sentence untrue. These rules close four ways that happens: a correction that reaches only one task, a verification that checks the wrong thing, a test that cannot go red, and a test that checks the code rather than the behavior.
 
 Run the `openspec-apply-change` skill. Follow these rules as you work through tasks.md.
 
@@ -24,12 +24,13 @@ A test goes **red** when it runs and fails. A test that never went red may check
 
 When the test passes at step 2, it checks something other than the scenario, or the behavior exists already. Find out which before you build. A scenario that gets a `none` entry has no test to go red.
 
-## Write a test that can disagree with the code
+## Test the behavior, one scenario at a time
 
-A test that went red once can still check the code against itself. Two kinds of test do that:
+A test that went red once can still check the code against itself, or check behavior that nobody asked for. Three habits cause that:
 
-- A **tautological test** computes its expected value the way the code does, such as `expect(total(items)).toBe(items.reduce((sum, i) => sum + i.price, 0))`. It passes by construction. Take the expected value from a source outside the code: a value you worked out by hand, an example in the scenario, or the spec. Write `expect(total([{ price: 10 }, { price: 5 }])).toBe(15)`.
-- A **test tied to the implementation** mocks the project's own modules, calls a private function, counts calls, or reads the database where the interface would answer. It goes red when a refactor keeps the behavior, and it can stay green when the behavior breaks. Test through the interface that the scenario names. For a stored user, create the user, get it back through the same interface, and check the name.
+- A **tautological test** computes its expected value the way the code does, such as `expect(invoiceTotal(parts)).toBe(parts.reduce((sum, p) => sum + p.price, 0))`. It passes by construction. Take the expected value from a source outside the code: a value you worked out by hand, an example in the scenario, or the spec. Write `expect(invoiceTotal([{ price: 120 }, { price: 35 }])).toBe(155)`.
+- A **test tied to the implementation** mocks the project's own modules, calls a private function, counts calls, or reads the database past the interface that returns the value. It goes red when a refactor keeps the behavior, and it can stay green when the behavior breaks. Test through the interface that the scenario names. A check of a stored value, which the section "Verify the scenario, not something next to it" prefers, reads the value back through that interface, such as the mechanic field of the booking that a lookup returns.
+- **All tests first** writes the tests of many scenarios before any of their code. Those tests check imagined behavior, and they fix the shape of each test before the code teaches you anything. Build one scenario at a time: its test, its red, its code. Then start the next scenario.
 
 Mock only at the edges of the system: external APIs, time, randomness, and sometimes the database or the file system. Use the project's own modules as they are.
 
