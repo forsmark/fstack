@@ -340,11 +340,30 @@ test('hasTestRunner reads a JSON file that holds no object as no runner', () => 
 test('the default list protects the configs of a pnpm and turbo repo, and the guard', async () => {
   const { parseList, protectionOf } = await import(pathToFileURL(join(AFFECTED_TEMPLATES, 'verify/protected-configs.mjs')).href);
   const list = parseList(readFileSync(join(AFFECTED_TEMPLATES, 'verify/protected-configs.txt'), 'utf8'));
-  for (const path of ['eslint.config.mjs', 'apps/web/eslint.config.base.mjs', '.eslintrc.json', '.prettierrc', 'prettier.config.mjs', '.editorconfig', 'tsconfig.json', 'apps/web/tsconfig.build.json', 'packages/typescript-config/base.json', 'packages/eslint-config/base.js', 'scripts/verify.mjs', 'scripts/verify/protected-configs.mjs', 'scripts/verify/protected-configs.txt']) {
+  for (const path of ['eslint.config.mjs', 'apps/web/eslint.config.base.mjs', '.eslintrc.json', '.prettierrc', 'prettier.config.mjs', '.editorconfig', 'tsconfig.json', 'apps/web/tsconfig.build.json', 'packages/typescript-config/base.json', 'packages/eslint-config/base.js', 'scripts/verify.mjs', 'scripts/verify/protected-configs.mjs', 'scripts/verify/protected-configs.txt', 'tools/spec-checks/bin/spec-checks', 'tools/spec-checks/lib/coverage.mjs', 'tools/spec-checks/lib/view/server.mjs', 'tools/spec-checks/VERSION']) {
     assert.deepEqual(protectionOf(list, path), { keys: [] }, path);
   }
   assert.deepEqual(protectionOf(list, 'apps/web/package.json').keys, ['eslintConfig', 'prettier', 'scripts.format', 'scripts.lint', 'scripts.typecheck']);
-  for (const path of ['scripts/verify/config-approvals.txt', 'scripts/verify/affected.mjs', 'vitest.config.ts', 'turbo.json']) assert.equal(protectionOf(list, path), null, path);
+  for (const path of ['scripts/verify/config-approvals.txt', 'scripts/verify/affected.mjs', 'vitest.config.ts', 'turbo.json', 'docs/tools/spec-checks/x.mjs']) assert.equal(protectionOf(list, path), null, path);
+});
+
+test('the protected configs must cover a vendored spec-checks CLI', () => {
+  const dir = fullRepo();
+  const state = () => affectedCheck(audit(dir, env()), 'spec-checks-protected');
+  // No vendored CLI: no check.
+  assert.equal(state(), undefined);
+  write(dir, 'tools/spec-checks/bin/spec-checks', '// the CLI\n');
+  assert.equal(state().state, 'ok');
+  edit(dir, 'scripts/verify/protected-configs.txt', (text) => text.replace(/^tools\/spec-checks\/\*\*$/m, ''));
+  assert.equal(state().state, 'missing');
+  assert.match(state().detail, /does not protect tools\/spec-checks\/bin\/spec-checks/);
+  // A line for the CLI alone, or keys after a glob, read as the guard reads them.
+  write(dir, 'scripts/verify/protected-configs.txt', 'tools/spec-checks/bin/*\n');
+  assert.equal(state().state, 'ok');
+  write(dir, 'scripts/verify/protected-configs.txt', 'tools/spec-checks/** version\n');
+  assert.equal(state().state, 'missing');
+  write(dir, 'scripts/verify/protected-configs.txt', 'spec-checks\n');
+  assert.equal(state().state, 'ok');
 });
 
 test('a changed protected-config module is old, and an edited list or approvals file is not', () => {

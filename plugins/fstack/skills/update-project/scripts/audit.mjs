@@ -22,6 +22,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node
 import { homedir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseList, protectionOf } from '../../affected-tests/templates/verify/protected-configs.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SKILLS = resolve(HERE, '..', '..');
@@ -674,6 +675,8 @@ function affectedTestsPart(repo) {
       ? check('protected-configs', 'ok', 'verify checks the protected configs')
       : check('protected-configs', 'missing', 'verify does not check the protected configs, so a branch can loosen a lint, format or compiler config unseen'),
   );
+  const vendored = vendoredCliCheck(repo);
+  if (vendored) checks.push(vendored);
   checks.push(askRuleCheck(repo));
   const base = /^\s*base:\s*['"]([^'"]+)['"]/m.exec(verify);
   checks.push(baseCheck('scripts/verify.mjs', base ? base[1] : null, mergeStyle(agentText(repo))));
@@ -687,6 +690,23 @@ export function loadsGuard(text) {
     .map((t) => t.text)
     .join(' ');
   return /\bimport \( ['"]\.\/verify\/protected-configs\.mjs['"] \)|\bfrom ['"]\.\/verify\/protected-configs\.mjs['"]/.test(code);
+}
+
+/** The vendored spec-checks CLI that verify runs. */
+export const VENDORED_CLI = 'tools/spec-checks/bin/spec-checks';
+
+/**
+ * Whether the repo's list of protected configs covers the vendored spec-checks
+ * CLI, read with the guard's own matching. verify runs that CLI, so a branch
+ * could swap it for a stub that passes. Null when the repo has no vendored CLI
+ * or no list.
+ */
+function vendoredCliCheck(repo) {
+  const list = read(join(repo, 'scripts', 'verify', 'protected-configs.txt'));
+  if (list == null || !existsSync(join(repo, VENDORED_CLI))) return null;
+  return protectionOf(parseList(list), VENDORED_CLI)?.keys.length === 0
+    ? check('spec-checks-protected', 'ok', `scripts/verify/protected-configs.txt protects ${VENDORED_CLI}`)
+    : check('spec-checks-protected', 'missing', `scripts/verify/protected-configs.txt does not protect ${VENDORED_CLI}, so a branch can swap the spec checks that verify runs for a stub that passes`);
 }
 
 /** Whether the project's .claude/settings.json asks the owner before an edit of the approvals. */

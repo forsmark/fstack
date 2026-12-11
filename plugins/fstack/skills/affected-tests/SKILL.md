@@ -56,13 +56,14 @@ The check refuses every edit, delete, rename or mode change of a protected file 
 - TypeScript: `tsconfig*.json`, as whole files. `tsconfig.json` is in because typecheck is a check that verify runs: `"strict": false`, `skipLibCheck` or a wider `exclude` passes it without a fix to the code. The ecc hook that this follows leaves it out, because a tsconfig edit is ordinary work. Here that work costs one approval.
 - The shared config packages of a pnpm and turbo repo: `packages/typescript-config/**` and `packages/eslint-config/**`.
 - `package.json`, by key: `eslintConfig`, `prettier`, and the `lint`, `format` and `typecheck` scripts. The rest of the file changes with the dependencies, so it stays out.
+- The vendored spec-checks CLI: `tools/spec-checks/**`. verify runs it, so a stub in its place would pass every spec check.
 - The guard itself: `scripts/verify.mjs`, whose CONFIG.checks runs lint and typecheck, `scripts/verify/protected-configs.mjs` and the list.
 
 The list leaves out `turbo.json` and the configs of Vite, Vitest, Jest and Playwright, as their edits are ordinary work. It also leaves out `scripts/verify/affected.mjs`, where agents add EXTRA_TESTS entries. A config can import another file, such as `./eslint/rules.js`. That file is open until the project lists it. A project adds a line for each file it wants held.
 
 A glob without a `/` matches the file name at any depth. A glob with one matches from the root. Keys after a JSON file's glob protect only those keys. When several lines match a file, a line without keys protects the whole file. Otherwise the file's protected keys are those of every matching line.
 
-A later change to CONFIG in `scripts/verify.mjs`, and a merge of a newer template into `verify.mjs` or `verify/protected-configs.mjs`, waits for the owner like any other protected change. The first stack change after new-project adds its configs as first configs, and needs two approvals: one for its CONFIG edit of `scripts/verify.mjs`, and one for its lines in `scripts/verify/protected-configs.txt`.
+A later change to CONFIG in `scripts/verify.mjs`, a merge of a newer template into `verify.mjs` or `verify/protected-configs.mjs`, and a `spec-checks vendor` upgrade of `tools/spec-checks/`, wait for the owner like any other protected change. The first stack change after new-project adds its configs as first configs, and needs two approvals: one for its CONFIG edit of `scripts/verify.mjs`, and one for its lines in `scripts/verify/protected-configs.txt`.
 
 verify reads the list as it is at the merge base, so a branch that shortens the list changes nothing for its own run. The list protects itself, so a change to it waits for the owner too. A merge base without the list checks nothing: that branch adopts the check, and the list says so.
 
@@ -91,6 +92,8 @@ The owner approves one file at one content. The approval is a line that the bran
 verify prints the line to fill in, with the hash as it is now. For a whole file it is `git hash-object <path>`. For a file that the list protects by key, such as `package.json`, it is a hash of the protected keys' values, so a later change to a dependency keeps the approval. For a deleted file it is `deleted`. An approved file whose protected content changes again waits again. Only the approvals that the branch adds count: a hash and path on more lines than the merge base holds. So an old approval cannot pass a return to an old config, and the owner approves such a return with the same line again.
 
 Only the session that talks with the owner writes an approval, after the owner's own message says yes to that file, and it names the line in its report. A worker never writes one. It fixes the code, or reports the config change it needs.
+
+A `spec-checks vendor` upgrade changes many files of `tools/spec-checks/` at once, and each needs its line. Ask the owner one question for the whole upgrade. It names the old and the new version from `tools/spec-checks/VERSION`, the number of changed files that verify refuses, and that the yes approves each of them, and only them. A yes to that question is the owner's yes to each of those files. Then add every approval line that verify prints for `tools/spec-checks/`, and no other. When verify refuses another file too, ask about that file on its own.
 
 The project's `.claude/settings.json` holds ask rules for the approvals file, `Edit(scripts/verify/config-approvals.txt)` and `Edit(**/scripts/verify/config-approvals.txt)`, the second for worktrees below the session's folder. Then each Edit or Write of the file asks the owner, in every permission mode. Claude Code auto-approves no tool that an explicit ask rule matches, not in `bypassPermissions` mode either, and a `-p` run denies it.
 
