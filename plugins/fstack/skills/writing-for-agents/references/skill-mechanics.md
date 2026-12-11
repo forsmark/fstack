@@ -20,7 +20,7 @@ The choice trades the two costs of [../SKILL.md](../SKILL.md):
 | Frontmatter | The person can start it | Claude can start it | The description is in context |
 | --- | --- | --- | --- |
 | (default) | Yes | Yes | Yes |
-| `disable-model-invocation: true` | Yes | Only when the person's message names it | No |
+| `disable-model-invocation: true` | Yes | Only when the person's message holds `/name` as a word of its own | No |
 | `user-invocable: false` | No | Yes | Yes |
 
 A **model-invoked** skill keeps its description in context, so Claude can start it on its own, and so can another skill. The description is the skill's top-level context pointer, and it stays loaded on every turn. That is a permanent context load, paid for discovery. Write the description for the model, with the trigger branches, and apply the pointer rules of [../SKILL.md](../SKILL.md) in full.

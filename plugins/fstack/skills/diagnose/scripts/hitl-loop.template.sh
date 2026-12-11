@@ -11,7 +11,9 @@
 #   step "<instruction>"       shows the instruction and waits for Enter
 #   capture VAR "<question>"   shows the question and reads the answer into VAR
 #
-# At the end the script prints each captured value as KEY=VALUE.
+# At the end the script prints each captured value as KEY=VALUE, in the order
+# of the captures. Name a captured variable in capital letters, such as
+# STATUS. A name that starts with __ is the script's own.
 #
 # capture prints its value back in the terminal, and the user pastes it into
 # the session. So capture what the user sees, and leave a sign-in to the user
@@ -19,16 +21,19 @@
 
 set -euo pipefail
 
+__CAPTURED=()
+
 step() {
   printf '\n>>> %s\n' "$1"
-  read -r -p "    [Enter when done] " _
+  read -r -p "    [Enter when done] " _ || true
 }
 
 capture() {
-  local var="$1" question="$2" answer
-  printf '\n>>> %s\n' "$question"
-  read -r -p "    > " answer
-  printf -v "$var" '%s' "$answer"
+  local __var="$1" __question="$2" __answer=""
+  printf '\n>>> %s\n' "$__question"
+  read -r -p "    > " __answer || true
+  printf -v "$__var" '%s' "$__answer"
+  __CAPTURED+=("$__var")
 }
 
 # --- edit below ---------------------------------------------------------
@@ -42,5 +47,6 @@ capture ERROR_MSG "Paste the error message, or 'none':"
 # --- edit above ---------------------------------------------------------
 
 printf '\n--- Captured ---\n'
-printf 'ERRORED=%s\n' "$ERRORED"
-printf 'ERROR_MSG=%s\n' "$ERROR_MSG"
+for __name in ${__CAPTURED[@]+"${__CAPTURED[@]}"}; do
+  printf '%s=%s\n' "$__name" "${!__name}"
+done

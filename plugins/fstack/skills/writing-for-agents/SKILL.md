@@ -75,7 +75,7 @@ A leading word works in two places:
 - In the body, the agent does the same thing each time the word appears. In a flat list of reference, the word directs attention to one kind of thing to look for.
 - In a pointer, the word helps the agent find the material. When the same word is in your prompts, your docs and your code, the agent links them.
 
-Look for places to use a leading word, such as three adjectives repeated at three places, or a pointer that spends a sentence on one idea. Examples:
+Hunt for places to use a leading word, such as three adjectives repeated at three places, or a pointer that spends a sentence on one idea. Assume that each document holds restatements that a leading word can replace, and find them. Examples:
 
 - "fast, deterministic, low-overhead" becomes *tight*, as in a tight loop.
 - "a loop you believe in" becomes *red*: the loop goes red on the bug, or it does not. A vague gate becomes a state that the agent can observe.

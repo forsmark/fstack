@@ -5,7 +5,7 @@ description: Diagnosis loop for hard bugs and performance regressions. Build a t
 
 # Diagnose
 
-A discipline for hard bugs, in six phases. Skip a phase only when you can say why.
+A discipline for hard bugs, in six phases. Skip a phase only when you state why.
 
 Before you read the code, read `GLOSSARY.md` and the specs of the area, when the project has them. They give the names of the modules and the rules the code must keep.
 
@@ -23,7 +23,7 @@ When the redacted output is not enough to diagnose the bug, say so, and ask the 
 
 ## 1. Build a loop
 
-This phase is the skill. With a tight loop that goes red on this bug, you will find the cause: bisection, hypotheses and instrumentation all run on the loop. Without one, reading the code does not find the cause. Spend most of your effort here, and keep trying.
+This phase is the skill. With a tight loop that goes red on this bug, you will find the cause: bisection, hypotheses and instrumentation all run on the loop. Without one, reading the code does not find the cause. Spend most of your effort here. Be aggressive and creative, and refuse to give up.
 
 Ways to build a loop, in about this order:
 
@@ -64,24 +64,24 @@ Form no hypothesis until a loop exists.
 
 Done when you can name one command that you ran at least once, with its invocation and its redacted output shown, and the command is:
 
-- [ ] **red-capable**: it runs the bug's code path and checks the user's exact symptom, so it goes red on this bug and green once the bug is fixed;
-- [ ] **deterministic**: the same verdict on each run, or for a bug that comes and goes, a pinned and high reproduction rate;
-- [ ] **fast**: seconds, not minutes;
-- [ ] **unattended**: you can run it alone, with a person in it only through the script for a person.
+- [ ] **Red-capable**: it runs the bug's code path and checks the user's exact symptom, so it goes red on this bug and green once the bug is fixed.
+- [ ] **Deterministic**: it gives the same verdict on each run. For a bug that comes and goes, it has a pinned and high reproduction rate.
+- [ ] **Fast**: it takes seconds, not minutes.
+- [ ] **Unattended**: you can run it alone, with a person in it only through the script for a person.
 
 When you notice that you read code to build a theory before this command exists, stop, and go back to the loop. A hypothesis without a loop is the failure this skill prevents.
 
 ## 2. Reproduce and minimise
 
-Run the loop, and see it go red. Check that:
+Run the loop, and see it go red. Check each item:
 
-- [ ] the loop shows the failure that the user described, not a different failure close to it;
-- [ ] the failure repeats across runs, or for a bug that comes and goes, repeats at a rate high enough to debug;
-- [ ] you captured the exact symptom, such as the error message, the wrong output or the slow time, so that the later phases can check the fix against it.
+- [ ] The loop shows the failure that the user described, not a different failure close to it.
+- [ ] The failure repeats across runs. For a bug that comes and goes, it repeats at a rate high enough to debug.
+- [ ] You captured the exact symptom, such as the error message, the wrong output or the slow time, so that the later phases can check the fix against it.
 
 Then shrink the repro to the smallest case that still goes red. Remove inputs, callers, config, data and steps one at a time, and run the loop after each cut. A minimal repro leaves fewer parts to suspect in phase 3, and it becomes the regression test in phase 5.
 
-Done when each remaining part is required: removing any one of them turns the loop green.
+Done when each check above holds, and each remaining part of the repro is required: removing any one of them turns the loop green.
 
 ## 3. Hypothesise
 
@@ -111,6 +111,8 @@ Add only the logs that a prediction needs, never "log everything and grep".
 Tag each debug log with one unique prefix, such as `[DEBUG-a4f2]`. Then one `grep` for the prefix finds every log to remove at the end.
 
 For a performance regression, logs usually mislead. Measure a baseline first, with a timing script, `performance.now()`, a profiler or a query plan. Then bisect. Measure first, and fix second.
+
+When the probes rule out every hypothesis, go back to phase 3 with what they showed, and write new ones.
 
 Done when a probe confirmed one hypothesis and ruled out the others it can tell apart.
 
