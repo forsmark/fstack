@@ -86,6 +86,7 @@ The skills ship in the `fstack` plugin, so each one runs as
 | [writing-for-agents](plugins/fstack/skills/writing-for-agents/README.md) | A reference for documents that agents read: skills, agent files, `AGENTS.md` and `CLAUDE.md`. Ported from Matt Pocock's skills. |
 | [diagnose](plugins/fstack/skills/diagnose/README.md) | A diagnosis loop for hard bugs: build a command that goes red on the bug before you guess at a cause. Ported from Matt Pocock's skills. |
 | [grill](plugins/fstack/skills/grill/README.md) | Interviews you about a plan in rounds of questions until no decision is left open. Ported from Matt Pocock's skills. |
+| [handoff](plugins/fstack/skills/handoff/README.md) | Writes a handoff document that lets a fresh session continue the work. usage-limits asks for one at 90%. Ported from Matt Pocock's skills. |
 | [openspec-migrate](plugins/fstack/skills/openspec-migrate/README.md) | Temporary. Moves one repo to OpenSpec 2.1 skills. |
 
 The plugin also ships four agents for orchestrate. `fstack:reader` reads on
@@ -352,7 +353,7 @@ the steps below show.
 
 | Part | Needs | Change before you install |
 | --- | --- | --- |
-| Mods: cache-warmer, email-guard, usage-limits, pocket, image-preview, ketch-first | A Claude Code build that loads mods. A mod is a plugin whose `hooks/hooks.json` names TypeScript modules under `"modules"`. | email-guard: put the user's addresses in `~/.config/email-guard/emails`, one per line. Without the file it guards the global git `user.email`. ketch-first: nothing. It does nothing without `ketch`. pocket: to see the count in Herdr's sidebar, add `$pocket` to Herdr's agent rows, as its README shows. |
+| Mods: cache-warmer, email-guard, usage-limits, pocket, image-preview, ketch-first | A Claude Code build that loads mods. A mod is a plugin whose `hooks/hooks.json` names TypeScript modules under `"modules"`. | email-guard: put the user's addresses in `~/.config/email-guard/emails`, one per line. Without the file it guards the global git `user.email`. ketch-first: nothing. It does nothing without `ketch`. usage-limits: install the fstack plugin too, for the handoff skill that its 90% note names. pocket: to see the count in Herdr's sidebar, add `$pocket` to Herdr's agent rows, as its README shows. |
 | spec-checks | Node 22 or later, the `openspec` CLI 2.1.0, git. The coverage check loads `typescript` from the project. | None |
 | humanize | Nothing | None |
 | affected-tests | Node 22 or later. The heavy lock needs `flock`, so it is Linux only. | None |
@@ -361,7 +362,7 @@ the steps below show.
 | update-project | Node 22 or later, git. The same plugins and CLIs as new-project for the parts it adopts. | None |
 | orchestrate | Nothing. With the usage-limits plugin, it reads the usage before a large split. | None |
 | design-loop | An OpenPencil Cloud server that the user's browser and the session both reach, added to Claude Code as the MCP server `openpencil`. | None. Without a server the skill does nothing. |
-| writing-for-agents, diagnose, grill | Nothing | None |
+| writing-for-agents, diagnose, grill, handoff | Nothing | None |
 | openspec-migrate | The `openspec` CLI 2.1.0. | Temporary and personal. It ships with the other skills, and only the user can start it. Leave it unused. |
 | simple-technical | Nothing | None |
 | global/CLAUDE.md | The pocket plugin, for its Questions section. The fstack plugin, for its Agents section. | It holds the owner's GitHub noreply address and stack. Write the user's own in their place, or skip it. |

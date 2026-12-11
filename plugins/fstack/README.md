@@ -12,6 +12,7 @@ The plugin that holds the fstack skills. Each skill runs as
 - [writing-for-agents](skills/writing-for-agents/README.md)
 - [diagnose](skills/diagnose/README.md)
 - [grill](skills/grill/README.md)
+- [handoff](skills/handoff/README.md)
 - [openspec-migrate](skills/openspec-migrate/README.md)
 
 It also holds four agents, which the orchestrate skill hands work to. The
@@ -33,6 +34,6 @@ A skill's own files are under `${CLAUDE_SKILL_DIR}`. new-project copies the
 affected-tests templates from `${CLAUDE_PLUGIN_ROOT}/skills/affected-tests/`.
 update-project reads the templates of new-project and affected-tests.
 
-The skills writing-for-agents, diagnose and grill are rewritten from Matt
+The skills writing-for-agents, diagnose, grill and handoff are rewritten from Matt
 Pocock's skills under the MIT license. [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
 holds the notice.

@@ -204,8 +204,6 @@ test('at 90% Claude is told once per window and period', async ($, on) => {
   expect(seen.notes[2]).toContain('The weekly usage window is at 90%')
 })
 
-// The notice holds the whole handoff format. Its parts keep the next session
-// from retrying what failed.
 const handoffNote = async ($: Parameters<typeof measure>[0], on: Engine) => {
   const seen = engine(on)
   await measure($, [limit('five_hour', 95, FIVE), limit('seven_day', 52.5, SEVEN)])
@@ -213,41 +211,10 @@ const handoffNote = async ($: Parameters<typeof measure>[0], on: Engine) => {
   return seen.notes[0]!
 }
 
-test('the handoff notice holds the format itself, and names no skill of another plugin', async ($, on) => {
+test('the handoff notice names the fstack:handoff skill, and no skill of another plugin', async ($, on) => {
   const note = await handoffNote($, on)
-  expect(note).toContain("Save it in the system's temp folder ($TMPDIR, else /tmp)")
-  expect(note).toContain('by path or URL')
-  expect(note).toContain('Redact each secret')
+  expect(note).toContain('write a handoff now with the fstack:handoff skill')
   expect(note).not.toContain('mattpocock')
-})
-
-test('the handoff notice asks for the skills the next session should load', async ($, on) => {
-  const note = await handoffNote($, on)
-  expect(note).toContain('"Suggested skills"')
-  expect(note).toContain('each skill the next session should load')
-})
-
-test('the handoff notice asks for each approach that failed, with the reason', async ($, on) => {
-  const note = await handoffNote($, on)
-  expect(note).toContain('"Tried and failed"')
-  expect(note).toContain('each approach that was tried and failed, with the exact reason')
-})
-
-test('the handoff notice asks for the exact next step', async ($, on) => {
-  const note = await handoffNote($, on)
-  expect(note).toContain('"Next step"')
-  expect(note).toContain('the exact next step')
-})
-
-test('the handoff notice asks for each changed file and its state', async ($, on) => {
-  const note = await handoffNote($, on)
-  expect(note).toContain('"Files"')
-  expect(note).toContain('each file the work changed, with its state')
-})
-
-test('the handoff notice asks for "none" in a part that has nothing', async ($, on) => {
-  const note = await handoffNote($, on)
-  expect(note).toContain('Write "none" in a part that has nothing')
 })
 
 // A reset time `minutes` from now, as the API reports it.

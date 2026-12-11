@@ -1,7 +1,8 @@
 # Third-party notices
 
-The skills `writing-for-agents`, `diagnose` and `grill` are rewritten from the
-skills `writing-for-agents`, `diagnosing-bugs` and `grilling` of
+The skills `writing-for-agents`, `diagnose`, `grill` and `handoff` are
+rewritten from the skills `writing-for-agents`, `diagnosing-bugs`, `grilling`
+and `handoff` of
 [mattpocock/skills](https://github.com/mattpocock/skills), version 1.3.1. The
 script `skills/diagnose/scripts/hitl-loop.template.sh` is adapted from the same
 repository. These parts are used under its license:
