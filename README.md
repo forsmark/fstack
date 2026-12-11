@@ -83,6 +83,9 @@ The skills ship in the `fstack` plugin, so each one runs as
 | [update-project](plugins/fstack/skills/update-project/README.md) | Audits an existing repo against the practice that new-project sets up, and adopts the parts the owner picks. |
 | [orchestrate](plugins/fstack/skills/orchestrate/README.md) | Plans work across subagents, forks and workflows: whether to split, how to split by context, and each agent's effort. |
 | [design-loop](plugins/fstack/skills/design-loop/README.md) | Draws and revises wireframes with you in OpenPencil through MCP: Claude draws, you pin comments, Claude applies and answers them. For projects that opt in. |
+| [writing-for-agents](plugins/fstack/skills/writing-for-agents/README.md) | A reference for documents that agents read: skills, agent files, `AGENTS.md` and `CLAUDE.md`. Ported from Matt Pocock's skills. |
+| [diagnose](plugins/fstack/skills/diagnose/README.md) | A diagnosis loop for hard bugs: build a command that goes red on the bug before you guess at a cause. Ported from Matt Pocock's skills. |
+| [grill](plugins/fstack/skills/grill/README.md) | Interviews you about a plan in rounds of questions until no decision is left open. Ported from Matt Pocock's skills. |
 | [openspec-migrate](plugins/fstack/skills/openspec-migrate/README.md) | Temporary. Moves one repo to OpenSpec 2.1 skills. |
 
 The plugin also ships four agents for orchestrate. `fstack:reader` reads on
@@ -358,6 +361,7 @@ the steps below show.
 | update-project | Node 22 or later, git. The same plugins and CLIs as new-project for the parts it adopts. | None |
 | orchestrate | Nothing. With the usage-limits plugin, it reads the usage before a large split. | None |
 | design-loop | An OpenPencil Cloud server that the user's browser and the session both reach, added to Claude Code as the MCP server `openpencil`. | None. Without a server the skill does nothing. |
+| writing-for-agents, diagnose, grill | Nothing | None |
 | openspec-migrate | The `openspec` CLI 2.1.0. | Temporary and personal. It ships with the other skills, and only the user can start it. Leave it unused. |
 | simple-technical | Nothing | None |
 | global/CLAUDE.md | The pocket plugin, for its Questions section. The fstack plugin, for its Agents section. | It holds the owner's GitHub noreply address and stack. Write the user's own in their place, or skip it. |
