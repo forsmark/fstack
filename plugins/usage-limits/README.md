@@ -35,12 +35,13 @@ The figure goes out three ways:
   goes and Claude continues. When no figure exists, the mod tells Claude once
   per session that usage is unknown.
 
-The note tells Claude to write the handoff with the `mattpocock-skills:handoff`
-skill, which saves it in the system's temp folder and adds the skills the next
-session should load. The note adds three parts that the skill leaves out, so
-the next session does not try a failed approach again or search for where the
-work stopped:
+The note holds the whole format of the handoff, so the mod needs no other
+plugin. Claude saves the handoff in the system's temp folder, points to specs,
+issues and commits by path rather than copy them, and redacts secrets. The
+handoff has four parts, so the next session loads the right skills, does not
+try a failed approach again, and does not search for where the work stopped:
 
+- **Suggested skills**: each skill the next session should load.
 - **Tried and failed**: each approach that was tried and failed, with the exact
   reason, such as the error.
 - **Next step**: the exact next step.

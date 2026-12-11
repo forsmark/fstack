@@ -204,14 +204,28 @@ test('at 90% Claude is told once per window and period', async ($, on) => {
   expect(seen.notes[2]).toContain('The weekly usage window is at 90%')
 })
 
-// The handoff skill fixes only a section of suggested skills. The notice names
-// the parts that keep the next session from retrying what failed.
+// The notice holds the whole handoff format. Its parts keep the next session
+// from retrying what failed.
 const handoffNote = async ($: Parameters<typeof measure>[0], on: Engine) => {
   const seen = engine(on)
   await measure($, [limit('five_hour', 95, FIVE), limit('seven_day', 52.5, SEVEN)])
   expect(seen.notes.length).toBe(1)
   return seen.notes[0]!
 }
+
+test('the handoff notice holds the format itself, and names no skill of another plugin', async ($, on) => {
+  const note = await handoffNote($, on)
+  expect(note).toContain("Save it in the system's temp folder ($TMPDIR, else /tmp)")
+  expect(note).toContain('by path or URL')
+  expect(note).toContain('Redact each secret')
+  expect(note).not.toContain('mattpocock')
+})
+
+test('the handoff notice asks for the skills the next session should load', async ($, on) => {
+  const note = await handoffNote($, on)
+  expect(note).toContain('"Suggested skills"')
+  expect(note).toContain('each skill the next session should load')
+})
 
 test('the handoff notice asks for each approach that failed, with the reason', async ($, on) => {
   const note = await handoffNote($, on)
