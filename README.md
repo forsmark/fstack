@@ -149,6 +149,13 @@ The list blocks:
   `sudo -E`. So `curl <url> | bash`, `curl <url> | sudo bash -s -- --yes`
   and `wget -qO- <url> | sh` stop, and so does `printf 'ls\n' | sh`.
 
+The `.env` rule also stops Claude from copying a `.env` file into a worktree:
+Claude Code counts `cp .env <folder>` as a read, and a Read rule also stops
+Write. A hook of the [fstack plugin](plugins/fstack/README.md) copies the
+files instead. After a `git worktree add` or an `EnterWorktree`, it copies them
+into each worktree that the call made inside the checkout. Claude gets only
+the names of the files.
+
 Where the rules apply, as the
 [Claude Code permission docs](https://code.claude.com/docs/en/permissions)
 say and as test sessions on Claude Code 2.1.337, in default and auto mode,
@@ -363,6 +370,7 @@ the steps below show.
 | orchestrate | Nothing. With the usage-limits plugin, it reads the usage before a large split. | None |
 | design-loop | An OpenPencil Cloud server that the user's browser and the session both reach, added to Claude Code as the MCP server `openpencil`. | None. Without a server the skill does nothing. |
 | writing-for-agents, diagnose, grill, handoff | Nothing | None |
+| The worktree hook of the fstack plugin | Node 22 or later, git | None. A project that needs other local files in its worktrees names them in `.worktreeinclude`. |
 | openspec-migrate | The `openspec` CLI 2.1.0. | Temporary and personal. It ships with the other skills, and only the user can start it. Leave it unused. |
 | simple-technical | Nothing | None |
 | global/CLAUDE.md | The pocket plugin, for its Questions section. The fstack plugin, for its Agents section. | It holds the owner's GitHub noreply address and stack. Write the user's own in their place, or skip it. |
@@ -415,6 +423,8 @@ To set up Context7, follow the steps in [Context7](#context7).
   `node --test "scripts/**/*.test.mjs"`.
 - For a change to the evals: `node --test "evals/**/*.test.mjs"`. The tests
   start no session.
+- For a change to the worktree hook of the fstack plugin:
+  `node --test plugins/fstack/test/*.test.mjs`.
 - For update-project development:
   `node --test plugins/fstack/skills/update-project/scripts/audit.test.mjs`.
 - For affected-tests development: copy `plugins/fstack/skills/affected-tests/templates/`
