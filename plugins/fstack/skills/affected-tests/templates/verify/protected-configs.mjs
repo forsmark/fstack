@@ -23,7 +23,8 @@
  * The check refuses every edit, delete, rename or mode change of a protected
  * file that exists at the merge base, a tightening too. A new protected file
  * passes only while the merge base holds no protected file other than the
- * guard's own files: those are the repo's first configs. Later, a new config
+ * guard's own files and the vendored spec-checks CLI: those are the repo's
+ * first configs. Later, a new config
  * waits too, because a nearer config replaces or extends the one above it.
  *
  * The owner approves a change with a line in config-approvals.txt that the
@@ -237,16 +238,21 @@ export function branchReader(root, commit = null) {
  * `mode`), `keys` for a file protected by key, `hash`, and `verdict`:
  * `approved` with its `approval`, `first` for a first config, or `refused`.
  */
+/** The folder of the vendored spec-checks CLI, which the list protects but which is no config. */
+const VENDORED_SPEC_CHECKS = 'tools/spec-checks/';
+
 export function checkProtectedConfigs({ root, mergeBase, paths = guardPaths(root), commit = null }) {
   const listText = textAt(root, mergeBase, paths.list);
   if (listText === null) return { adopting: true, ok: true, changes: [] };
   const list = parseList(listText);
   const branch = branchReader(root, commit);
 
-  // Whether the merge base holds a config of the repo, apart from the guard's own files.
+  // Whether the merge base holds a config of the repo, apart from the guard's own files and
+  // the vendored spec-checks CLI. The CLI configures no other tool, so a new project that
+  // vendors it before its stack still adds its first configs without approval.
   const atBase = (git(root, ['ls-tree', '-r', '-z', '--name-only', mergeBase]) ?? '')
     .split('\0')
-    .filter((path) => path && !paths.guard.includes(path));
+    .filter((path) => path && !paths.guard.includes(path) && !path.startsWith(VENDORED_SPEC_CHECKS));
   const hasConfig = atBase.some((path) => {
     const protection = protectionOf(list, path);
     if (!protection) return false;

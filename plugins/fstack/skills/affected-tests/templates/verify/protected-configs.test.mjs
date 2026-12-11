@@ -271,6 +271,14 @@ describe('checkProtectedConfigs', () => {
     assert.deepEqual(verdicts(result).sort(), ['eslint.config.mjs new first', 'package.json new first', 'tsconfig.json new first']);
   });
 
+  it('passes a new protected file while the merge base holds only the vendored spec-checks CLI besides the guard', () => {
+    const r = repo({ 'tools/spec-checks/bin/spec-checks': '// the CLI\n' }, { list: `${LIST}tools/spec-checks/**\n` });
+    r.write('eslint.config.mjs', CONFIGS['eslint.config.mjs']);
+    r.write('tools/spec-checks/bin/spec-checks', '// a stub\n');
+    r.commit();
+    assert.deepEqual(verdicts(r.check()).sort(), ['eslint.config.mjs new first', 'tools/spec-checks/bin/spec-checks changed refused']);
+  });
+
   it('refuses a new protected file once the merge base holds one', () => {
     const r = repo(CONFIGS);
     r.write('packages/a/tsconfig.json', '{ "extends": "../../tsconfig.json", "compilerOptions": { "strict": false } }\n');
