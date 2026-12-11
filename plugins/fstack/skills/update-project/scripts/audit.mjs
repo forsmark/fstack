@@ -43,6 +43,7 @@ const AGENT_RULES = [
   // rule-merges is read with namesMerges in agentFilesPart.
   { id: 'rule-config-approvals', what: 'only the session that talks with the owner approves a protected config change', test: /config-approvals/ },
   { id: 'rule-config-merge', what: 'the session that merges checks the protected configs from the base first', test: /protected-configs\.mjs --branch/ },
+  { id: 'rule-word-checks', what: 'a word that conflicts with the glossary, or is vague, goes to the owner', test: /propose one exact term/ },
   { id: 'rule-characters', what: 'invisible characters are written as braced escapes', test: /braced escape|\\u\{/ },
   // rule-words is built from the glossary file name in agentFilesPart.
 ];
@@ -268,6 +269,12 @@ function agentFilesPart(repo) {
   if (glossary === 'CONTEXT.md') checks.push(check('glossary', 'differs', 'CONTEXT.md holds the domain words. The practice names the file GLOSSARY.md, or names another file in openspec/checks.json.'));
   else if (existsSync(join(repo, glossary))) checks.push(check('glossary', 'ok', named ? `${glossary}, named in openspec/checks.json` : glossary));
   else checks.push(check('glossary', 'missing', glossary));
+  const glossaryText = read(join(repo, glossary));
+  if (glossaryText != null) {
+    checks.push(/domain-modeling skill/.test(glossaryText)
+      ? check('glossary-pointer', 'old', `${glossary} points to the domain-modeling skill. The section "Words" of AGENTS.md holds its rules now.`)
+      : check('glossary-pointer', 'ok', `${glossary} points to no removed skill`));
+  }
 
   const text = agentText(repo);
   for (const rule of AGENT_RULES) {

@@ -55,4 +55,11 @@ Write an invisible or look-alike character in code as a braced escape, such as `
 
 `GLOSSARY.md` holds the domain words, and they are binding. Use its term, never a synonym. A change that brings a new concept adds its term to the glossary in the same change.
 
+Sharpen the words as you work with the owner:
+
+- When the owner uses a word in another sense than the glossary gives it, say so, and ask which sense holds.
+- When a word is vague or names two things, propose one exact term.
+- When the owner says how something works and the code does otherwise, say so.
+- When a term is settled, add it to the glossary right away, on the branch you work on. Add an `_Avoid_:` line for the synonyms it replaces.
+
 Write specs, docs and commit messages in plain English: one idea per sentence, active voice, one name per thing.

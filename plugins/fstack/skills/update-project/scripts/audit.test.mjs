@@ -281,6 +281,13 @@ test('AGENTS.md without the command for one test misses that rule', () => {
   assert.equal(states(audit(dir, env()), 'agent-files')['rule-one-test'], 'missing');
 });
 
+test('AGENTS.md without the word checks misses that rule', () => {
+  const dir = fullRepo();
+  assert.equal(states(audit(dir, env()), 'agent-files')['rule-word-checks'], 'ok');
+  edit(dir, 'AGENTS.md', (text) => text.replace(/^.*propose one exact term.*\n/m, ''));
+  assert.equal(states(audit(dir, env()), 'agent-files')['rule-word-checks'], 'missing');
+});
+
 test('oneTestCommand reads a list item that names a command before the words', () => {
   assert.equal(oneTestCommand("- `pnpm vitest run <file> -t '<name>'` runs one test alone."), 'named');
   assert.equal(oneTestCommand('- `pnpm vitest run <file>` and `pnpm playwright test <file>` run one test alone.'), 'named');
@@ -645,6 +652,17 @@ test('a glossary that checks.json names counts', () => {
   write(dir, 'openspec/checks.json', JSON.stringify({ glossary: 'docs/words.md', baselines: {} }));
   write(dir, 'docs/words.md', '# Words\n');
   assert.equal(states(audit(dir, env()), 'agent-files').glossary, 'ok');
+});
+
+test('a glossary that points to the domain-modeling skill is old', () => {
+  const dir = fullRepo();
+  assert.equal(states(audit(dir, env()), 'agent-files')['glossary-pointer'], 'ok');
+  write(dir, 'GLOSSARY.md', '# Glossary\n\n<!-- Add terms when a change introduces them. The domain-modeling skill helps. -->\n');
+  assert.equal(states(audit(dir, env()), 'agent-files')['glossary-pointer'], 'old');
+});
+
+test('a repo without a glossary has no glossary-pointer line', () => {
+  assert.equal(states(audit(repo(), env()), 'agent-files')['glossary-pointer'], undefined);
 });
 
 test('git ignores of the practice are read through git', () => {
