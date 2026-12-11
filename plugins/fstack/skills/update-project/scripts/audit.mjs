@@ -20,7 +20,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseList, protectionOf } from '../../affected-tests/templates/verify/protected-configs.mjs';
 
@@ -695,18 +695,35 @@ export function loadsGuard(text) {
 /** The vendored spec-checks CLI that verify runs. */
 export const VENDORED_CLI = 'tools/spec-checks/bin/spec-checks';
 
+/** The keys of openspec/checks.json that turn spec checks off. */
+export const SPEC_CHECKS_KEYS = ['checks', 'extra'];
+
 /**
  * Whether the repo's list of protected configs covers the vendored spec-checks
- * CLI, read with the guard's own matching. verify runs that CLI, so a branch
- * could swap it for a stub that passes. Null when the repo has no vendored CLI
- * or no list.
+ * CLI and the keys of openspec/checks.json that turn checks off, read with the
+ * guard's own matching. verify runs that CLI, so a branch could swap any of its
+ * files for a stub that passes, or turn its checks off. Each file under
+ * tools/spec-checks/ needs whole-file protection. Null when the repo has no
+ * vendored CLI or no list.
  */
 function vendoredCliCheck(repo) {
-  const list = read(join(repo, 'scripts', 'verify', 'protected-configs.txt'));
-  if (list == null || !existsSync(join(repo, VENDORED_CLI))) return null;
-  return protectionOf(parseList(list), VENDORED_CLI)?.keys.length === 0
-    ? check('spec-checks-protected', 'ok', `scripts/verify/protected-configs.txt protects ${VENDORED_CLI}`)
-    : check('spec-checks-protected', 'missing', `scripts/verify/protected-configs.txt does not protect ${VENDORED_CLI}, so a branch can swap the spec checks that verify runs for a stub that passes`);
+  const text = read(join(repo, 'scripts', 'verify', 'protected-configs.txt'));
+  if (text == null || !existsSync(join(repo, VENDORED_CLI))) return null;
+  const list = parseList(text);
+  const folder = join(repo, 'tools', 'spec-checks');
+  const open = listFiles(folder)
+    .map((file) => `tools/spec-checks/${file.split(sep).join('/')}`)
+    .filter((path) => protectionOf(list, path)?.keys.length !== 0);
+  const gaps = [];
+  if (open.length > 0) gaps.push(`${open.length} file(s) under tools/spec-checks/, such as ${open[0]}`);
+  if (existsSync(join(repo, 'openspec', 'checks.json'))) {
+    const keys = protectionOf(list, 'openspec/checks.json')?.keys;
+    const lacks = keys == null ? SPEC_CHECKS_KEYS : keys.length === 0 ? [] : SPEC_CHECKS_KEYS.filter((key) => !keys.includes(key));
+    if (lacks.length > 0) gaps.push(`the keys ${lacks.join(', ')} of openspec/checks.json`);
+  }
+  return gaps.length === 0
+    ? check('spec-checks-protected', 'ok', 'scripts/verify/protected-configs.txt protects the vendored spec-checks CLI and the keys of openspec/checks.json that turn checks off')
+    : check('spec-checks-protected', 'missing', `scripts/verify/protected-configs.txt does not protect ${gaps.join(', or ')}, so a branch can swap the spec checks that verify runs for a stub that passes, or turn them off`);
 }
 
 /** Whether the project's .claude/settings.json asks the owner before an edit of the approvals. */

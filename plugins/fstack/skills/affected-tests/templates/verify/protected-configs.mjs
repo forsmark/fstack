@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 /**
  * The protected configs: verify fails when a branch changes a lint, format or
- * compiler config, or the guard itself, without the owner's approval. An agent
- * whose change fails lint or typecheck could otherwise loosen the config
- * instead of fixing the code.
+ * compiler config, the vendored spec-checks CLI, the keys of
+ * openspec/checks.json that turn spec checks off, or the guard itself, without
+ * the owner's approval. An agent whose change fails a check could otherwise
+ * loosen the check instead of fixing the code.
  *
  *   node scripts/verify/protected-configs.mjs --branch <branch> [--base <ref>]
  *
@@ -23,9 +24,10 @@
  * The check refuses every edit, delete, rename or mode change of a protected
  * file that exists at the merge base, a tightening too. A new protected file
  * passes only while the merge base holds no protected file other than the
- * guard's own files and the vendored spec-checks CLI: those are the repo's
- * first configs. Later, a new config
- * waits too, because a nearer config replaces or extends the one above it.
+ * guard's own files, the vendored spec-checks CLI and openspec/checks.json:
+ * those are the repo's first configs. Later, a new config waits too, because a
+ * nearer config replaces or extends the one above it. A new file of the
+ * vendored CLI never passes as a first config.
  *
  * The owner approves a change with a line in config-approvals.txt that the
  * branch adds:
@@ -231,6 +233,15 @@ export function branchReader(root, commit = null) {
 }
 
 /**
+ * The folder of the vendored spec-checks CLI, and the config of the spec
+ * checks. The list protects them, but they configure no other tool, so a new
+ * project that holds them before its stack still adds its first configs
+ * without approval.
+ */
+const VENDORED_SPEC_CHECKS = 'tools/spec-checks/';
+const SPEC_CHECKS_CONFIG = 'openspec/checks.json';
+
+/**
  * Checks the changes since `mergeBase` against the list and the approvals.
  * The branch is the working tree of `root`, or `commit` when given. Returns
  * `{ adopting, ok, changes }`. `adopting` is true when the merge base has no
@@ -238,21 +249,20 @@ export function branchReader(root, commit = null) {
  * `mode`), `keys` for a file protected by key, `hash`, and `verdict`:
  * `approved` with its `approval`, `first` for a first config, or `refused`.
  */
-/** The folder of the vendored spec-checks CLI, which the list protects but which is no config. */
-const VENDORED_SPEC_CHECKS = 'tools/spec-checks/';
-
 export function checkProtectedConfigs({ root, mergeBase, paths = guardPaths(root), commit = null }) {
   const listText = textAt(root, mergeBase, paths.list);
   if (listText === null) return { adopting: true, ok: true, changes: [] };
   const list = parseList(listText);
   const branch = branchReader(root, commit);
 
-  // Whether the merge base holds a config of the repo, apart from the guard's own files and
-  // the vendored spec-checks CLI. The CLI configures no other tool, so a new project that
-  // vendors it before its stack still adds its first configs without approval.
+  // Whether the merge base holds a config of the repo, apart from the guard's own files,
+  // the vendored spec-checks CLI and the config of the spec checks.
   const atBase = (git(root, ['ls-tree', '-r', '-z', '--name-only', mergeBase]) ?? '')
     .split('\0')
-    .filter((path) => path && !paths.guard.includes(path) && !path.startsWith(VENDORED_SPEC_CHECKS));
+    .filter(
+      (path) =>
+        path && !paths.guard.includes(path) && !path.startsWith(VENDORED_SPEC_CHECKS) && path !== SPEC_CHECKS_CONFIG,
+    );
   const hasConfig = atBase.some((path) => {
     const protection = protectionOf(list, path);
     if (!protection) return false;
@@ -289,7 +299,8 @@ export function checkProtectedConfigs({ root, mergeBase, paths = guardPaths(root
     const change = { path, kind, hash, ...(keys ? { keys } : {}) };
     const approval = approvals.find((a) => a.path === path && a.hash === hash);
     if (approval) change.verdict = 'approved';
-    else if (kind === 'new' && !hasConfig) change.verdict = 'first';
+    // A new file in the vendored CLI is no config of the stack: it waits for the owner.
+    else if (kind === 'new' && !hasConfig && !path.startsWith(VENDORED_SPEC_CHECKS)) change.verdict = 'first';
     else change.verdict = 'refused';
     if (approval) change.approval = approval;
     changes.push(change);

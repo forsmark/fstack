@@ -47,7 +47,7 @@ A job inside a job that holds the lock does not wait, so nesting cannot deadlock
 
 An agent whose change fails lint or typecheck can loosen the config instead of fixing the code. So verify checks the protected configs first, in the full and the affected run, before any command. The list prints each protected file that the branch changed, and its approval. A refused change fails the run, and the run records no pass. It fails before the run waits for the heavy lock, and the list alone fails on it too.
 
-The check refuses every edit, delete, rename or mode change of a protected file that exists at the merge base. It refuses a tightening too: telling a loosening from a tightening would need each tool's resolved config, and a tightening is cheap to approve. A new protected file passes only while the merge base holds no protected file apart from the guard's own files and the vendored spec-checks CLI, which configures no other tool. Those are the repo's first configs, so a new project that vendors the CLI before its stack still adds its first configs without approval. Once the repo has a config, a new one waits for the owner too, because a nearer config replaces or extends the one above it: a package's own `eslint.config.mjs` replaces the root config there, and a package's `tsconfig.json` can turn `strict` off.
+The check refuses every edit, delete, rename or mode change of a protected file that exists at the merge base. It refuses a tightening too: telling a loosening from a tightening would need each tool's resolved config, and a tightening is cheap to approve. A new protected file passes only while the merge base holds no protected file apart from the guard's own files, the vendored spec-checks CLI and `openspec/checks.json`, which configure no other tool. Those are the repo's first configs, so a new project that holds the spec checks before its stack still adds its first configs without approval. A new file under `tools/spec-checks/` never passes as a first config. Once the repo has a config, a new one waits for the owner too, because a nearer config replaces or extends the one above it: a package's own `eslint.config.mjs` replaces the root config there, and a package's `tsconfig.json` can turn `strict` off.
 
 ### What the default list protects
 
@@ -57,6 +57,7 @@ The check refuses every edit, delete, rename or mode change of a protected file 
 - The shared config packages of a pnpm and turbo repo: `packages/typescript-config/**` and `packages/eslint-config/**`.
 - `package.json`, by key: `eslintConfig`, `prettier`, and the `lint`, `format` and `typecheck` scripts. The rest of the file changes with the dependencies, so it stays out.
 - The vendored spec-checks CLI: `tools/spec-checks/**`. verify runs it, so a stub in its place would pass every spec check.
+- `openspec/checks.json`, by key: `checks` and `extra`. An empty list there makes the CLI check nothing. The rest of the file, such as `coverage.adapters`, changes with the stack, so it stays out.
 - The guard itself: `scripts/verify.mjs`, whose CONFIG.checks runs lint and typecheck, `scripts/verify/protected-configs.mjs` and the list.
 
 The list leaves out `turbo.json` and the configs of Vite, Vitest, Jest and Playwright, as their edits are ordinary work. It also leaves out `scripts/verify/affected.mjs`, where agents add EXTRA_TESTS entries. A config can import another file, such as `./eslint/rules.js`. That file is open until the project lists it. A project adds a line for each file it wants held.
@@ -93,7 +94,11 @@ verify prints the line to fill in, with the hash as it is now. For a whole file 
 
 Only the session that talks with the owner writes an approval, after the owner's own message says yes to that file, and it names the line in its report. A worker never writes one. It fixes the code, or reports the config change it needs.
 
-A `spec-checks vendor` upgrade changes many files of `tools/spec-checks/` at once, and each needs its line. Ask the owner one question for the whole upgrade. It names the old and the new version from `tools/spec-checks/VERSION`, the number of changed files that verify refuses, and that the yes approves each of them, and only them. A yes to that question is the owner's yes to each of those files. Then add every approval line that verify prints for `tools/spec-checks/`, and no other. When verify refuses another file too, ask about that file on its own.
+A `spec-checks vendor` upgrade changes many files of `tools/spec-checks/` at once, and each needs its line. So is a first vendoring in a repo whose list already protects `tools/spec-checks/**`. Approve either with one question:
+
+1. On the branch, run `spec-checks vendor` yourself, with the installed plugin. Then run `git status --short tools/spec-checks`. Done when it shows no change: that proves the branch's files are the plugin's own. When it shows a change, the branch's copy differs from the plugin. Ask no single question then: tell the owner which files differ.
+2. Ask the owner one question. It names the check of step 1, the old and the new version from `tools/spec-checks/VERSION`, or only the plugin's version for a first vendoring, the number of files under `tools/spec-checks/` that verify refuses, and that the yes approves each of them, and only them.
+3. After the yes, add every approval line that verify prints for `tools/spec-checks/`, and no other. A yes to that question is the owner's yes to each of those files. When verify refuses another file too, ask about that file on its own.
 
 The project's `.claude/settings.json` holds ask rules for the approvals file, `Edit(scripts/verify/config-approvals.txt)` and `Edit(**/scripts/verify/config-approvals.txt)`, the second for worktrees below the session's folder. Then each Edit or Write of the file asks the owner, in every permission mode. Claude Code auto-approves no tool that an explicit ask rule matches, not in `bypassPermissions` mode either, and a `-p` run denies it.
 
