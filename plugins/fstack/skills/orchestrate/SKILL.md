@@ -107,7 +107,7 @@ Done when a person without this conversation could do the piece from the brief a
 
 - One failed agent does not fail the batch. Record its piece as not covered, and go on.
 - Check every piece, not only the pieces an agent flagged.
-- Redo a piece that fails its check, and check it again. After three failed attempts, report it to the user as not covered.
+- Redo a piece that fails its check. Step 7 sets the limit: one re-check, and no third check.
 - Try a large split on a small slice first, such as one folder.
 - When the usage-limits plugin is installed, read the usage before a large split.
 
