@@ -1,4 +1,7 @@
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
+import type { MockClock } from 'claude-code/testing'
+
+import { resumeWaitMs } from './register'
 
 const NOW_MS = 1794824263000
 const NOW_S = NOW_MS / 1000
@@ -28,6 +31,10 @@ type World = {
   home?: string | undefined
   nowMs?: number
   isRefused?: boolean
+  // The kit's clock, which moves only when the test moves it, so a timer can fire.
+  isMockClock?: boolean
+  // The prompt.submit beneath drops every prompt from a plugin, as a settings hook can.
+  isPromptDropped?: boolean
 }
 
 // Stands for the engine beneath the mod. Returns what the mod did.
@@ -38,14 +45,30 @@ function engine(on: Engine, world: World = {}) {
     fetches: [] as { url: string; auth?: string }[],
     notes: [] as string[],
     toasts: [] as string[],
+    prompts: [] as string[],
+    contexts: [] as (readonly string[] | undefined)[],
+    clock: undefined as MockClock | undefined,
     world,
   }
-  on('clock.now', () => ({ value: world.nowMs ?? NOW_MS }))
-  on('clock.sleep', () => new Promise<never>(() => undefined))
+  if (world.isMockClock) {
+    seen.clock = mock.clock(on, { now: world.nowMs ?? NOW_MS })
+  } else {
+    on('clock.now', () => ({ value: world.nowMs ?? NOW_MS }))
+    on('clock.sleep', () => new Promise<never>(() => undefined))
+    // A timer that never fires: these tests look at the notices only.
+    on('clock.after', () => new Promise<never>(() => undefined))
+  }
   on('env.get', () => ({ value: 'home' in world ? world.home : '/home/u' }))
   on('session.usage', () => ({ value: { startedAt: 0, context: {}, rateLimits: world.rateLimits ?? [] } }) as never)
   on('session.measure', (_, e) => ({ changed: e.changed }))
-  on('prompt.submit', (_, e) => ({ text: e.text }) as never)
+  on('prompt.submit', (_, e) => {
+    if (world.isPromptDropped && (e.origin as { kind?: string } | undefined)?.kind === 'plugin') {
+      return { drop: 'blocked by a settings hook' } as never
+    }
+    seen.prompts.push(e.text)
+    seen.contexts.push(e.context)
+    return { text: e.text } as never
+  })
   on('fs.write', (_, e) => {
     seen.writes[e.path] = e.text
     return { value: undefined }
@@ -189,7 +212,7 @@ test('at 90% Claude is told once per window and period', async ($, on) => {
   await measure($, at(89.6))
   expect(seen.notes.length).toBe(1)
   expect(seen.notes[0]).toContain('The 5-hour usage window is at 90%')
-  expect(seen.notes[0]).toContain('handoff')
+  expect(seen.notes[0]).toContain('Write no handoff')
   expect(seen.toasts.length).toBe(1)
   // The same period again, its reset time one second off, as the API reports it.
   await measure($, at(93, '2026-11-16T11:59:59Z'))
@@ -206,7 +229,7 @@ test('at 90% Claude is told once per window and period', async ($, on) => {
 
 const handoffNote = async ($: Parameters<typeof measure>[0], on: Engine) => {
   const seen = engine(on)
-  await measure($, [limit('five_hour', 95, FIVE), limit('seven_day', 52.5, SEVEN)])
+  await measure($, [limit('five_hour', 95, FIVE), limit('seven_day', 92, SEVEN)])
   expect(seen.notes.length).toBe(1)
   return seen.notes[0]!
 }
@@ -228,7 +251,7 @@ test('a window that resets within 15 minutes gets no handoff notice', async ($, 
   expect(seen.toasts).toEqual([])
 })
 
-test('a window that resets in more than 15 minutes gets the handoff notice', async ($, on) => {
+test('a window that resets in more than 15 minutes gets its notice', async ($, on) => {
   const seen = engine(on)
   await measure($, [limit('five_hour', 95, resetIn(16)), limit('seven_day', 52.5, SEVEN)])
   expect(seen.notes.length).toBe(1)
@@ -240,6 +263,8 @@ test('a window with no reset time gets the handoff notice', async ($, on) => {
   await measure($, [limit('five_hour', 95), limit('seven_day', 52.5, SEVEN)])
   expect(seen.notes.length).toBe(1)
   expect(seen.notes[0]).toContain('The 5-hour usage window is at 95%')
+  // With no reset time there is nothing to resume at.
+  expect(seen.notes[0]).toContain('write a handoff now')
 })
 
 test('a window that resets soon does not hold back the notice of the other window', async ($, on) => {
@@ -273,4 +298,119 @@ test('a refused notice is sent again at the next check', async ($, on) => {
   seen.world.isRefused = false
   await measure($, high)
   expect(seen.toasts.length).toBe(1)
+})
+
+const RESUMED = 'continue the work from where it stopped'
+// The 5-hour reset of FIVE is 6137 s after NOW. The resume waits 60 s more.
+const RESUME_MS = (1794830400 + 60) * 1000
+const paused = [limit('five_hour', 91, FIVE), limit('seven_day', 52.5, SEVEN)]
+
+test('at 90% of the 5-hour window with the weekly window under 90%, Claude pauses and the work resumes after the reset', async ($, on) => {
+  const seen = engine(on, { isMockClock: true })
+  await measure($, paused)
+  expect(seen.notes.length).toBe(1)
+  expect(seen.notes[0]).toContain('The 5-hour usage window is at 91%, and the weekly window is at 53%')
+  expect(seen.notes[0]).toContain('Write no handoff')
+  expect(seen.notes[0]).toContain('in about 1 h 43 min')
+  expect(seen.notes[0]).not.toContain('fstack:handoff')
+  await seen.clock!.set(RESUME_MS - 1000)
+  expect(seen.prompts).toEqual([])
+  await seen.clock!.set(RESUME_MS)
+  expect(seen.prompts.length).toBe(1)
+  expect(seen.prompts[0]).toContain(RESUMED)
+  expect(seen.toasts.at(-1)).toContain('the work resumes')
+  // The resume goes once.
+  await seen.clock!.advance(6 * 3600 * 1000)
+  expect(seen.prompts.length).toBe(1)
+})
+
+test('at 90% of both windows, Claude writes a handoff and nothing resumes', async ($, on) => {
+  const seen = engine(on, { isMockClock: true })
+  await measure($, [limit('five_hour', 91, FIVE), limit('seven_day', 90, SEVEN)])
+  expect(seen.notes.length).toBe(1)
+  expect(seen.notes[0]).toContain('The 5-hour usage window is at 91%. Stop at the next safe point and write a handoff')
+  await seen.clock!.set(RESUME_MS + 3600 * 1000)
+  expect(seen.prompts).toEqual([])
+})
+
+test('with no weekly figure, the 5-hour window at 90% asks for a handoff', async ($, on) => {
+  const seen = engine(on, { isMockClock: true })
+  await measure($, [limit('five_hour', 91, FIVE)])
+  expect(seen.notes.length).toBe(1)
+  expect(seen.notes[0]).toContain('write a handoff now')
+  await seen.clock!.set(RESUME_MS + 3600 * 1000)
+  expect(seen.prompts).toEqual([])
+})
+
+test('a prompt from another plugin leaves the resume pending', async ($, on) => {
+  const seen = engine(on, { isMockClock: true, rateLimits: paused })
+  await measure($, paused)
+  await $.prompt.submit({ text: 'from another plugin', origin: { kind: 'plugin', name: 'other' } } as never)
+  await seen.clock!.set(RESUME_MS)
+  expect(seen.prompts.length).toBe(2)
+  expect(seen.prompts[1]).toContain(RESUMED)
+})
+
+test('a prompt from the person cancels the resume', async ($, on) => {
+  const seen = engine(on, { isMockClock: true, rateLimits: paused })
+  await measure($, paused)
+  await $.prompt.submit({ text: 'what is left?', origin: { kind: 'composer' } } as never)
+  await seen.clock!.settle()
+  expect(seen.toasts.filter(t => t.includes('your prompt cancelled the resume')).length).toBe(1)
+  // Claude reads why the pause note no longer applies.
+  expect(seen.contexts[0]?.join('\n')).toContain('cancelled the planned resume')
+  await seen.clock!.set(RESUME_MS + 3600 * 1000)
+  expect(seen.prompts).toEqual(['what is left?'])
+})
+
+test('a handoff notice after a pause cancels the resume', async ($, on) => {
+  const seen = engine(on, { isMockClock: true })
+  await measure($, paused)
+  // The same 5-hour period, and now the weekly window is at 90%.
+  await measure($, [limit('five_hour', 95, FIVE), limit('seven_day', 90, SEVEN)])
+  expect(seen.notes.length).toBe(2)
+  expect(seen.notes[1]).toContain('The weekly usage window is at 90%')
+  await seen.clock!.set(RESUME_MS + 3600 * 1000)
+  expect(seen.prompts).toEqual([])
+})
+
+test('the start of a session arms a stored resume again, and it still goes once', async ($, on) => {
+  const seen = engine(on, { isMockClock: true, rateLimits: paused })
+  on('session.start', (_, e) => ({ cwd: e.cwd, status: 'idle' }) as never)
+  on('tool.register', () => ({ value: undefined }) as never)
+  await measure($, paused)
+  await $.session.start({ cwd: '/w', surface: null, isInteractive: true } as never)
+  await seen.clock!.set(RESUME_MS)
+  expect(seen.prompts.length).toBe(1)
+  expect(seen.prompts[0]).toContain(RESUMED)
+})
+
+test('a stored resume is due at its time, at once when a little late, and dropped when more than 15 minutes late', () => {
+  expect(resumeWaitMs(1000, 400)).toBe(600_000)
+  expect(resumeWaitMs(1000, 1000 + 15 * 60)).toBe(0)
+  expect(resumeWaitMs(1000, 1000 + 15 * 60 + 1)).toBeUndefined()
+})
+
+test('a slash command from the person leaves the resume pending', async ($, on) => {
+  const seen = engine(on, { isMockClock: true, rateLimits: paused })
+  await measure($, paused)
+  await $.prompt.submit({ text: '/usage', origin: { kind: 'composer' }, command: { name: 'usage', args: '' } } as never)
+  await seen.clock!.set(RESUME_MS)
+  expect(seen.prompts.length).toBe(2)
+  expect(seen.prompts[1]).toContain(RESUMED)
+})
+
+test('a prompt from the person with no resume pending gets no added context', async ($, on) => {
+  const seen = engine(on, { isMockClock: true, rateLimits: RATE_LIMITS })
+  await $.prompt.submit({ text: 'hello', origin: { kind: 'composer' } } as never)
+  expect(seen.contexts).toEqual([undefined])
+})
+
+test('a refused resume prompt asks the person to resume by hand', async ($, on) => {
+  const seen = engine(on, { isMockClock: true, rateLimits: paused, isPromptDropped: true })
+  await measure($, paused)
+  await seen.clock!.set(RESUME_MS)
+  expect(seen.prompts).toEqual([])
+  expect(seen.toasts.at(-1)).toContain('Resume the work by hand')
+  expect(seen.toasts.some(t => t.includes('the work resumes'))).toBe(false)
 })

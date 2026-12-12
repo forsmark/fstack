@@ -1,9 +1,10 @@
 {
   "name": "cache-warmer",
-  "version": "0.1.0",
-  "description": "Keeps an idle session's 1-hour prompt cache warm with a background fork every 55 minutes",
+  "version": "0.2.0",
+  "description": "Keeps an idle session's 1-hour prompt cache warm with a background fork every 55 minutes, and asks for a handoff before it lets the cache lapse",
   "author": {
     "name": "Marc Forsmark Nielsen"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "types": "./types/index.d.ts"
 }
