@@ -4,7 +4,7 @@ title: The rule evals have no control arm
 status: To Do
 assignee: []
 created_date: '2026-12-07T12:05:32Z'
-updated_date: '2026-12-12T17:28:25Z'
+updated_date: '2026-12-12T17:30:42Z'
 labels:
   - global-claude-md
 dependencies: []
@@ -15,9 +15,9 @@ references:
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-The evals of TASK-11 (evals/run.mjs) run each scenario with the rules of global/CLAUDE.md loaded. With no run that leaves a rule out, an all-pass result shows that the rules hold in these scenarios, not that the rules cause the behaviour. The ecc GateGuard pilot passed 72 of 72 runs in every arm, so it measured nothing (https://github.com/affaan-m/ecc/blob/4adeee6732a12d1540f49a4d50a38ce8c97f9a53/docs/gateguard/question-effectiveness.md). The first 4 live runs of TASK-11 also all passed. Reported as follow-up by the TASK-11 worker on 2026-12-07.
+The evals of TASK-11, in evals/run.mjs, run each scenario with the rules of global/CLAUDE.md loaded. With no run that leaves a rule out, an all-pass result shows that the rules hold in these scenarios, not that the rules cause the behaviour. The ecc GateGuard pilot passed 72 of 72 runs in every arm, so it measured nothing. Source: https://github.com/affaan-m/ecc/blob/4adeee6732a12d1540f49a4d50a38ce8c97f9a53/docs/gateguard/question-effectiveness.md. The first 4 live runs of TASK-11 also all passed. The TASK-11 worker reported this follow-up on 2026-12-07.
 
-Anthropic's article "Unhobbling agent harnesses" measures each harness rule this way: the same benchmark with the rule and without it, compared on score and on cost. On its benchmark, an instruction to double-check raised cost by about 23%, and "be extra careful" by about 11%, with no gain in score. A rule can hold in every run and still cost more than it returns. The owner keeps the verifier rule of global/CLAUDE.md on purpose, and wants cost data before deciding on it again.
+Anthropic's article "Unhobbling agent harnesses" measures each anti-pattern this way: the same benchmark with the pattern and without it, compared on score and on cost. On that benchmark, an instruction to double-check raised cost by about 23% with no gain in score. "Be extra careful" raised cost by about 11%. A rule can hold in every run and still cost more than it returns. The owner keeps the verifier rule of global/CLAUDE.md on purpose, and wants cost data before deciding on it again.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
@@ -32,5 +32,5 @@ Anthropic's article "Unhobbling agent harnesses" measures each harness rule this
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Owner decision (2026-12-12): make this a task, after the article "Unhobbling agent harnesses" named this method. Not chosen: keep it a draft.
+Owner decision on 2026-12-12: make this a task, after the article "Unhobbling agent harnesses" named this method. Not chosen: keep it a draft.
 <!-- SECTION:NOTES:END -->
