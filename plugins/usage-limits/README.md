@@ -47,13 +47,24 @@ What the note asks for depends on the two windows:
 | any | 90% or more | write a handoff |
 
 After a pause, the mod sends a prompt one minute after the 5-hour window
-resets, and Claude goes on with the work in the same session. The note tells
-Claude how long the wait is. A prompt that you send before then, at the
-terminal or through Remote Control, cancels the resume, because you lead the
-work again. A prompt from another plugin or a background task does not. A
-handoff note cancels a pending resume too. The resume time is kept in the
-session's state, so a reload of the mod arms it again. A resume more than 15
-minutes late at that point is dropped.
+resets, and Claude continues the work in the same session. The note tells
+Claude how long the wait is.
+
+- A prompt that you send before then, at the terminal or through Remote
+  Control, cancels the resume, because you lead the work again. The mod tells
+  Claude so beside your prompt.
+- A slash command, such as `/usage`, leaves the resume pending. So does a
+  prompt from another plugin or from a background task.
+- A handoff note cancels a pending resume too.
+- When a settings hook or the engine refuses the resume prompt, a toast asks
+  you to resume the work by hand.
+- The mod keeps the resume time with the conversation. A reload of the mod and
+  `claude --resume` both arm it again. The mod drops a resume that is more
+  than 15 minutes late by then.
+
+A note that the mod appends while the session is idle reaches Claude only with
+the next prompt. So the resume prompt, and the context beside your cancelling
+prompt, both tell Claude that an earlier note to stop no longer applies.
 
 The handoff note tells Claude to write the handoff with the
 [`fstack:handoff`](../fstack/skills/handoff/README.md) skill, so the fstack
@@ -85,6 +96,6 @@ Cases it handles:
 - The endpoint fails, times out after 8 seconds, or the session has no
   subscription login: no figure from it, and no second request for 60 seconds.
 
-Tune `THRESHOLD`, `RESET_SOON_S`, `RESUME_DELAY_S`, `RESUME_LATE_S` and the time limits at the top of
+The thresholds and the time limits are constants at the top of
 `plugins/usage-limits/hooks/register.ts`. Run the tests from the repo root
 with `claude plugin test plugins/usage-limits`.

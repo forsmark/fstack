@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, SessionRateLimit, Timer } from 'claude-code'
 
-import type { Told } from '../types'
+import type { Resume, Told } from '../types'
 
 // The port of ~/.claude/usage/limits.sh and ~/.claude/hooks/handoff-at-90.sh.
 //
@@ -21,12 +21,13 @@ import type { Told } from '../types'
 // At THRESHOLD the notice asks for a handoff, with one exception: when the
 // 5-hour window reaches it and the weekly window is under it, Claude pauses
 // instead, and the mod sends a prompt that resumes the work after the 5-hour
-// window resets. A prompt from the person before then cancels the resume.
+// window resets. A prompt from the person before then cancels the resume,
+// but a slash command does not.
 const TOOL = 'mcp__usage-limits__read'
 const THRESHOLD = 90
 const RESET_SOON_S = 15 * 60 // A window that resets this soon gets no handoff notice.
 const RESUME_DELAY_S = 60 // The resume waits this long past the reset time, so the new period has begun.
-const RESUME_LATE_S = 15 * 60 // A resume this late at the start of a session is dropped.
+const RESUME_LATE_S = 15 * 60 // A resume this late when the mod starts again is dropped.
 const FRESH_S = 300 // A figure this young needs no second source.
 const MAX_AGE_S = 900 // Older than this, a figure says nothing about now.
 const SAME_RESET_S = 120 // Reset times this close name the same period.
@@ -43,9 +44,13 @@ const UNKNOWN_NOTICE =
 const handoffNotice = (name: string, percent: number) =>
   `The ${name} usage window is at ${percent}%. Stop at the next safe point and write a handoff now with the fstack:handoff skill.`
 const pauseNotice = (five: number, weekly: number, waitS: number) =>
-  `The 5-hour usage window is at ${five}%, and the weekly window is at ${weekly}%. Stop at the next safe point, and say in one or two lines where the work stands. Write no handoff: this session goes on after the 5-hour window resets. The usage-limits mod sends a prompt to resume the work in about ${duration(waitS)}.`
+  `The 5-hour usage window is at ${five}%, and the weekly window is at ${weekly}%. Stop at the next safe point, and say in one or two lines where the work stands. Write no handoff: this session continues after the 5-hour window resets. The usage-limits mod sends a prompt to resume the work in about ${duration(waitS)}.`
+// A pause notice appended while the session was idle reaches Claude with the
+// next prompt, so both texts below say that it no longer applies.
 const RESUME_PROMPT =
-  'The 5-hour usage window reset. Go on with the work that you stopped at the usage notice. When none of it is left, say so and stop.'
+  'The usage-limits mod paused this session when the 5-hour usage window reached 90%. The window reset, so continue the work from where it stopped. A usage note before this prompt that asks you to stop no longer applies. When none of the work is left, say so and stop.'
+const CANCELLED_CONTEXT =
+  'usage-limits: this prompt from the person cancelled the planned resume after the 5-hour reset. A usage note that asks you to stop and wait for that resume no longer applies. Follow the person.'
 // The person's own prompts: typed at the terminal, or sent through Remote Control.
 const PERSON_ORIGINS = new Set(['composer', 'bridge'])
 
@@ -66,12 +71,16 @@ export type Limits = { five_hour?: Window; seven_day?: Window; checked_at: numbe
 const told = atom({ plugin: 'usage-limits', key: 'told' } as const, { isUnknownTold: false } as Told, {
   shape: 'told-1',
 })
+// The pending resume. Each write keeps it with the conversation, so a reload
+// and `claude --resume` both find it. The engine takes `lasts` only as a
+// literal at each call.
+const resumeState = atom({ plugin: 'usage-limits', key: 'resume' } as const, {} as Resume, { shape: 'resume-1' })
 
 // Module state. A reload starts it over, which only costs one extra request.
 let lastLiveS = 0 // When the engine last gave a reading that followed an API response.
 let lastFetchS = 0
 let queue: Promise<unknown> = Promise.resolve()
-let resumeTimer: Timer | undefined // The pending resume. Its time is in the state, so a reload arms it again.
+let resumeTimer: Timer | undefined // The timer of the pending resume, whose time is in resumeState.
 
 const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 
@@ -286,7 +295,8 @@ async function notify($: EngineInterface, limits: Limits | undefined) {
       const weekly = Math.round(limits.seven_day!.used_percentage)
       const toast = `usage-limits: 5-hour usage at ${percent}%, pausing until the window resets`
       if (await tell($, pauseNotice(percent, weekly, resumeS - nowS), toast)) {
-        await update($, told, t => ({ ...t, [kind]: period, resumeAt: resumeS }))
+        await update($, told, t => ({ ...t, [kind]: period }))
+        await update($, resumeState, () => ({ at: resumeS }), { lasts: 'transcript' })
         armResume($, resumeWaitMs(resumeS, nowS)!)
       }
       return
@@ -312,24 +322,29 @@ function resumeTime(limits: Limits): number | undefined {
 }
 
 // How long until a resume is due, in milliseconds, or undefined when it is
-// more than RESUME_LATE_S late: the person has taken over since.
+// more than RESUME_LATE_S late: the person leads the work by then.
 export function resumeWaitMs(resumeAtS: number, nowS: number): number | undefined {
   if (nowS - resumeAtS > RESUME_LATE_S) return undefined
   return Math.max(0, (resumeAtS - nowS) * 1000)
 }
 
+// resume() reads the state again, so a second timer that fires finds nothing to do.
+// A resume that waits for a running turn can no longer be cancelled: it has left the state.
 function armResume($: EngineInterface, waitMs: number) {
   resumeTimer?.cancel()
   resumeTimer = $.clock.after(waitMs, () => void resume($))
 }
 
+// A refused prompt resolves with `drop`. Every failure ends in the toast that
+// asks the person to resume by hand.
 async function resume($: EngineInterface) {
   resumeTimer = undefined
-  if ((await read($, told)).resumeAt === undefined) return
-  await update($, told, t => ({ ...t, resumeAt: undefined }))
   try {
-    $.ui.toast('usage-limits: the 5-hour window reset, resuming the work')
-    await $.prompt.submit({ text: RESUME_PROMPT })
+    if ((await read($, resumeState)).at === undefined) return
+    await update($, resumeState, () => ({}), { lasts: 'transcript' })
+    const entered = await $.prompt.submit({ text: RESUME_PROMPT })
+    if (entered.drop !== undefined) throw new Error(entered.drop)
+    $.ui.toast('usage-limits: the 5-hour window reset, the work resumes')
   } catch {
     $.ui.toast('usage-limits: the resume prompt was refused. Resume the work by hand.')
   }
@@ -339,18 +354,22 @@ async function resume($: EngineInterface) {
 async function cancelResume($: EngineInterface) {
   resumeTimer?.cancel()
   resumeTimer = undefined
-  if ((await read($, told)).resumeAt === undefined) return false
-  await update($, told, t => ({ ...t, resumeAt: undefined }))
+  if ((await read($, resumeState)).at === undefined) return false
+  await update($, resumeState, () => ({}), { lasts: 'transcript' })
   return true
 }
 
-// A reload or a resumed session lost the timer: arm it again from the state.
+// A reload, or `claude --resume`, lost the timer: arm it again from the state.
 async function rearmResume($: EngineInterface) {
-  const { resumeAt } = await read($, told)
-  if (resumeAt === undefined) return
-  const waitMs = resumeWaitMs(resumeAt, (await $.clock.now()) / 1000)
-  if (waitMs === undefined) await update($, told, t => ({ ...t, resumeAt: undefined }))
-  else armResume($, waitMs)
+  try {
+    const { at } = await read($, resumeState)
+    if (at === undefined) return
+    const waitMs = resumeWaitMs(at, (await $.clock.now()) / 1000)
+    if (waitMs === undefined) await update($, resumeState, () => ({}), { lasts: 'transcript' })
+    else armResume($, waitMs)
+  } catch {
+    // No state: nothing to resume.
+  }
 }
 
 // One check at a time, so two events never send the same notice twice.
@@ -384,15 +403,16 @@ export const register: Register = on => {
   })
 
   // Covers what a measurement cannot: the first prompt of a session, before any
-  // API response, and a prompt after a long idle time. Never delays the prompt.
+  // API response, and a prompt after a long idle time. The check never delays the prompt.
   // A prompt from the person cancels a pending resume: they lead the work now.
-  on('prompt.submit', ($, e, next) => {
-    // The engine always sets the origin. The `?.` keeps the check running if a host does not.
-    if (PERSON_ORIGINS.has(e.origin?.kind)) {
-      void cancelResume($).then(was => was && $.ui.toast('usage-limits: your prompt cancelled the resume after the reset'))
-    }
+  // A slash command does not, so `/usage` can show the wait.
+  on('prompt.submit', async ($, e, next) => {
     void check($, undefined, false)
-    return next(e)
+    // The engine always sets the origin. The `?.` keeps the hook running if a host does not.
+    if (!PERSON_ORIGINS.has(e.origin?.kind) || e.command !== undefined) return next(e)
+    if (!(await cancelResume($))) return next(e)
+    $.ui.toast('usage-limits: your prompt cancelled the resume after the reset')
+    return next({ ...e, context: [...(e.context ?? []), CANCELLED_CONTEXT] })
   }).catch(($, e, next) => next(e))
 
   on('tool.call', { tool: TOOL }, async $ => {
