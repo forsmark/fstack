@@ -1,11 +1,11 @@
 ---
 name: grill
-description: Grill the user relentlessly about a plan, a decision or an idea, one round of questions at a time, until no decision is left open. Use when the user asks to be grilled, or to stress-test a plan.
+description: Grill the user about a plan, a decision or an idea, one round of questions at a time, until no decision is left open. Use when the user asks to be grilled, or to stress-test a plan.
 ---
 
 # Grill
 
-Interview the user relentlessly, until you both understand the plan the same way. Map the plan as a **design tree**: each decision branches into the decisions that depend on it.
+Interview the user until you both understand the plan the same way. Map the plan as a **design tree**: each decision branches into the decisions that depend on it.
 
 The user started the interview and waits for each round, so ask each round in the chat.
 
