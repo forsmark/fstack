@@ -1,8 +1,10 @@
 # usage-limits
 
 Reads the 5-hour and the weekly usage window: the percentage used and the
-reset time of each. At 90% it tells Claude to write a handoff, unless the
-window resets within 15 minutes. It is the port of two shell scripts,
+reset time of each. At 90% it tells Claude to stop, unless the window resets
+within 15 minutes. When the 5-hour window reaches 90% and the weekly window is
+under 90%, the work resumes after the 5-hour window resets. In every other case
+Claude writes a handoff. It is the port of two shell scripts,
 `~/.claude/usage/limits.sh` and `~/.claude/hooks/handoff-at-90.sh`.
 
 The figure comes from the first source that has one:
@@ -30,12 +32,30 @@ The figure goes out three ways:
 - The mod writes the same line to `~/.claude/usage/limits.json`. Shell hooks
   and the status line script can read it.
 - When a window reaches 90%, Claude gets a hidden note that tells it to stop at
-  the next safe point and write a handoff. You see a toast. The note goes once
-  per window and period. When the window resets within 15 minutes, no note
-  goes and Claude continues. When no figure exists, the mod tells Claude once
-  per session that usage is unknown.
+  the next safe point. You see a toast. The note goes once per window and
+  period. When the window resets within 15 minutes, no note goes and Claude
+  continues. When no figure exists, the mod tells Claude once per session that
+  usage is unknown.
 
-The note tells Claude to write the handoff with the
+What the note asks for depends on the two windows:
+
+| 5-hour window | Weekly window | The note asks Claude to |
+| --- | --- | --- |
+| 90% or more, with a reset time | under 90% | pause, with no handoff |
+| 90% or more | 90% or more, or no figure | write a handoff |
+| 90% or more, with no reset time | any | write a handoff |
+| any | 90% or more | write a handoff |
+
+After a pause, the mod sends a prompt one minute after the 5-hour window
+resets, and Claude goes on with the work in the same session. The note tells
+Claude how long the wait is. A prompt that you send before then, at the
+terminal or through Remote Control, cancels the resume, because you lead the
+work again. A prompt from another plugin or a background task does not. A
+handoff note cancels a pending resume too. The resume time is kept in the
+session's state, so a reload of the mod arms it again. A resume more than 15
+minutes late at that point is dropped.
+
+The handoff note tells Claude to write the handoff with the
 [`fstack:handoff`](../fstack/skills/handoff/README.md) skill, so the fstack
 plugin must be installed too. The skill saves the handoff in the system's temp
 folder, and asks for the parts that keep the next session from retrying what
@@ -65,6 +85,6 @@ Cases it handles:
 - The endpoint fails, times out after 8 seconds, or the session has no
   subscription login: no figure from it, and no second request for 60 seconds.
 
-Tune `THRESHOLD`, `RESET_SOON_S` and the time limits at the top of
+Tune `THRESHOLD`, `RESET_SOON_S`, `RESUME_DELAY_S`, `RESUME_LATE_S` and the time limits at the top of
 `plugins/usage-limits/hooks/register.ts`. Run the tests from the repo root
 with `claude plugin test plugins/usage-limits`.

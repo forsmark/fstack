@@ -21,8 +21,10 @@ waste of time:
 A part that has nothing says "none".
 
 The [usage-limits](../../../usage-limits/README.md) plugin tells Claude to use
-this skill when a usage window reaches 90%. Claude also loads it when you ask
-for a handoff.
+this skill when a usage window reaches 90%, unless the work can resume after
+the 5-hour window resets. The [cache-warmer](../../../cache-warmer/README.md)
+plugin asks for it before an idle session's cache lapses. Claude also loads it
+when you ask for a handoff.
 
 ## Credits
 

@@ -61,9 +61,9 @@ To install one plugin from GitHub, without a checkout:
 
 | Plugin | What it does |
 | --- | --- |
-| [cache-warmer](plugins/cache-warmer/README.md) | Keeps an idle session's 1-hour prompt cache warm with a cheap ping before it expires. |
+| [cache-warmer](plugins/cache-warmer/README.md) | Keeps an idle session's 1-hour prompt cache warm with a cheap ping before it expires. Before it lets the cache lapse, it asks Claude for a handoff. |
 | [email-guard](plugins/email-guard/README.md) | Blocks a tool call that would put a personal email address into a request header. |
-| [usage-limits](plugins/usage-limits/README.md) | Reads the 5-hour and weekly usage windows, and tells Claude to write a handoff at 90%. |
+| [usage-limits](plugins/usage-limits/README.md) | Reads the 5-hour and weekly usage windows, and stops the work at 90%. When only the 5-hour window is at 90%, the work resumes after its reset. Otherwise Claude writes a handoff. |
 | [pocket](plugins/pocket/README.md) | Holds Claude's questions while you are away, so it can keep working. You answer when you are ready. In Herdr, the sidebar shows the count of open questions beside each session. |
 | [image-preview](plugins/image-preview/README.md) | Shows a preview of an image in the transcript. |
 | [ketch-first](plugins/ketch-first/README.md) | Answers WebSearch and WebFetch with the `ketch` CLI when it is installed. The built-in tool runs when ketch fails. |
@@ -86,7 +86,7 @@ The skills ship in the `fstack` plugin, so each one runs as
 | [writing-for-agents](plugins/fstack/skills/writing-for-agents/README.md) | A reference for documents that agents read: skills, agent files, `AGENTS.md` and `CLAUDE.md`. Ported from Matt Pocock's skills. |
 | [diagnose](plugins/fstack/skills/diagnose/README.md) | A diagnosis loop for hard bugs: build a command that goes red on the bug before you guess at a cause. Ported from Matt Pocock's skills. |
 | [grill](plugins/fstack/skills/grill/README.md) | Interviews you about a plan in rounds of questions until no decision is left open. Ported from Matt Pocock's skills. |
-| [handoff](plugins/fstack/skills/handoff/README.md) | Writes a handoff document that lets a fresh session continue the work. usage-limits asks for one at 90%. Ported from Matt Pocock's skills. |
+| [handoff](plugins/fstack/skills/handoff/README.md) | Writes a handoff document that lets a fresh session continue the work. usage-limits asks for one at 90% when the work cannot resume after the 5-hour reset, and cache-warmer before an idle session's cache lapses. Ported from Matt Pocock's skills. |
 | [openspec-migrate](plugins/fstack/skills/openspec-migrate/README.md) | Temporary. Moves one repo to OpenSpec 2.1 skills. |
 
 The plugin also ships four agents for orchestrate. `fstack:reader` reads on
@@ -361,7 +361,7 @@ the steps below show.
 
 | Part | Needs | Change before you install |
 | --- | --- | --- |
-| Mods: cache-warmer, email-guard, usage-limits, pocket, image-preview, ketch-first | A Claude Code build that loads mods. A mod is a plugin whose `hooks/hooks.json` names TypeScript modules under `"modules"`. | email-guard: put the user's addresses in `~/.config/email-guard/emails`, one per line. Without the file it guards the global git `user.email`. ketch-first: nothing. It does nothing without `ketch`. usage-limits: install the fstack plugin too, for the handoff skill that its 90% note names. pocket: to see the count in Herdr's sidebar, add `$pocket` to Herdr's agent rows, as its README shows. |
+| Mods: cache-warmer, email-guard, usage-limits, pocket, image-preview, ketch-first | A Claude Code build that loads mods. A mod is a plugin whose `hooks/hooks.json` names TypeScript modules under `"modules"`. | email-guard: put the user's addresses in `~/.config/email-guard/emails`, one per line. Without the file it guards the global git `user.email`. ketch-first: nothing. It does nothing without `ketch`. usage-limits and cache-warmer: install the fstack plugin too, for the handoff skill that their notes name. pocket: to see the count in Herdr's sidebar, add `$pocket` to Herdr's agent rows, as its README shows. |
 | spec-checks | Node 22 or later, the `openspec` CLI 2.1.0, git. The coverage check loads `typescript` from the project. | None |
 | humanize | Nothing | None |
 | affected-tests | Node 22 or later. The heavy lock needs `flock`, so it is Linux only. | None |
