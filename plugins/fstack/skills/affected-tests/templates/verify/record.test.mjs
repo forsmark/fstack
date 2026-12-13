@@ -8,7 +8,7 @@
  * differ, keep each test, and keep the next line: the fstack audit reads it to
  * tell this copy from an older one. The line is a hash of the template's code,
  * without its comments. When you merge in a newer template, take its line too.
- * fstack template 16cc53ddab08
+ * fstack template bcf459dcc93d
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -536,10 +536,17 @@ describe('verify.mjs', () => {
   });
 
   it('records nothing when the tree changes during the run', () => {
-    const { status, out } = verify(['--base', 'base'], { FAKE_HOOK: 'echo late > late.txt' });
-    rmSync(join(work, 'late.txt'));
-    assert.equal(status, 0, out);
-    assert.deepEqual(recorded(), []);
+    const late = join(work, 'late.txt');
+    try {
+      const { status, out } = verify(['--base', 'base'], { FAKE_HOOK: 'echo late > late.txt' });
+      // The hook ran, so the tree changed during the run. Without this, a test step that
+      // starts no stand-in would leave the tree as it was, and the test would prove nothing.
+      assert.ok(existsSync(late), out);
+      assert.equal(status, 0, out);
+      assert.deepEqual(recorded(), []);
+    } finally {
+      rmSync(late, { force: true });
+    }
   });
 
   it('records nothing on a branch behind its base, and says so', () => {
