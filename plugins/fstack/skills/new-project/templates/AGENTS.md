@@ -17,7 +17,7 @@ The first OpenSpec change sets up the stack. It adds the lint, typecheck and tes
 
 ## Protected configs
 
-verify fails when a branch changes a lint, format or compiler config, the vendored spec-checks CLI, the `checks` and `extra` keys of `openspec/checks.json`, or the guard itself, without the owner's approval. `scripts/verify/protected-configs.txt` lists the protected files, and verify reads it as it is at the merge base with `main`.
+verify fails when a branch changes a lint, format or compiler config, the vendored spec-checks CLI, the `checks`, `extra` and `baseRefs` keys of `openspec/checks.json`, or the guard itself with `scripts/heavy-lock.mjs` and `scripts/verify/record.mjs`, without the owner's approval. `scripts/verify/protected-configs.txt` lists the protected files, and verify reads it as it is at the merge base with `main`.
 
 - When verify refuses a config change, fix the code instead. When the config must change, ask the owner, and name the file and the reason.
 - Before each `git merge` of a branch, the session that merges runs `node scripts/verify/protected-configs.mjs --branch <branch>` in the main checkout, also when a pass record exists. It checks the branch with the code and the list of `main`, because the branch's own verify runs the branch's own code. Merge only when it exits 0.
@@ -46,7 +46,7 @@ The issues are Backlog.md tasks in `backlog/`. Load the skill `backlog:practice`
 - Branches merge locally into `main`, in the main checkout: `git merge --no-ff <branch>`. Then remove the worktree and delete the branch.
 - Push `main` only when the owner asks. This project opens no pull requests.
 
-A project opens pull requests only for a reason, such as a CI pipeline that must pass before a merge. When this project gets one, replace the two lines on the local merge and on push with the rule that branches merge through pull requests. Then set the base to `origin/main` in `CONFIG.base` of `scripts/verify.mjs` and in `baseRefs` of `openspec/checks.json`, and in the commands above.
+A project opens pull requests only for a reason, such as a CI pipeline that must pass before a merge. When this project gets one, replace the two lines on the local merge and on push with the rule that branches merge through pull requests. Then set the base to `origin/main` in `CONFIG.base` of `scripts/verify.mjs` and in `baseRefs` of `openspec/checks.json`, and in the commands above. Both are protected configs, so the owner approves each change.
 
 ## Characters in code
 

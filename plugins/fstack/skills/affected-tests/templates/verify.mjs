@@ -28,8 +28,9 @@
  * skip its own run. See verify/record.mjs.
  *
  * Before any command, a run checks the protected configs: it fails when the
- * branch changes a lint, format or compiler config, or this guard, without the
- * owner's approval. The list prints what changed and each approval. It runs
+ * branch changes a lint, format or compiler config, the spec checks' CLI or
+ * the keys of their config that turn them off, this guard, or the modules this
+ * file runs before any check, without the owner's approval. The list prints what changed and each approval. It runs
  * the merge base's copy of verify/protected-configs.mjs, so a branch that
  * changes the check does not change its own run. This file is the branch's
  * own, so the session that merges also runs that check from the base. See

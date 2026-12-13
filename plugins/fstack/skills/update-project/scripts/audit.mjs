@@ -677,6 +677,8 @@ function affectedTestsPart(repo) {
   );
   const vendored = vendoredCliCheck(repo);
   if (vendored) checks.push(vendored);
+  const runs = verifyProtectedCheck(repo);
+  if (runs) checks.push(runs);
   checks.push(askRuleCheck(repo));
   const base = /^\s*base:\s*['"]([^'"]+)['"]/m.exec(verify);
   checks.push(baseCheck('scripts/verify.mjs', base ? base[1] : null, mergeStyle(agentText(repo))));
@@ -695,8 +697,25 @@ export function loadsGuard(text) {
 /** The vendored spec-checks CLI that verify runs. */
 export const VENDORED_CLI = 'tools/spec-checks/bin/spec-checks';
 
-/** The keys of openspec/checks.json that turn spec checks off. */
-export const SPEC_CHECKS_KEYS = ['checks', 'extra'];
+/**
+ * The keys of openspec/checks.json that turn spec checks off: an empty checks
+ * or extra, or a baseRefs of HEAD, which compares the branch with itself.
+ */
+export const SPEC_CHECKS_KEYS = ['checks', 'extra', 'baseRefs'];
+
+/**
+ * The files that verify runs before any check, and the guard. An early exit in
+ * one of them passes verify with no check run, so the list protects each as a
+ * whole file. verify/affected.mjs stays open, because agents add EXTRA_TESTS
+ * entries there.
+ */
+export const VERIFY_RUNS = [
+  'scripts/verify.mjs',
+  'scripts/heavy-lock.mjs',
+  'scripts/verify/record.mjs',
+  'scripts/verify/protected-configs.mjs',
+  'scripts/verify/protected-configs.txt',
+];
 
 /**
  * Whether the repo's list of protected configs covers the vendored spec-checks
@@ -722,8 +741,23 @@ function vendoredCliCheck(repo) {
     if (lacks.length > 0) gaps.push(`the keys ${lacks.join(', ')} of openspec/checks.json`);
   }
   return gaps.length === 0
-    ? check('spec-checks-protected', 'ok', 'scripts/verify/protected-configs.txt protects the vendored spec-checks CLI and the keys of openspec/checks.json that turn checks off')
+    ? check('spec-checks-protected', 'ok', 'scripts/verify/protected-configs.txt protects the vendored spec-checks CLI and the keys of openspec/checks.json that turn checks off or move their base')
     : check('spec-checks-protected', 'missing', `scripts/verify/protected-configs.txt does not protect ${gaps.join(', or ')}, so a branch can swap the spec checks that verify runs for a stub that passes, or turn them off`);
+}
+
+/**
+ * Whether the repo's list of protected configs protects verify, the guard and
+ * the modules that verify runs, each as a whole file. Null when the repo has
+ * no list.
+ */
+function verifyProtectedCheck(repo) {
+  const text = read(join(repo, 'scripts', 'verify', 'protected-configs.txt'));
+  if (text == null) return null;
+  const list = parseList(text);
+  const open = VERIFY_RUNS.filter((path) => protectionOf(list, path)?.keys.length !== 0);
+  return open.length === 0
+    ? check('verify-protected', 'ok', 'scripts/verify/protected-configs.txt protects verify, the guard and the modules that verify runs')
+    : check('verify-protected', 'missing', `scripts/verify/protected-configs.txt does not protect ${open.join(', ')}, so a branch can make verify exit 0 with no check run`);
 }
 
 /** Whether the project's .claude/settings.json asks the owner before an edit of the approvals. */
