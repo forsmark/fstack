@@ -340,10 +340,10 @@ test('hasTestRunner reads a JSON file that holds no object as no runner', () => 
 test('the default list protects the configs of a pnpm and turbo repo, and the guard', async () => {
   const { parseList, protectionOf } = await import(pathToFileURL(join(AFFECTED_TEMPLATES, 'verify/protected-configs.mjs')).href);
   const list = parseList(readFileSync(join(AFFECTED_TEMPLATES, 'verify/protected-configs.txt'), 'utf8'));
-  for (const path of ['eslint.config.mjs', 'apps/web/eslint.config.base.mjs', '.eslintrc.json', '.prettierrc', 'prettier.config.mjs', '.editorconfig', 'tsconfig.json', 'apps/web/tsconfig.build.json', 'packages/typescript-config/base.json', 'packages/eslint-config/base.js', 'scripts/verify.mjs', 'scripts/verify/protected-configs.mjs', 'scripts/verify/protected-configs.txt', 'tools/spec-checks/bin/spec-checks', 'tools/spec-checks/lib/coverage.mjs', 'tools/spec-checks/lib/view/server.mjs', 'tools/spec-checks/VERSION']) {
+  for (const path of ['eslint.config.mjs', 'apps/web/eslint.config.base.mjs', '.eslintrc.json', '.prettierrc', 'prettier.config.mjs', '.editorconfig', 'tsconfig.json', 'apps/web/tsconfig.build.json', 'packages/typescript-config/base.json', 'packages/eslint-config/base.js', 'scripts/verify.mjs', 'scripts/verify/protected-configs.mjs', 'scripts/verify/protected-configs.txt', 'scripts/heavy-lock.mjs', 'scripts/verify/record.mjs', 'tools/spec-checks/bin/spec-checks', 'tools/spec-checks/lib/coverage.mjs', 'tools/spec-checks/lib/view/server.mjs', 'tools/spec-checks/VERSION']) {
     assert.deepEqual(protectionOf(list, path), { keys: [] }, path);
   }
-  assert.deepEqual(protectionOf(list, 'openspec/checks.json').keys, ['checks', 'extra']);
+  assert.deepEqual(protectionOf(list, 'openspec/checks.json').keys, ['baseRefs', 'checks', 'extra']);
   assert.deepEqual(protectionOf(list, 'apps/web/package.json').keys, ['eslintConfig', 'prettier', 'scripts.format', 'scripts.lint', 'scripts.typecheck']);
   for (const path of ['scripts/verify/config-approvals.txt', 'scripts/verify/affected.mjs', 'vitest.config.ts', 'turbo.json', 'docs/tools/spec-checks/x.mjs']) assert.equal(protectionOf(list, path), null, path);
 });
@@ -374,18 +374,48 @@ test('the protected configs must cover a vendored spec-checks CLI and the keys t
   // Keys after the folder's glob protect no whole file.
   listed(`${without('tools/spec-checks/**')}tools/spec-checks/** version\n`);
   assert.equal(state().state, 'missing');
-  // The keys of openspec/checks.json: both, or the whole file.
-  listed(without('openspec/checks.json checks extra'));
+  // The keys of openspec/checks.json: all three, or the whole file.
+  const keysLine = 'openspec/checks.json checks extra baseRefs';
+  listed(without(keysLine));
   assert.equal(state().state, 'missing');
-  assert.match(state().detail, /the keys checks, extra of openspec\/checks\.json/);
-  listed(`${without('openspec/checks.json checks extra')}openspec/checks.json checks\n`);
-  assert.match(state().detail, /the keys extra of openspec\/checks\.json/);
-  listed(`${without('openspec/checks.json checks extra')}openspec/checks.json\n`);
+  assert.match(state().detail, /the keys checks, extra, baseRefs of openspec\/checks\.json/);
+  listed(`${without(keysLine)}openspec/checks.json checks\n`);
+  assert.match(state().detail, /the keys extra, baseRefs of openspec\/checks\.json/);
+  // A list from before baseRefs was protected.
+  listed(`${without(keysLine)}openspec/checks.json checks extra\n`);
+  assert.equal(state().state, 'missing');
+  assert.match(state().detail, /the keys baseRefs of openspec\/checks\.json/);
+  // The keys may sit on two lines.
+  listed(`${without(keysLine)}openspec/checks.json checks extra\nopenspec/checks.json baseRefs\n`);
+  assert.equal(state().state, 'ok');
+  listed(`${without(keysLine)}openspec/checks.json\n`);
   assert.equal(state().state, 'ok');
   // Without openspec/checks.json, its keys are not asked for.
-  listed(without('openspec/checks.json checks extra'));
+  listed(without(keysLine));
   rmSync(join(dir, 'openspec/checks.json'));
   assert.equal(state().state, 'ok');
+});
+
+test('the protected configs must cover verify, the guard and the modules that verify runs', () => {
+  const dir = fullRepo();
+  const state = () => affectedCheck(audit(dir, env()), 'verify-protected');
+  assert.equal(state().state, 'ok');
+  const list = readFileSync(join(dir, 'scripts/verify/protected-configs.txt'), 'utf8');
+  const listed = (text) => write(dir, 'scripts/verify/protected-configs.txt', text);
+  // A list from before the modules that verify runs were protected.
+  listed(list.replace(/^scripts\/heavy-lock\.mjs\n/m, '').replace(/^scripts\/verify\/record\.mjs\n/m, ''));
+  assert.equal(state().state, 'missing');
+  assert.match(state().detail, /does not protect scripts\/heavy-lock\.mjs, scripts\/verify\/record\.mjs,/);
+  // Keys protect no whole file.
+  listed(`${list.replace(/^scripts\/heavy-lock\.mjs\n/m, '')}scripts/heavy-lock.mjs version\n`);
+  assert.equal(state().state, 'missing');
+  assert.match(state().detail, /does not protect scripts\/heavy-lock\.mjs,/);
+  // A glob covers them too.
+  listed(`${list.replace(/^scripts\/heavy-lock\.mjs\n/m, '').replace(/^scripts\/verify\/record\.mjs\n/m, '')}scripts/**/*.mjs\n`);
+  assert.equal(state().state, 'ok');
+  // No list: no check.
+  rmSync(join(dir, 'scripts/verify/protected-configs.txt'));
+  assert.equal(state(), undefined);
 });
 
 test('a changed protected-config module is old, and an edited list or approvals file is not', () => {
