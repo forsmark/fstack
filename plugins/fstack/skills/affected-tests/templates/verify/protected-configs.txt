@@ -35,6 +35,16 @@ packages/eslint-config/**
 # rest of the file changes with the dependencies.
 package.json eslintConfig prettier scripts.lint scripts.format scripts.typecheck
 
+# The vendored spec-checks CLI. verify runs it, so a stub would pass every
+# spec check. A `spec-checks vendor` upgrade changes many files at once: each
+# changed file needs its approval line, and the owner approves the upgrade once.
+tools/spec-checks/**
+
+# The keys of the spec checks' config that turn checks off: an empty checks or
+# extra makes the CLI check nothing. The rest of the file, such as
+# coverage.adapters, changes with the stack.
+openspec/checks.json checks extra
+
 # The guard itself, and verify.mjs, whose CONFIG.checks runs lint and typecheck.
 scripts/verify.mjs
 scripts/verify/protected-configs.mjs
