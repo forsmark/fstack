@@ -2,7 +2,8 @@
 /**
  * The protected configs: verify fails when a branch changes a lint, format or
  * compiler config, the vendored spec-checks CLI, the keys of
- * openspec/checks.json that turn spec checks off, or the guard itself, without
+ * openspec/checks.json that turn spec checks off or move their base, or the
+ * guard itself with the modules that verify.mjs runs before any check, without
  * the owner's approval. An agent whose change fails a check could otherwise
  * loosen the check instead of fixing the code.
  *

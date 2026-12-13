@@ -46,7 +46,7 @@ The issues are Backlog.md tasks in `backlog/`. Load the skill `backlog:practice`
 - Branches merge locally into `main`, in the main checkout: `git merge --no-ff <branch>`. Then remove the worktree and delete the branch.
 - Push `main` only when the owner asks. This project opens no pull requests.
 
-A project opens pull requests only for a reason, such as a CI pipeline that must pass before a merge. When this project gets one, replace the two lines on the local merge and on push with the rule that branches merge through pull requests. Then set the base to `origin/main` in `CONFIG.base` of `scripts/verify.mjs` and in `baseRefs` of `openspec/checks.json`, and in the commands above.
+A project opens pull requests only for a reason, such as a CI pipeline that must pass before a merge. When this project gets one, replace the two lines on the local merge and on push with the rule that branches merge through pull requests. Then set the base to `origin/main` in `CONFIG.base` of `scripts/verify.mjs` and in `baseRefs` of `openspec/checks.json`, and in the commands above. Both are protected configs, so the owner approves each change.
 
 ## Characters in code
 
