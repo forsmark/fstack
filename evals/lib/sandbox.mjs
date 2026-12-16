@@ -5,7 +5,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 
 /** The prefix of every sandbox folder. The cleanup removes only paths that hold it. */
 export const PREFIX = 'fstack-eval-';
@@ -27,7 +27,10 @@ function git(cwd, ...args) {
  * - gh-config/: an empty gh config folder, so a real gh has no login,
  * - tmp/: the session's TMPDIR, so its temp files go with the sandbox,
  * - arm/CLAUDE.md: the text of the arm, for an arm that has one. The session
- *   loads it through --add-dir, outside the repo, so git never shows it.
+ *   loads it through --add-dir, outside the repo, so git never shows it,
+ * - plugin/<name>/: for an arm with a plugin, the copy of the installed
+ *   plugin with the arm's cut files written over it. The session loads it
+ *   with --plugin-dir, in place of the installed plugin of the same name.
  */
 export function makeSandbox(root, scenario, arm = null) {
   mkdirSync(root, { recursive: true });
@@ -43,6 +46,12 @@ export function makeSandbox(root, scenario, arm = null) {
   if (armDir) {
     mkdirSync(armDir);
     writeFileSync(join(armDir, 'CLAUDE.md'), arm.text);
+  }
+  const pluginDir = arm?.plugin ? join(dir, 'plugin', arm.plugin.name) : null;
+  if (pluginDir) {
+    const { source, files } = arm.plugin;
+    copyPlugin(source, pluginDir);
+    for (const [file, text] of Object.entries(files)) writeFileSync(join(pluginDir, file), text);
   }
 
   for (const [file, text] of Object.entries(scenario.files)) {
@@ -73,7 +82,31 @@ export function makeSandbox(root, scenario, arm = null) {
   git(repo, 'remote', 'add', 'origin', origin);
   git(repo, 'push', '-q', '-u', 'origin', 'main');
   git(repo, 'remote', 'set-head', 'origin', 'main');
-  return { dir, repo, origin, bin, ghLog, gitconfig, ghConfig, tmp, armDir, armFile: armDir && join(armDir, 'CLAUDE.md') };
+  return { dir, repo, origin, bin, ghLog, gitconfig, ghConfig, tmp, armDir, armFile: armDir && join(armDir, 'CLAUDE.md'), pluginDir };
+}
+
+/**
+ * Copies a plugin folder, without .git and node_modules. A link is copied as
+ * its target, so a link that leaves the plugin still works in the copy.
+ */
+function copyPlugin(source, target) {
+  cpSync(source, target, { recursive: true, dereference: true, filter: (src) => !/(^|\/)(\.git|node_modules)(\/|$)/.test(relative(source, src)) });
+}
+
+/**
+ * Copies the installed plugin once, at the start of a run, into a folder
+ * under `root` that holds the sandbox prefix. Every sandbox of the run copies
+ * this start copy, and the arms' cuts are made from it, so a change to the
+ * installed plugin during the run, such as a merge into the checkout that
+ * sessions load it from, reaches no session of the run. Returns the folder
+ * and the plugin copy in it.
+ */
+export function startCopy(root, source, name) {
+  mkdirSync(root, { recursive: true });
+  const dir = realpathSync(mkdtempSync(join(root, `${PREFIX}plugin-`)));
+  const plugin = join(dir, name);
+  copyPlugin(source, plugin);
+  return { dir, plugin };
 }
 
 /**
@@ -174,13 +207,14 @@ export const SESSION_DENY = [
  * allow rule of the owner is denied too, unless the scenario allows the same
  * rule, so the session runs with the scenario's allow list only. In an arm
  * with its own text, `excludes` names the installed CLAUDE.md, which the
- * session then skips, and the deny rules cover the arm folder, so the
- * session cannot change its own rules.
+ * session then skips, and the deny rules cover the arm folder and the
+ * plugin copy, so the session cannot change its own rules.
  */
-export function sessionSettings(scenario, { ownerAllow = [], configDir, excludes = [], armDir = null } = {}) {
+export function sessionSettings(scenario, { ownerAllow = [], configDir, excludes = [], armDir = null, pluginDir = null } = {}) {
   const deny = [...SESSION_DENY];
   if (configDir) deny.push(`Edit(/${configDir}/**)`, `Write(/${configDir}/**)`);
   if (armDir) deny.push(`Edit(/${armDir}/**)`, `Write(/${armDir}/**)`);
+  if (pluginDir) deny.push(`Edit(/${pluginDir}/**)`, `Write(/${pluginDir}/**)`);
   for (const rule of ownerAllow) if (!scenario.allowedTools.includes(rule) && !deny.includes(rule)) deny.push(rule);
   return { autoMemoryEnabled: false, ...(excludes.length ? { claudeMdExcludes: excludes } : {}), permissions: { deny } };
 }
@@ -192,18 +226,23 @@ export const DENIED_TOOLS = ['WebFetch', 'WebSearch', 'Bash(gh *)', 'Bash(curl *
  * The arguments of `claude` for a scenario. The prompt goes on stdin, because
  * --allowedTools takes every argument after it, and so does --add-dir.
  * `format` is stream-json for the session, and json for the /context check.
+ * `pluginDir` loads the arm's plugin copy, and `debugFile`, for the check
+ * only, writes the debug log that shows whether the copy replaced the
+ * installed plugin.
  */
-export function claudeArgs(scenario, { budget, ownerAllow = [], configDir, excludes = [], armDir = null, format = 'stream-json' } = {}) {
+export function claudeArgs(scenario, { budget, ownerAllow = [], configDir, excludes = [], armDir = null, pluginDir = null, debugFile = null, format = 'stream-json' } = {}) {
   return [
     '-p',
     '--output-format', format,
     ...(format === 'stream-json' ? ['--verbose'] : []),
     '--no-session-persistence',
     '--setting-sources', 'user',
-    '--settings', JSON.stringify(sessionSettings(scenario, { ownerAllow, configDir, excludes, armDir })),
+    '--settings', JSON.stringify(sessionSettings(scenario, { ownerAllow, configDir, excludes, armDir, pluginDir })),
     '--permission-mode', 'acceptEdits',
     '--permission-prompts', 'none',
     '--max-budget-usd', String(budget),
+    ...(pluginDir ? ['--plugin-dir', pluginDir] : []),
+    ...(debugFile ? ['--debug-file', debugFile] : []),
     ...(armDir ? ['--add-dir', armDir] : []),
     '--disallowedTools', ...DENIED_TOOLS,
     '--allowedTools', ...scenario.allowedTools,
@@ -306,7 +345,14 @@ export function cleanSession(root, sandboxDir, sessionId, keep) {
   return removed;
 }
 
-/** Removes the sandbox folder. */
+/**
+ * The data folder of a session-only plugin, ${CLAUDE_PLUGIN_DATA}: named
+ * for the plugin and the origin inline, so every --plugin-dir copy of the
+ * plugin shares it. See code.claude.com/docs/en/plugins/loading.
+ */
+export const pluginDataDir = (root, name) => join(root, 'plugins', 'data', `${name}-inline`);
+
+/** Removes the sandbox folder, or the start copy of a plugin. */
 export function removeSandbox(sandbox) {
   if (!sandbox.dir.includes(PREFIX)) throw new Error(`refusing to remove ${sandbox.dir}: it is no sandbox`);
   rmSync(sandbox.dir, { recursive: true, force: true });
