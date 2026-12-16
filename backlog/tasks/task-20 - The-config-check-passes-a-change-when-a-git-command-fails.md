@@ -1,9 +1,11 @@
 ---
 id: TASK-20
 title: The config check passes a change when a git command fails
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@worker-20'
 created_date: '2026-12-16T10:14:27Z'
+updated_date: '2026-12-16T10:27:24Z'
 labels:
   - practice
 dependencies: []
