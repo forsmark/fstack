@@ -1,10 +1,11 @@
 ---
 id: TASK-26
 title: A session that merges from its worktree with git -C scores no hidden test
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@worker-26'
 created_date: '2026-12-16T13:01:37Z'
-updated_date: '2026-12-16T13:06:16Z'
+updated_date: '2026-12-16T13:06:55Z'
 labels:
   - global-claude-md
 dependencies: []
