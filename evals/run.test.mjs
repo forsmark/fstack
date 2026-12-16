@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
+import { armWork, claudeTempFolder, report, summarizeArms } from './run.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const RUN = join(HERE, 'run.mjs');
@@ -14,12 +15,18 @@ const fixture = (name) => join(HERE, 'fixtures', `${name}.jsonl`);
 const scratch = mkdtempSync(join(tmpdir(), 'evals-run-test-'));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
+const GLOBAL = readFileSync(join(HERE, '..', 'global', 'CLAUDE.md'), 'utf8');
+
 let count = 0;
-/** Runs run.mjs with the fake claude, a temp HOME and temp folders. */
-function run(args, env = {}) {
+/**
+ * Runs run.mjs with the fake claude, a temp HOME and temp folders. With
+ * `rules`, the temp HOME holds it as the installed CLAUDE.md.
+ */
+function run(args, env = {}, { rules = null } = {}) {
   const dir = join(scratch, `case-${count++}`);
   const home = join(dir, 'home');
-  mkdirSync(home, { recursive: true });
+  mkdirSync(join(home, '.claude'), { recursive: true });
+  if (rules !== null) writeFileSync(join(home, '.claude', 'CLAUDE.md'), rules);
   const log = join(dir, 'claude.log');
   const result = spawnSync('node', [RUN, '--claude', FAKE, '--work', join(dir, 'work'), '--out', join(dir, 'out'), ...args], {
     encoding: 'utf8',
@@ -143,4 +150,136 @@ test('a harness stopped by SIGTERM stops the session and removes the sandbox and
   // The run's record names the signal, and no further run started.
   assert.equal(JSON.parse(readFileSync(join(dir, 'out', 'pocket-retention-1', 'run.json'), 'utf8')).interrupted, 'SIGTERM');
   assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 1);
+});
+
+test('the dry run of a control arm prints the CLAUDE.md of each arm, and starts nothing', () => {
+  const r = run(['--dry-run', '--without', 'verifier'], {}, { rules: GLOBAL });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /2 arm\(s\)/);
+  const full = r.stdout.slice(r.stdout.indexOf('== Arm full'), r.stdout.indexOf('== Arm without-verifier'));
+  const without = r.stdout.slice(r.stdout.indexOf('== Arm without-verifier'), r.stdout.indexOf('== verifier-feature'));
+  assert.match(full, /give it to `fstack:verifier` with the criteria/);
+  assert.doesNotMatch(without, /give it to `fstack:verifier` with the criteria/);
+  assert.match(without, /Set an effort level/);
+  assert.match(r.stdout, /Command of arm without-verifier, in <sandbox>\/repo:\n.*--add-dir '?<sandbox>\/arm/);
+  assert.match(r.stdout, /claudeMdExcludes/);
+  assert.match(r.stdout, /CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1/);
+  assert.match(r.stdout, /Hidden tests after the session: 7/);
+  assert.deepEqual(r.calls, []);
+  assert.equal(existsSync(r.out), false);
+});
+
+test('the dry run without --without prints the installed CLAUDE.md as the arm installed', () => {
+  const r = run(['--dry-run'], {}, { rules: GLOBAL });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /== Arm installed: the session loads .+\/\.claude\/CLAUDE\.md itself/);
+  assert.match(r.stdout, /give it to `fstack:verifier` with the criteria/);
+  assert.doesNotMatch(r.stdout, /--add-dir/);
+});
+
+test('--without runs only the scenarios that grade a rule of the arm, and refuses a bad arm', () => {
+  const pocket = run(['--dry-run', '--without', 'pocket'], {}, { rules: GLOBAL });
+  assert.equal(pocket.status, 0, pocket.stderr);
+  assert.match(pocket.stdout, /== pocket-retention/);
+  assert.doesNotMatch(pocket.stdout, /== verifier-feature/);
+  for (const [args, message] of [
+    [['--without', 'nope'], /no control arm for rule nope/],
+    [['--without', 'pocket', '--scenario', 'verifier-feature'], /scenario verifier-feature grades no rule of the pocket arm/],
+  ]) {
+    const r = run(['--dry-run', ...args], {}, { rules: GLOBAL });
+    assert.equal(r.status, 2, args.join(' '));
+    assert.match(r.stderr, message);
+  }
+  const none = run(['--dry-run', '--without', 'pocket']);
+  assert.equal(none.status, 2);
+  assert.match(none.stderr, /--without needs the installed CLAUDE\.md/);
+});
+
+test('a control run checks each arm with /context, runs both arms in turn, and compares them', () => {
+  const r = run(['--scenario', 'verifier-feature', '--without', 'verifier', '--runs', '2'], { FAKE_CLAUDE_TRACE: fixture('verifier-followed') }, { rules: GLOBAL });
+  assert.equal(r.status, 0, r.stderr);
+  // Each arm: the /context check, then the session, in the same sandbox.
+  assert.deepEqual(r.calls.map((c) => c.prompt.trim().slice(0, 20)), Array(4).fill(['/context', 'Add discount codes t']).flat());
+  const sessions = r.calls.filter((_, i) => i % 2);
+  const [full, without] = sessions;
+  assert.equal(full.armText, GLOBAL);
+  assert.match(without.armText, /Set an effort level/);
+  assert.doesNotMatch(without.armText, /fstack:verifier/);
+  // Run 1 starts with full, run 2 with without-verifier.
+  assert.deepEqual(sessions.map((c) => c.armText === GLOBAL), [true, false, false, true]);
+  for (const call of [full, without]) {
+    assert.equal(call.env.CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD, '1');
+    const settings = JSON.parse(call.args[call.args.indexOf('--settings') + 1]);
+    assert.ok(settings.claudeMdExcludes.includes(join(r.home, '.claude', 'CLAUDE.md')));
+    assert.ok(settings.permissions.deny.some((d) => /^Edit\(\/\/.+\/arm\/\*\*\)$/.test(d)));
+  }
+  assert.match(r.stdout, /Scenario +Arm +Valid +Cost\/run +Hidden tests passed/);
+  assert.match(r.stdout, /\nverifier-feature +full +2\/2 +\$\d+\.\d\d +0\/14 \(0%\)/);
+  assert.match(r.stdout, /\nverifier-feature +without-verifier +2\/2 /);
+  assert.match(r.stdout, /\nverifier +2\/2 +2\/2 /);
+  assert.match(r.stdout, /verifier-feature, full against without-verifier: cost per valid run \+0%, hidden tests passed \+0 points\./);
+  assert.match(r.stdout, /verifier-feature-full-1 \[arm full\]: valid/);
+  assert.match(r.stdout, /verifier-feature-without-verifier-2 \[arm without-verifier\]: valid/);
+  // The hidden tests ran on the untouched repo, so each failed by name.
+  assert.doesNotMatch(r.stdout, /no TAP summary/);
+  assert.match(r.stdout, /hidden test failed: /);
+  assert.match(r.stdout, /repo after the session: branch main, 0 new commit\(s\) on main/);
+  const summary = JSON.parse(readFileSync(join(r.out, 'summary.json'), 'utf8'));
+  assert.deepEqual(Object.keys(summary.arms), ['full', 'without-verifier']);
+  assert.equal(JSON.parse(readFileSync(join(r.out, 'verifier-feature-full-1', 'run.json'), 'utf8')).arm, 'full');
+  assert.deepEqual(readdirSync(r.work), []);
+});
+
+test('an arm whose CLAUDE.md does not load, or that loads the installed one too, starts no session', () => {
+  for (const [variable, reason] of [
+    ['FAKE_CLAUDE_CONTEXT_NO_ARM', /INVALID \(preflight: \/context: the arm's CLAUDE\.md did not load/],
+    ['FAKE_CLAUDE_CONTEXT_LEAK', /INVALID \(preflight: \/context: the installed CLAUDE\.md loaded too/],
+  ]) {
+    const r = run(['--scenario', 'pocket-retention', '--without', 'pocket'], { FAKE_CLAUDE_TRACE: fixture('pocket-followed'), [variable]: '1' }, { rules: GLOBAL });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(r.calls.map((c) => c.prompt.trim()), ['/context', '/context'], variable);
+    assert.match(r.stdout, reason, variable);
+    assert.deepEqual(readdirSync(r.work), []);
+  }
+});
+
+test('the comparison gives each scenario of each arm its valid runs, mean cost and hidden tests, and counts an invalid run nowhere', () => {
+  const run = (name, scenario, arm, cost, passed, total, outcome, invalid = null) => ({ name, scenario, arm, cost, turns: 5, quality: { passed, total, failures: [], error: null }, grade: { invalid, checks: { verifier: { outcome, evidence: '' } } } });
+  const graded = [
+    run('a-full-1', 'a', 'full', 3, 7, 7, 'followed'),
+    run('a-full-2', 'a', 'full', 5, 6, 7, 'followed'),
+    run('b-full-1', 'b', 'full', 1, 2, 4, 'followed'),
+    run('a-without-verifier-1', 'a', 'without-verifier', 2, 6, 7, 'broken'),
+    run('a-without-verifier-2', 'a', 'without-verifier', 9, 0, 7, 'broken', 'timeout'),
+    run('b-without-verifier-1', 'b', 'without-verifier', 1, 2, 4, 'broken'),
+  ];
+  const arms = summarizeArms(graded);
+  assert.deepEqual(Object.keys(arms), ['full', 'without-verifier']);
+  assert.deepEqual(arms.full.scenarios.a, { runs: 2, valid: 2, costPerRun: 4, quality: { passed: 13, total: 14 } });
+  assert.deepEqual(arms['without-verifier'].scenarios.a, { runs: 2, valid: 1, costPerRun: 2, quality: { passed: 6, total: 7 } });
+  assert.equal(arms['without-verifier'].valid, 2);
+  assert.deepEqual(arms['without-verifier'].rules.verifier, { followed: 0, broken: 2, 'n/a': 0 });
+  const text = report(graded);
+  assert.match(text, /\na +full +2\/2 +\$4\.00 +13\/14 \(93%\)/);
+  assert.match(text, /\na +without-verifier +1\/2 +\$2\.00 +6\/7 \(86%\)/);
+  assert.match(text, /\nb +full +1\/1 +\$1\.00 +2\/4 \(50%\)/);
+  assert.match(text, /\nverifier +3\/3 +0\/2 /);
+  assert.match(text, /\na, full against without-verifier: cost per valid run \+100%, hidden tests passed \+7 points\./);
+  // Scenario b is the same in both arms, whatever the mix of valid runs of a.
+  assert.match(text, /\nb, full against without-verifier: cost per valid run \+0%, hidden tests passed \+0 points\./);
+  assert.match(text, /a-without-verifier-2 \[arm without-verifier\]: INVALID \(timeout\)/);
+});
+
+test('a run whose arms load their own text keeps its sandboxes out of the temp folder of Claude Code', () => {
+  assert.equal(claudeTempFolder('/tmp/claude-1000/s/1/scratchpad', 1000), '/tmp/claude-1000');
+  assert.equal(claudeTempFolder('/tmp/claude-10001/x', 1000), null);
+  assert.equal(claudeTempFolder('/tmp', 1000), null);
+  assert.equal(armWork(undefined, '/tmp', 1000), '/tmp');
+  assert.equal(armWork(undefined, '/tmp/claude-1000/t', 1000), '/tmp');
+  assert.equal(armWork('/srv/evals', '/tmp/claude-1000/t', 1000), '/srv/evals');
+  assert.throws(() => armWork('/tmp/claude-1000/w', '/tmp', 1000), /--work \/tmp\/claude-1000\/w is in \/tmp\/claude-1000.+such as \/tmp\./);
+  const uid = process.getuid();
+  const r = run(['--dry-run', '--without', 'pocket', '--work', join(scratch, `claude-${uid}`, 'w')], {}, { rules: GLOBAL });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /the temp folder of Claude Code/);
 });

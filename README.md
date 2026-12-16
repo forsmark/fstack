@@ -308,12 +308,16 @@ To remove Context7, run `npx ctx7 remove --claude --mcp`.
 `global/CLAUDE.md`. It runs scenarios in real `claude -p` sessions, each in a
 temp git repo with a local bare origin and a stub `gh`, and grades the tool
 calls of each session with plain code. The report says, for each rule, how
-many runs followed it. Two scenarios cover the verifier rule and the pocket
-rule. Each run is a paid session, so start with the dry run:
+many runs followed it, and how many hidden tests the finished work passed.
+Two scenarios cover the verifier rule and the pocket rule. `--without <rule>`
+runs each scenario that grades the rule with the whole CLAUDE.md and without
+that rule, and compares the two arms on the rule, the cost and the hidden
+tests. Each run is a paid session, so start with the dry run:
 
 ```bash
 node evals/run.mjs --dry-run
 node evals/run.mjs
+node evals/run.mjs --dry-run --without verifier
 ```
 
 ## Add to the stack

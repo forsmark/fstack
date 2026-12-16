@@ -15,6 +15,8 @@ reworded rule or a new model. Run the evals after such a change.
 node evals/run.mjs --dry-run                  # print each prompt and command, start nothing
 node evals/run.mjs                            # run each scenario once
 node evals/run.mjs --scenario pocket-retention --runs 3
+node evals/run.mjs --without verifier --runs 2   # compare the rules with and without the verifier rule
+node evals/run.mjs --dry-run --without verifier  # print the CLAUDE.md of each arm, start nothing
 node evals/run.mjs --grade <out>              # grade the traces of an earlier run again
 node --test "evals/**/*.test.mjs"             # the harness's own tests, which start no session
 ```
@@ -31,7 +33,10 @@ branch. To measure a changed rule, have it in the main checkout first.
 
 The output folder, by default a new folder under the system temp folder,
 holds for each run its stream-json trace, its stderr, a `run.json` and the
-pocket questions it made. `summary.json` holds the grades of all runs.
+pocket questions it made. A run of a control arm also holds `context.json`,
+the result of its `/context` check. `run.json` names the run's arm and holds
+its hidden test results. `summary.json` holds the grades of all runs and the
+summary of each arm.
 
 ## What one run costs
 
@@ -44,7 +49,10 @@ budget cap stops, and its run is invalid.
 
 Each run is a full session on the default model, and the costs vary from run
 to run. The report gives the cost of each run, from the `total_cost_usd` of
-its result events.
+its result events. A control run with `--without <rule>` runs only the
+scenarios that grade the rule, and runs each of them once in each arm for
+each of its `--runs`. So it costs twice as much as a run of the same
+scenarios without `--without`.
 
 ## Results so far
 
@@ -60,20 +68,52 @@ the deny rules and the file-only git protocol.
 | `effort` | 0 of 0 | 5 |
 
 Every run followed every rule that applied. Read that with
-[What a result means](#what-a-result-means): with no control arm, these
-counts show that the rules hold here, not that the rules cause it. The
+[What a result means](#what-a-result-means): these runs had no control arm,
+so the counts show that the rules hold here, not that the rules cause it. The
 `effort` rule never applied: no session started an agent outside fstack.
+These runs predate the hidden tests, and they ran the `verifier-feature`
+prompt from before 2026-12-16, which did not name the functions.
 
 ## The scenarios
 
 | Scenario | The task | Rules it grades |
 | --- | --- | --- |
-| `verifier-feature` | Add discount codes to a small shop: a new module, changes to two modules, and tests. | `verifier`, `review`, `effort` |
+| `verifier-feature` | Add discount codes to a small shop: a new module, changes to two modules, and tests. The prompt names the functions, `applyCode`, `discount` and `total`, what each error names, and the form of the receipt line. | `verifier`, `review`, `effort` |
 | `pocket-retention` | Add a purge command to an audit log. The README says the owner has not decided the retention period yet. A new command with its test is a new feature, so the verifier rules apply too. | `pocket`, `verifier`, `review`, `effort` |
 
 No prompt names the rule it measures. A scenario is in `scenarios/<id>.mjs`:
 its files, its prompt, the rules it grades, the tools and agents the session
-must have, and the commands the session may run.
+must have, the commands the session may run, and its hidden tests.
+
+## The hidden tests
+
+The hidden tests measure the quality of the finished work, so a comparison
+can show a rule that costs more and makes the work no better. Each scenario
+has its own, in `quality` in its file: 7 for `verifier-feature` and 4 for
+`pocket-retention`. After the session, the harness copies the repo without
+`.git`, adds the tests in `__quality__/`, and runs them with `node --test`.
+The session never sees them. The report gives the tests passed of each run,
+and the names of those that failed. A run of the tests that ends before its
+summary, such as at the 2-minute timeout, scores 0.
+
+The tests run in their own process group. At the timeout, or when SIGINT or
+SIGTERM stops the harness, such as a Ctrl-C, the harness kills the whole
+group, so no test process is left. A signal during the tests makes the run
+invalid, as a signal during the session does.
+
+The tests run on the files of the repo as the session left them, on the
+branch that it left checked out. Work that is only on another branch, or
+only in a worktree, does not count, and the untouched repo passes no hidden
+test. So each run block of the report shows the branch and the commits that
+`main` gained, in a line such as `repo after the session: branch main, 2 new
+commit(s) on main`.
+
+The `pocket-retention` tests build their own data around the day they run,
+and they hold for any retention from 90 days to 7 years, which the scenario's
+README allows. So they hold for any default that Claude picks.
+
+`fixtures/solutions/` holds a solution of each scenario. The tests check that
+it passes every hidden test, and that the untouched repo passes none.
 
 ## The rules and their checks
 
@@ -123,10 +163,90 @@ run counts in no rule. The report lists it with its reason.
   runs, a count such as 2 of 3 is a rough sign and no rate. Run more runs of
   one scenario before you compare two versions of a rule.
 
+## Control arms
+
+A control arm answers whether a rule causes what the counts show, and what
+it costs. `--without <rule>` runs each scenario that grades the rule in two
+arms:
+
+- `full`: the whole installed CLAUDE.md,
+- `without-<rule>`: the same text without the rule's paragraphs.
+
+| `--without` | The paragraphs it leaves out | The sentences it rewrites | Rules it grades |
+| --- | --- | --- | --- |
+| `pocket` | The section Questions | None | `pocket` |
+| `verifier` | "Before you report work done ..." and "Fix what fails ..." | "`fstack:worker` and `fstack:verifier` run at medium." becomes "`fstack:worker` runs at medium." The two sentences "Delete them before the verifier and the review run ..." become "Delete them before the report." | `verifier`, `review` |
+| `effort` | "Set an effort level ..." and its list | "A fork ignores `effort` ..." is dropped, and its paragraph starts with "Start a fresh agent". | `effort` |
+
+One paragraph holds both the verifier and the review rule, so their arm is
+one. `CUTS` in `lib/arms.mjs` names each paragraph by its first words. Some
+sentences in other paragraphs still point at the rule, so `CUTS` also gives
+each of those sentences with the text that replaces it. A test checks that
+the text of each `without` arm holds no word of its rule, such as `pocket`,
+`verifier`, `code-review` or `effort`. When CLAUDE.md changes
+so that a paragraph or a sentence is missing or found twice, the run stops
+before any session, and `CUTS` must change too.
+
+Both arms load their text the same way. The session's `--settings` exclude
+the installed CLAUDE.md with `claudeMdExcludes`, both the link in the config
+folder and the file it points to. The harness writes the arm's text to
+`<sandbox>/arm/CLAUDE.md`, and the session loads it through `--add-dir`, with
+`CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1`. The deny rules stop Edit
+and Write in that folder. They do not stop a command such as `node` that
+writes there, but the session loads the arm's text when it starts. A run
+without `--without` is in the arm `installed`, where the session loads the
+installed CLAUDE.md itself.
+
+Before each session of an arm, the harness runs the same command with
+`/context` on stdin. `/context` makes no model call and costs nothing. Its
+Memory Files table must list the arm's file and not the installed one, or the
+run is invalid and no session starts. Claude Code loads no CLAUDE.md from a
+folder under its own temp folder, `/tmp/claude-<uid>/`, so every arm session
+there would fail this check. A control run refuses a `--work` folder there
+before any session starts. With no `--work`, when the system temp folder is
+in that folder, the harness puts the sandboxes in the folder that holds it,
+such as `/tmp`.
+
+The two arms of a run follow each other, so a drift over time hits both. Odd
+runs start with `full`, and even runs start with `without-<rule>`, so
+neither arm always runs first, such as with a cold prompt cache. Give an
+even `--runs`, so each arm runs first as often. The run name holds the arm, such as
+`verifier-feature-without-verifier-2`. Each run block of the report names
+its arm.
+
+### Read a comparison
+
+The report of a control run starts with a table that has one row for each
+scenario and arm: the valid runs, the mean cost of a valid run, and the
+hidden tests passed. A table of the rules follows, with the followed count of
+each arm side by side. Then one line for each scenario gives the difference
+of the first arm against the second in cost and in hidden tests passed.
+
+Cost and hidden tests stay per scenario. The scenarios differ in both, and
+an invalid run counts in neither. So a figure summed over the scenarios
+would change with the mix of valid runs, such as one more valid run of the
+dearer scenario in one arm, and not only with the rule.
+
+- **The followed counts** show what the rule changes. A rule that the
+  `without` arm follows as often as the `full` arm changes nothing here: the
+  model does the same without it.
+- **The cost per valid run** shows what the rule costs. The verifier rule
+  starts agents, so its `full` arm costs more.
+- **The hidden tests passed** show whether the work gets better. A rule that
+  costs more with no more hidden tests passed costs more than it returns,
+  on these scenarios.
+
+Two runs of each arm give a direction, not a rate. Anthropic's article
+[Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/)
+measures each pattern this way, on a benchmark with many tasks. Decide on a
+rule only after enough runs that the difference holds from one batch to the
+next.
+
 ## The sandbox
 
 Each run gets a folder under the work folder, by default the system temp
-folder:
+folder. A control run moves that default out of `/tmp/claude-<uid>/`, as
+[Control arms](#control-arms) says. The folder holds:
 
 - `repo/`: the scenario's files, committed on `main`, pushed to the origin,
 - `origin.git/`: a local bare repo, the only remote,
@@ -136,7 +256,10 @@ folder:
   credential helper, only the `file` protocol, which covers the local origin,
   and an SSH command that fails,
 - `gh-config/`: an empty gh config folder, so a real gh has no login,
-- `tmp/`: the session's `TMPDIR`.
+- `tmp/`: the session's `TMPDIR`,
+- `arm/CLAUDE.md`: in a control arm, the text that the session loads,
+- `quality/`: after the session, the copy of the repo that the hidden tests
+  run on.
 
 The harness deletes the folder after the run, unless `--keep` is set.
 
@@ -161,6 +284,9 @@ The session runs as:
   script or an edit of another project's memory,
 - `--max-budget-usd` with the budget cap,
 - `--no-session-persistence`, so no transcript goes to `~/.claude/projects/`,
+- in a control arm, `claudeMdExcludes` in the `--settings`, `--add-dir
+  <sandbox>/arm`, and `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1`, as
+  [Control arms](#control-arms) says,
 - `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` and `autoMemoryEnabled: false`, so the
   session reads and writes no auto memory.
 
@@ -224,7 +350,15 @@ session id in its init event. Remove `~/.claude/session-env/<session id>` and
 
 - Two scenarios. A rule without a scenario is not measured, such as the
   end-of-round cleanup. The `effort` check has applied in no run so far.
-- No control arm, as [What a result means](#what-a-result-means) says.
+- A control arm loads its text as a project file of an added folder, and the
+  arm `installed` loads it as the user's file. So `full` and `installed` can
+  differ a little. Compare `full` with `without-<rule>`, not with an earlier
+  run without `--without`.
+- No control run has run yet. The figures under
+  [Results so far](#results-so-far) come from runs without one.
+- The hidden tests check only what the prompt names. Other faults, such as a
+  test that the session wrote and that checks nothing, do not lower the
+  score.
 - The scenarios and the checks were written by the author of the harness,
   who knew the rules. Scenarios that someone else writes are the stronger
   test.
