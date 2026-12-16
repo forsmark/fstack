@@ -1,11 +1,11 @@
 ---
 id: TASK-20
 title: The config check passes a change when a git command fails
-status: In Progress
+status: Done
 assignee:
   - '@worker-20'
 created_date: '2026-12-16T10:14:27Z'
-updated_date: '2026-12-16T10:29:52Z'
+updated_date: '2026-12-16T10:32:52Z'
 labels:
   - practice
 dependencies: []
@@ -22,9 +22,9 @@ In protected-configs.mjs, git() (line 82) returns null on any non-zero exit. A n
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 When a git command that the check needs fails, verify and --branch fail and name the failed command, instead of passing
-- [ ] #2 A path that is missing at a commit still counts as missing, so the adopting branch and a new protected file keep their verdicts
-- [ ] #3 Tests cover a failed git read of the list, of the diff, and of the base's copy of the check
+- [x] #1 When a git command that the check needs fails, verify and --branch fail and name the failed command, instead of passing
+- [x] #2 A path that is missing at a commit still counts as missing, so the adopting branch and a new protected file keep their verdicts
+- [x] #3 Tests cover a failed git read of the list, of the diff, and of the base's copy of the check
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -41,4 +41,18 @@ In protected-configs.mjs, git() (line 82) returns null on any non-zero exit. A n
 
 <!-- SECTION:NOTES:BEGIN -->
 Owner decision on 2026-12-16 (pocket Q48): file the findings of the code review of sieve's fstack update as tasks. Not chosen: fix them at once, or leave them.
+
+AC1: protected-configs.mjs:91 GitFailed names the command; main() at :408 exits 2 with it; verify.mjs:149 guardGit and :311 fail the run with exit 1. Tests plugins/fstack/skills/affected-tests/templates/verify/protected-configs.test.mjs:626, :645, :669 pass, and fail red on the old code.
+
+AC2: blobAt (protected-configs.mjs:127) uses ls-tree, which lists nothing for a path the commit lacks, so missing stays null. Tests plugins/fstack/skills/affected-tests/templates/verify/protected-configs.test.mjs:685 (adopting branch passes in verify and --branch), :702 (merge base without the module runs the branch's copy), :713 (new protected files refused in both); they pass on the old and the new code.
+
+AC3: plugins/fstack/skills/affected-tests/templates/verify/protected-configs.test.mjs:626 broken object of the list, :645 diff refused through a git shim on PATH, :669 broken object of the base's copy of the check; each runs verify and --branch.
+
+Checks on commit 3c27426: template tests in a scratch repo, node --test "scripts/**/*.test.mjs": 192 pass, 0 fail. node scripts/check-repo.mjs: every rule passes. node --test plugins/fstack/skills/update-project/scripts/audit.test.mjs: 62 pass, 0 fail.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+A git command that the protected-config check needs and that fails now fails verify (exit 1) and protected-configs.mjs --branch (exit 2), and both name the command. A path that a commit lacks still reads as missing: the read uses ls-tree, then cat-file, instead of git show. verify.mjs reads the base's copy of the check the same way and fails the run when the check throws; its fstack template line is now f34cb774e79b. SKILL.md says so. Six tests cover it. Follow-up: changes() in verify.mjs still treats a failed git diff or ls-files as no changed file, so an affected run can test too little; a base whose copy of protected-configs.mjs predates this change still runs the old code until the new copy merges.
+<!-- SECTION:FINAL_SUMMARY:END -->
