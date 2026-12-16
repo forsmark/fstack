@@ -1,9 +1,11 @@
 ---
 id: TASK-21
 title: A heavy-lock test can hang or fail at random
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@worker-21'
 created_date: '2026-12-16T10:14:27Z'
+updated_date: '2026-12-16T10:27:24Z'
 labels:
   - practice
 dependencies: []
