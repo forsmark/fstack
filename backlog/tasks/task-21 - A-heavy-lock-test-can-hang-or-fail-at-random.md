@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@worker-21'
 created_date: '2026-12-16T10:14:27Z'
-updated_date: '2026-12-16T10:27:24Z'
+updated_date: '2026-12-16T10:28:15Z'
 labels:
   - practice
 dependencies: []
@@ -24,6 +24,17 @@ The test 'holds the lock until the job ends, also when the command is stopped fi
 - [ ] #1 The test fails with a message, and never hangs, when the command exits before it takes the lock
 - [ ] #2 The test passes 20 runs in a row while another heavy job keeps the machine busy
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Let the job write a start file and wait for a go file that the test writes, with a 30 s cap, instead of a 1 s sleep, so the marker cannot appear before the test lets the job end.
+2. Wait for the start file with a 10 s deadline, and fail at once with the command's exit status and stderr when the command ends before the job starts.
+3. Wait for the stopped command's exit with a deadline; in a finally, write the go file and kill a command that still runs.
+4. AC #1: break a scratch copy of heavy-lock.mjs so it exits at once, show the failure and its time.
+5. AC #2: 20 runs in a row with one CPU-bound node process per core.
+6. Template tests in a scratch repo, node scripts/check-repo.mjs.
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 

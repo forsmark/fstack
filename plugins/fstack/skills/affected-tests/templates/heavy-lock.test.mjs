@@ -347,17 +347,47 @@ describe('the heavy-lock command', { skip: spawnSync('flock', ['--version']).err
   });
 
   it('holds the lock until the job ends, also when the command is stopped first', async () => {
+    const started = join(dir, 'job-started');
+    const go = join(dir, 'job-go');
     const mark = join(dir, 'job-ended');
-    const command = spawn('node', [MODULE, 'sh', '-c', `sleep 1; touch ${mark}`], { env, stdio: 'ignore' });
-    // Wait until the command holds the lock, then stop it, and not the job.
-    while (spawnSync('flock', ['--nonblock', lock, 'true']).status === 0) await sleep(20);
-    command.kill('SIGTERM');
-    await new Promise((resolve) => command.once('exit', resolve));
-    assert.equal(existsSync(mark), false);
-    assert.equal(spawnSync('flock', ['--nonblock', lock, 'true']).status, 1);
-    // A flock that waits gets the lock only after the job ended.
-    assert.equal(spawnSync('flock', ['--wait', '10', lock, 'true']).status, 0);
-    assert.equal(existsSync(mark), true);
+    // The job runs under the lock, so it starts only after the command took the lock.
+    // It ends when the test writes `go`, and not after a time that a busy machine can outrun.
+    // It also ends after 30 s, so a test that fails leaves no job behind for long.
+    const job = `touch ${started}; i=0; while [ ! -e ${go} ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i + 1)); done; touch ${mark}`;
+    const command = spawn('node', [MODULE, 'sh', '-c', job], { env, stdio: ['ignore', 'ignore', 'pipe'] });
+    let stderr = '';
+    command.stderr.on('data', (chunk) => (stderr += chunk));
+    let ended;
+    command.once('exit', (code, signal) => (ended = signal ?? `status ${code}`));
+    const closed = new Promise((resolve) => command.once('close', resolve));
+    const deadline = Date.now() + 10_000;
+    try {
+      while (!existsSync(started)) {
+        if (ended !== undefined) {
+          // Let the rest of its stderr arrive.
+          await Promise.race([closed, sleep(1000, undefined, { ref: false })]);
+          assert.fail(`the command ended with ${ended} before the job started. Its stderr: ${stderr.trim() || '(none)'}`);
+        }
+        if (Date.now() > deadline) assert.fail('the job did not start within 10 s');
+        await sleep(20);
+      }
+      // Stop the command, and not the job.
+      command.kill('SIGTERM');
+      const stopBy = Date.now() + 10_000;
+      while (ended === undefined) {
+        if (Date.now() > stopBy) assert.fail('the command did not end within 10 s of SIGTERM');
+        await sleep(20);
+      }
+      assert.equal(existsSync(mark), false, 'the job ended before the test let it');
+      assert.equal(spawnSync('flock', ['--nonblock', lock, 'true']).status, 1, 'the lock was free while the job ran');
+      writeFileSync(go, '');
+      // A flock that waits gets the lock only after the job ended.
+      assert.equal(spawnSync('flock', ['--wait', '10', lock, 'true']).status, 0);
+      assert.equal(existsSync(mark), true);
+    } finally {
+      writeFileSync(go, '');
+      if (ended === undefined) command.kill('SIGKILL');
+    }
   });
 
   it('sees its own holder above a job that lost the variable', () => {
