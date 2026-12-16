@@ -8,6 +8,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -468,4 +469,72 @@ describe('the heavy-lock command', { skip: spawnSync('flock', ['--version']).err
       }
     });
   }
+});
+
+describe('a job that cannot start', { skip: spawnSync('flock', ['--version']).error && 'flock was not found' }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'heavy-lock-start-'));
+  const lock = join(dir, 'heavy.lock');
+  after(() => rmSync(dir, { recursive: true, force: true }));
+  const missing = join(dir, 'no-such-job');
+  /** A folder for PATH that holds only flock, so sh is not found. */
+  const onlyFlock = join(dir, 'only-flock');
+  mkdirSync(onlyFlock);
+  const flockPath = spawnSync('sh', ['-c', 'command -v flock'], { encoding: 'utf8' }).stdout.trim();
+  symlinkSync(flockPath, join(onlyFlock, 'flock'));
+  const empty = join(dir, 'empty');
+  mkdirSync(empty);
+  const env = { ...process.env, [HELD]: '', HEAVY_LOCK_FILE: lock };
+  /** Runs the command with an absolute node, so PATH can leave out everything else. */
+  const heavyLock = (args, extra = {}) =>
+    spawnSync(process.execPath, [MODULE, ...args], { env: { ...env, ...extra }, encoding: 'utf8' });
+
+  it('names the job and ENOENT, and exits 127, when sh is not on PATH', () => {
+    const marker = join(dir, 'ran-without-sh');
+    const result = heavyLock([process.execPath, '-e', `require('fs').writeFileSync(${JSON.stringify(marker)}, '')`], {
+      PATH: onlyFlock,
+    });
+    assert.equal(result.status, 127, result.stderr);
+    assert.match(result.stderr, /heavy-lock: could not start sh to run the job `.*node -e .*`: ENOENT\. Nothing ran\./);
+    assert.equal(existsSync(marker), false);
+  });
+
+  it('names the job and ENOENT, and exits 127, when the job does not exist and flock is not on PATH', () => {
+    const result = heavyLock([missing, 'an-argument'], { PATH: empty });
+    assert.equal(result.status, 127, result.stderr);
+    assert.match(result.stderr, /flock was not found/);
+    assert.ok(result.stderr.includes(`heavy-lock: could not start the job \`${missing} an-argument\`: ENOENT. Nothing ran.`), result.stderr);
+  });
+
+  it('names the job and ENOENT, and exits 127, when the job does not exist and a job above holds the lock', () => {
+    const result = heavyLock([missing], { [HELD]: lock });
+    assert.equal(result.status, 127, result.stderr);
+    assert.ok(result.stderr.includes(`heavy-lock: could not start the job \`${missing}\`: ENOENT. Nothing ran.`), result.stderr);
+  });
+
+  it('names flock and E2BIG, and exits 127, when the environment is too large to start a program', { skip: process.platform !== 'linux' && 'the size limit of one variable is Linux only' }, () => {
+    // Linux refuses any one variable over 128 KiB. The probe grows the environment only after node started.
+    const probe = `process.env.HEAVY_LOCK_TOO_BIG = 'x'.repeat(200_000);
+      const { underLock } = await import(${JSON.stringify(MODULE)});
+      process.exit(underLock('true', []));`;
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', probe], { env, encoding: 'utf8' });
+    assert.equal(result.status, 127, result.stderr);
+    assert.match(result.stderr, /heavy-lock: could not start flock to take the lock for the job `true`: E2BIG\. Nothing ran\./);
+    assert.doesNotMatch(result.stderr, /flock was not found/);
+  });
+
+  it('keeps the shell\'s own message and status 127 for a job that does not exist under the lock', () => {
+    const result = heavyLock([missing]);
+    assert.equal(result.status, 127, result.stderr);
+    assert.ok(result.stderr.includes('no-such-job'), result.stderr);
+  });
+
+  it("keeps the job's own status when it starts and fails, and 0 when it succeeds", () => {
+    assert.equal(heavyLock(['sh', '-c', 'exit 3']).status, 3);
+    assert.equal(heavyLock(['sh', '-c', 'exit 3'], { [HELD]: lock }).status, 3);
+    // No flock on PATH, so the job runs without the lock.
+    assert.equal(heavyLock(['/bin/sh', '-c', 'exit 3'], { PATH: empty }).status, 3);
+    const ok = heavyLock(['true']);
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.equal(ok.stderr, '');
+  });
 });

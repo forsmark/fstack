@@ -22,6 +22,11 @@
  *
  * It needs `flock` from util-linux, and reads /proc to find a holder above it.
  * Without `flock` it warns and runs the job with no lock.
+ *
+ * It exits with the job's own status. It exits 75 when the wait for the lock
+ * runs out, and 127 when the job, or the flock or sh that runs it, cannot
+ * start, such as for ENOENT or E2BIG. A message on stderr names the job and the
+ * error. A job that sh cannot find gets sh's own message and status 127.
  */
 import { spawnSync } from 'node:child_process';
 import {
@@ -72,6 +77,11 @@ function waitSeconds(text = process.env.HEAVY_LOCK_WAIT_SECONDS) {
 }
 /** flock's exit status when the wait runs out. The job's own status never reaches it. */
 const TIMED_OUT = 75;
+/**
+ * The exit status when the job, or the sh or flock that runs it, cannot start,
+ * such as for ENOENT or E2BIG. A shell exits with it for a command it cannot find.
+ */
+const NOT_STARTED = 127;
 
 /**
  * The device number that stat gives for the device `major`:`minor`, as a
@@ -201,16 +211,38 @@ function say(message) {
   console.error(`heavy-lock: ${message}`);
 }
 
+/** Says that `what` could not start, and why, and returns NOT_STARTED. */
+function notStarted(what, error) {
+  say(`could not start ${what}: ${error.code ?? error.message}. Nothing ran.`);
+  return NOT_STARTED;
+}
+
+/** The job as a person types it, for a message. */
+const jobText = (command, args) => `\`${[command, ...args].join(' ')}\``;
+
+/**
+ * Run `command` with `args` without the lock, and return its exit status. A
+ * job that cannot start returns NOT_STARTED and says why.
+ */
+function runUnlocked(command, args, env = process.env) {
+  const ran = spawnSync(command, args, { stdio: 'inherit', env });
+  if (ran.error) return notStarted(`the job ${jobText(command, args)}`, ran.error);
+  return ran.status ?? 1;
+}
+
 /**
  * The shell script that runs the job without the lock file, which is its file 3.
  * `exit $?` keeps the shell alive: without it, a shell may replace itself with the job.
  */
 const HOLD = '"$@" 3<&-; exit $?';
 
-const hasFlock = () => !spawnSync('flock', ['--version']).error;
+/** The error of a run of `flock --version`, or undefined when flock runs. ENOENT means it is not installed. */
+const flockError = () => spawnSync('flock', ['--version']).error;
 
 /**
- * Run `command` with `args` under the lock, and return its exit status.
+ * Run `command` with `args` under the lock, and return its exit status. When
+ * the job, or the flock or sh that runs it, cannot start, it says why and
+ * returns NOT_STARTED.
  *
  * This process opens the lock file, and flock takes the lock on that open file
  * and exits, so the job's exit status never mixes with flock's own. A shell
@@ -222,11 +254,13 @@ const hasFlock = () => !spawnSync('flock', ['--version']).error;
 export function underLock(command, args) {
   const env = { ...process.env, [HELD]: LOCK_FILE };
   const waitFor = waitSeconds();
-  const runJob = () => spawnSync(command, args, { stdio: 'inherit', env }).status ?? 1;
-  if (!hasFlock()) {
+  const job = jobText(command, args);
+  const probe = flockError();
+  if (probe?.code === 'ENOENT') {
     say('flock was not found, so this job runs without the lock.');
-    return runJob();
+    return runUnlocked(command, args, env);
   }
+  if (probe) return notStarted(`flock to take the lock for the job ${job}`, probe);
   let fd;
   try {
     mkdirSync(dirname(LOCK_FILE), { recursive: true });
@@ -242,6 +276,7 @@ export function underLock(command, args) {
         stdio: ['ignore', 'inherit', 'inherit', fd],
       });
     let taken = flock(['--nonblock']);
+    if (taken.error) return notStarted(`flock to take the lock for the job ${job}`, taken.error);
     if (taken.status === TIMED_OUT) {
       const hours = waitFor / 3600;
       const limit = Number.isInteger(hours) && hours > 0
@@ -251,12 +286,12 @@ export function underLock(command, args) {
         say(`another heavy job holds ${LOCK_FILE}. Waiting for it, up to ${limit}.`);
       }
       taken = flock(['--wait', String(waitFor)]);
+      if (taken.error) return notStarted(`flock to take the lock for the job ${job}`, taken.error);
       if (taken.status === TIMED_OUT) {
         say(`gave up after ${limit}. Nothing ran.`);
         return TIMED_OUT;
       }
     }
-    if (taken.error) throw taken.error;
     if (taken.status !== 0) {
       say(`flock could not take ${LOCK_FILE}. Nothing ran.`);
       return taken.status ?? 1;
@@ -265,6 +300,7 @@ export function underLock(command, args) {
       stdio: ['inherit', 'inherit', 'inherit', fd],
       env,
     });
+    if (held.error) return notStarted(`sh to run the job ${job}`, held.error);
     return held.status ?? 1;
   } finally {
     closeSync(fd);
@@ -288,9 +324,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     say('expected a command: node scripts/heavy-lock.mjs <command> [arguments]');
     process.exit(1);
   }
-  process.exit(
-    heldAbove()
-      ? (spawnSync(command, args, { stdio: 'inherit' }).status ?? 1)
-      : underLock(command, args),
-  );
+  process.exit(heldAbove() ? runUnlocked(command, args) : underLock(command, args));
 }
