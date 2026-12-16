@@ -754,6 +754,121 @@ describe('a git command that fails', () => {
   });
 });
 
+describe('a branch that forked before the base adopted the check', () => {
+  const real = () => readFileSync(MODULE, 'utf8');
+  const loose = '{ "compilerOptions": { "strict": false } }\n';
+  const checkAgainst = (r, base, commit = null) =>
+    checkProtectedConfigs({ root: r.root, mergeBase: r.git('merge-base', 'main', commit ?? 'HEAD'), paths: PATHS, commit, base });
+  /** Adopts the check on main, with the real check, and returns to the branch `work`. */
+  const adoptOnMain = (r) => {
+    r.git('switch', '-q', 'main');
+    r.write(PATHS.list, LIST);
+    r.write(PATHS.approvals, '# approvals\n');
+    r.write('scripts/verify/protected-configs.mjs', real());
+    r.commit('Adopt the check');
+    r.git('switch', '-q', 'work');
+  };
+
+  it('stops the command on a branch that loosens tsconfig.json, until the branch merges the base in', () => {
+    // main and work start without the list and without the check, as a repo before it adopts it.
+    const r = repo(CONFIGS, { withList: false });
+    r.write('tsconfig.json', loose);
+    r.commit('Loosen');
+    adoptOnMain(r);
+    const result = checkAgainst(r, 'main', 'work');
+    assert.deepEqual(result, { adopting: false, behind: true, base: 'main', ok: false, changes: [] });
+    r.git('switch', '-q', 'main');
+    for (const args of [['--branch', 'work'], ['--branch', 'work', '--base', 'main']]) {
+      const { status, out } = r.command(...args);
+      assert.equal(status, 2, out);
+      assert.match(out, /^verify: protected configs: main holds scripts\/verify\/protected-configs\.txt, but the merge base of work with main does not: work forked before main adopted the check/m);
+      assert.match(out, /^verify: merge main into work first: in the checkout of work, run `git merge main`, then run this command again\./m);
+      assert.doesNotMatch(out, /adopts the check/);
+    }
+    // The merge moves the merge base onto a commit with the list, so the check sees the change.
+    r.git('switch', '-q', 'work');
+    r.git('merge', '-q', '--no-edit', 'main');
+    r.git('switch', '-q', 'main');
+    const merged = r.command('--branch', 'work');
+    assert.equal(merged.status, 1, merged.out);
+    assert.match(merged.out, /^ {2}tsconfig\.json: changed, not approved/m);
+  });
+
+  it("fails the branch's own verify, from the merge base's copy of the check, until the branch merges the base in", () => {
+    // The merge base holds the check and verify, but not the list.
+    const r = repo(CONFIGS, { module: real(), verify: true });
+    r.git('switch', '-q', 'main');
+    r.git('rm', '-q', PATHS.list);
+    r.commit('No list');
+    r.git('switch', '-q', '-C', 'work');
+    r.write('tsconfig.json', loose);
+    r.commit('Loosen');
+    r.git('switch', '-q', 'main');
+    r.write(PATHS.list, LIST);
+    r.commit('Adopt the check');
+    r.git('switch', '-q', 'work');
+    const verified = r.verifyList();
+    assert.equal(verified.status, 1, verified.out);
+    assert.match(verified.out, /^verify: protected configs: main holds scripts\/verify\/protected-configs\.txt, but the merge base of this branch with main does not/m);
+    assert.match(verified.out, /^verify: merge main into this branch first: run `git merge main`, then run verify again\./m);
+    assert.doesNotMatch(verified.out, /adopts the check/);
+    r.git('switch', '-q', 'main');
+    const stopped = r.command('--branch', 'work');
+    assert.equal(stopped.status, 2, stopped.out);
+    r.git('switch', '-q', 'work');
+    r.git('merge', '-q', '--no-edit', 'main');
+    const after = r.verifyList();
+    assert.equal(after.status, 1, after.out);
+    assert.match(after.out, /^ {2}tsconfig\.json: changed, not approved/m);
+    r.approve('tsconfig.json');
+    r.commit('Approve');
+    assert.equal(r.verifyList().status, 0);
+  });
+
+  it("fails verify with the branch's own copy when the base adopted the check after the branch forked", () => {
+    // Two branches adopt the check. main took the other one first, so this one merges main in.
+    const r = repo(CONFIGS, { withList: false, verify: true });
+    r.write(PATHS.list, LIST);
+    r.write(PATHS.approvals, '# approvals\n');
+    r.write('scripts/verify/protected-configs.mjs', real());
+    r.write('tsconfig.json', loose);
+    r.commit('Adopt the check here too');
+    adoptOnMain(r);
+    const verified = r.verifyList();
+    assert.equal(verified.status, 1, verified.out);
+    assert.match(verified.out, /^verify: merge main into this branch first: run `git merge main`/m);
+    assert.doesNotMatch(verified.out, /adopts the check/);
+  });
+
+  it('still passes the branch that adds the list onto a base without one', () => {
+    const r = repo(CONFIGS, { withList: false, verify: true });
+    r.write(PATHS.list, LIST);
+    r.write(PATHS.approvals, '# approvals\n');
+    r.write('scripts/verify/protected-configs.mjs', real());
+    r.write('tsconfig.json', loose);
+    r.commit('Adopt the check');
+    assert.deepEqual(checkAgainst(r, 'main'), { adopting: true, ok: true, changes: [] });
+    const verified = r.verifyList();
+    assert.equal(verified.status, 0, verified.out);
+    assert.match(verified.out, /^verify: protected configs: the merge base has no scripts\/verify\/protected-configs\.txt, so this branch adopts the check/m);
+  });
+
+  it('still passes, from the command, a branch that adds the list onto a base that holds the check but no list', () => {
+    const r = repo(CONFIGS, { module: real() });
+    r.git('switch', '-q', 'main');
+    r.git('rm', '-q', PATHS.list);
+    r.commit('No list');
+    r.git('switch', '-q', '-C', 'work');
+    r.write(PATHS.list, LIST);
+    r.write('tsconfig.json', loose);
+    r.commit('Adopt the check');
+    r.git('switch', '-q', 'main');
+    const { status, out } = r.command('--branch', 'work');
+    assert.equal(status, 0, out);
+    assert.match(out, /^verify: protected configs: the merge base has no scripts\/verify\/protected-configs\.txt, so this branch adopts the check/m);
+  });
+});
+
 describe('verify, when a git command that it needs fails', () => {
   const real = () => readFileSync(MODULE, 'utf8');
 
@@ -813,7 +928,7 @@ describe('verify, when a git command that it needs fails', () => {
   });
 
   it('prints the stack of an error that the check throws, other than a failed git command', () => {
-    const start = 'export function checkProtectedConfigs({ root, mergeBase, paths = guardPaths(root), commit = null }) {';
+    const start = 'export function checkProtectedConfigs({ root, mergeBase, paths = guardPaths(root), commit = null, base = null }) {';
     const throwing = real().replace(start, `${start}\n  throw new Error('the check broke');`);
     assert.notEqual(throwing, real());
     const r = repo(CONFIGS, { module: throwing, verify: true });

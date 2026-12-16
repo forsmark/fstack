@@ -36,13 +36,16 @@
  * own, so the session that merges also runs that check from the base. A git
  * command that verify or the check needs and that fails, such as the merge
  * base, the changed files or the base's copy of the check, fails the run, and
- * the run names it. See verify/protected-configs.mjs.
+ * the run names it. A branch whose merge base lacks the list of protected
+ * configs adopts the check only while the base lacks it too. When the base
+ * holds it, the branch forked before the base adopted the check, and the run
+ * fails until the branch merges the base in. See verify/protected-configs.mjs.
  *
  * A project edits CONFIG. Keep the rest, and keep the next line: the fstack
  * audit reads it to tell this copy from an older one. The line is a hash of
  * the template's code, without its comments. When you merge in a newer
  * template, take its line too.
- * fstack template 8da3e4cc534a
+ * fstack template 9ba689c52c7e
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -330,7 +333,8 @@ const guard = protectedConfigs.guardPaths(TOP, guardFolder);
 // A check that throws fails the run: a GitFailed with its one line, any other error with its stack.
 let configs;
 try {
-  configs = protectedConfigs.checkProtectedConfigs({ root: TOP, mergeBase: protectedBase, paths: guard });
+  // With the base, a branch that forked before the base adopted the check fails instead of adopting it.
+  configs = protectedConfigs.checkProtectedConfigs({ root: TOP, mergeBase: protectedBase, paths: guard, base });
 } catch (error) {
   if (error.name === 'GitFailed') {
     console.error(`verify: protected configs: ${error.message}. The check needs that command, so the run fails.`);

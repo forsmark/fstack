@@ -15,15 +15,21 @@
  * branch's own verify runs the branch's own code, and a branch can change it.
  * It exits 0 when the branch passes, 1 when it changes a protected config
  * without approval, and 2 when it cannot check, such as when a git command
- * that it needs fails. Then it names the command.
+ * that it needs fails, or when the branch forked before the base adopted the
+ * check. Then it names the command to run.
  *
  * protected-configs.txt lists the protected files. The check reads the list as
  * it is at the merge base, so a branch that shortens the list changes nothing
  * for its own run. The list names itself, so a change to it waits for the
  * owner too. A merge base without the list checks nothing: that branch adopts
- * the check. Only a list that the merge base lacks counts so: when git fails
- * to read the list, the diff or another file, the check throws GitFailed, and
- * verify and the command fail.
+ * the check, but only while the base lacks the list too. A branch that forked
+ * before the base adopted the check has a merge base without the list, and
+ * the check cannot see what it changes. Then verify fails and the command
+ * exits 2, and both say to merge the base into the branch first, which moves
+ * the merge base onto a commit that holds the list. Only a list that the
+ * merge base lacks counts as missing: when git fails to read the list, the
+ * diff or another file, the check throws GitFailed, and verify and the
+ * command fail.
  *
  * The check refuses every edit, delete, rename or mode change of a protected
  * file that exists at the merge base, a tightening too. A new protected file
@@ -315,16 +321,28 @@ const isGitignore = (path) => path === '.gitignore' || path.endsWith('/.gitignor
 
 /**
  * Checks the changes since `mergeBase` against the list and the approvals.
- * The branch is the working tree of `root`, or `commit` when given. Returns
+ * The branch is the working tree of `root`, or `commit` when given. `base` is
+ * the ref that the branch merges into, such as `main`. Returns
  * `{ adopting, ok, changes }`. `adopting` is true when the merge base has no
- * list. Each change has `path`, `kind` (`changed`, `deleted`, `new` or
+ * list and `base` has none either: the branch adopts the check. When `base`
+ * holds the list and the merge base lacks it, the branch forked before the
+ * base adopted the check. Then the result is `{ behind: true, base, ok: false }`
+ * with no changes, as the check cannot see them until the branch merges the
+ * base in. Without `base`, a merge base without the list counts as adopting.
+ * Each change has `path`, `kind` (`changed`, `deleted`, `new` or
  * `mode`), `keys` for a file protected by key, `hash`, and `verdict`:
  * `approved` with its `approval`, `first` for a first config, or `refused`.
  * A git command that fails throws GitFailed.
  */
-export function checkProtectedConfigs({ root, mergeBase, paths = guardPaths(root), commit = null }) {
+export function checkProtectedConfigs({ root, mergeBase, paths = guardPaths(root), commit = null, base = null }) {
   const listText = textAt(root, mergeBase, paths.list);
-  if (listText === null) return { adopting: true, ok: true, changes: [] };
+  if (listText === null) {
+    // Only a base without the list lets the branch adopt the check. A failed read throws.
+    if (base !== null && blobAt(root, base, paths.list) !== null) {
+      return { adopting: false, behind: true, base, ok: false, changes: [] };
+    }
+    return { adopting: true, ok: true, changes: [] };
+  }
   const list = parseList(listText);
   const branch = branchReader(root, commit);
 
@@ -385,8 +403,22 @@ export function checkProtectedConfigs({ root, mergeBase, paths = guardPaths(root
   return { adopting: false, ok: changes.every((c) => c.verdict !== 'refused'), changes };
 }
 
-/** The lines that verify and the command print for a result. */
-export function describeProtected(result, paths) {
+/**
+ * The lines that verify and the command print for a result. `branch` names
+ * the branch that the command checks. Without it, the lines speak of the
+ * branch that verify runs on.
+ */
+export function describeProtected(result, paths, { branch = null } = {}) {
+  if (result.behind) {
+    const which = branch ?? 'this branch';
+    const then = branch
+      ? `in the checkout of ${branch}, run \`git merge ${result.base}\`, then run this command again`
+      : `run \`git merge ${result.base}\`, then run verify again`;
+    return [
+      `verify: protected configs: ${result.base} holds ${paths.list}, but the merge base of ${which} with ${result.base} does not: ${which} forked before ${result.base} adopted the check, so the check cannot see what ${which} changes, and it fails.`,
+      `verify: merge ${result.base} into ${which} first: ${then}. The merge base then holds the list, and the check reads what ${which} changes.`,
+    ];
+  }
   if (result.adopting) {
     return [
       `verify: protected configs: the merge base has no ${paths.list}, so this branch adopts the check and no config change is checked.`,
@@ -469,9 +501,14 @@ function checkBranch(args) {
   const mergeBase = gitOrNone(root, ['merge-base', baseCommit, commit])?.trim();
   if (!mergeBase) return fail(`${branchRef} has no common commit with ${baseRef}.`);
   const paths = guardPaths(realpathSync(root), dirname(realpathSync(fileURLToPath(import.meta.url))));
-  const result = checkProtectedConfigs({ root, mergeBase, paths, commit });
+  // The base by a name that a merge can take: the checked-out branch for HEAD, or the commit when HEAD is detached.
+  const baseName =
+    baseRef === 'HEAD' ? (gitOrNone(root, ['symbolic-ref', '--short', '--quiet', 'HEAD'])?.trim() || baseCommit) : baseRef;
+  const result = checkProtectedConfigs({ root, mergeBase, paths, commit, base: baseName });
   console.log(`protected-configs: ${branchRef} against ${baseRef}, from the merge base ${mergeBase.slice(0, 12)}:`);
-  for (const line of describeProtected(result, paths)) console.log(line);
+  for (const line of describeProtected(result, paths, { branch: branchRef })) console.log(line);
+  // A branch that forked before the base adopted the check cannot be checked until it merges the base in.
+  if (result.behind) return 2;
   return result.ok ? 0 : 1;
 }
 
