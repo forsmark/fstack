@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@worker-25'
 created_date: '2026-12-16T12:22:11Z'
-updated_date: '2026-12-16T12:22:57Z'
+updated_date: '2026-12-16T12:26:08Z'
 labels:
   - fstack-plugin
 dependencies: []
@@ -31,6 +31,17 @@ Facts from the previous session (handoff of 2026-12-16): the context size of a s
 - [ ] #4 Tests cover the threshold, the one-time ask, the block, the ceiling and the fallback, with fake transcripts and hook payloads
 - [ ] #5 The fstack plugin README and the hooks.json description say how the hooks work and how to change the thresholds
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Probe: run two claude -p sessions on Haiku with --autocompact 100k and a probe PreCompact hook, to learn whether PreCompact fires again after a block.
+2. Add plugins/fstack/hooks/handoff-ask.mjs: read the context size and model from the transcript tail, ask once on Stop past the threshold and record the ask, block PreCompact auto while the handoff is due and the context is under the ceiling. Reuse the folder functions of handoff.mjs.
+3. Register Stop and PreCompact (matcher auto) in hooks.json and update its description.
+4. Tests in plugins/fstack/test/handoff-ask.test.mjs with fake transcripts and payloads.
+5. Document the hooks and the FSTACK_ variables in plugins/fstack/README.md and the handoff skill's README.md and SKILL.md.
+6. Run node --test and scripts/check-repo.mjs, check the ACs, set the task Done.
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
