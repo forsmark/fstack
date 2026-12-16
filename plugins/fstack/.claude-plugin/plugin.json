@@ -1,7 +1,7 @@
 {
   "name": "fstack",
-  "version": "0.13.0",
-  "description": "The fstack skills, run as /fstack:<skill>, the reader, worker, verifier and researcher agents, and a hook that copies .env files into new worktrees",
+  "version": "0.14.0",
+  "description": "The fstack skills, run as /fstack:<skill>, the reader, worker, verifier and researcher agents, a hook that copies .env files into new worktrees, and a hook that adds the handoff to the session that /clear starts",
   "author": {
     "name": "Marc Forsmark Nielsen"
   },

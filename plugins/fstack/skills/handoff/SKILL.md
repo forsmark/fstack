@@ -2,6 +2,7 @@
 name: handoff
 description: Write a handoff document that lets a fresh session continue the work. Use when the usage-limits or cache-warmer mod asks for a handoff, or when the user asks for one.
 argument-hint: "[what the next session is for]"
+allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/hooks/handoff.mjs" path *)
 ---
 
 # Handoff
@@ -10,7 +11,13 @@ A handoff is a document that sums up this session, so that a fresh session can c
 
 Write it by these rules:
 
-- Save it in the system's temp folder: `$TMPDIR`, else `/tmp`, or `%TEMP%` on Windows. Keep it out of the workspace.
+- Save it at the path that this command prints. The fstack plugin reads the file there into the next session that `/clear` starts in this project folder.
+
+  ```bash
+  node "${CLAUDE_PLUGIN_ROOT}/hooks/handoff.mjs" path "${CLAUDE_PROJECT_DIR}"
+  ```
+
+  When the command fails, save it in the system's temp folder, and tell the user that `/clear` does not load it.
 - Point to what other files already hold, such as specs, plans, issues, commits and diffs, by path or URL. Copy none of it.
 - Redact each secret, such as an API key or a password, and each piece of personal data.
 - When the user said what the next session is for, write the handoff for that purpose.
@@ -24,4 +31,4 @@ Give the handoff these parts:
 
 Write "none" in a part that has nothing, so that an empty part reads as checked, not forgotten.
 
-Done when the handoff is saved, and you told the user that it is written and where.
+Done when the handoff is saved, and you told the user where it is and whether `/clear` starts the next session with it.

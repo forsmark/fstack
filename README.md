@@ -86,7 +86,7 @@ The skills ship in the `fstack` plugin, so each one runs as
 | [writing-for-agents](plugins/fstack/skills/writing-for-agents/README.md) | A reference for documents that agents read: skills, agent files, `AGENTS.md` and `CLAUDE.md`. Ported from Matt Pocock's skills. |
 | [diagnose](plugins/fstack/skills/diagnose/README.md) | A diagnosis loop for hard bugs: build a command that goes red on the bug before you guess at a cause. Ported from Matt Pocock's skills. |
 | [grill](plugins/fstack/skills/grill/README.md) | Interviews you about a plan in rounds of questions until no decision is left open. Ported from Matt Pocock's skills. |
-| [handoff](plugins/fstack/skills/handoff/README.md) | Writes a handoff document that lets a fresh session continue the work. usage-limits asks for one at 90% when the work cannot resume after the 5-hour reset, and cache-warmer before an idle session's cache lapses. Ported from Matt Pocock's skills. |
+| [handoff](plugins/fstack/skills/handoff/README.md) | Writes a handoff document that lets a fresh session continue the work. usage-limits asks for one at 90% when the work cannot resume after the 5-hour reset, and cache-warmer before an idle session's cache lapses. A hook adds it to the session that `/clear` starts. Ported from Matt Pocock's skills. |
 | [openspec-migrate](plugins/fstack/skills/openspec-migrate/README.md) | Temporary. Moves one repo to OpenSpec 2.1 skills. |
 
 The plugin also ships four agents for orchestrate. `fstack:reader` reads on
@@ -370,7 +370,8 @@ the steps below show.
 | update-project | Node 22 or later, git. The same plugins and CLIs as new-project for the parts it adopts. | None |
 | orchestrate | Nothing. With the usage-limits plugin, it reads the usage before a large split. | None |
 | design-loop | An OpenPencil Cloud server that the user's browser and the session both reach, added to Claude Code as the MCP server `openpencil`. | None. Without a server the skill does nothing. |
-| writing-for-agents, diagnose, grill, handoff | Nothing | None |
+| writing-for-agents, diagnose, grill | Nothing | None |
+| handoff, and its hook in the fstack plugin | Node 22 or later | None |
 | The worktree hook of the fstack plugin | Node 22 or later, git | None. A project that needs other local files in its worktrees names them in `.worktreeinclude`. |
 | openspec-migrate | The `openspec` CLI 2.1.0. | Temporary and personal. It ships with the other skills, and only the user can start it. Leave it unused. |
 | simple-technical | Nothing | None |
@@ -424,7 +425,7 @@ To set up Context7, follow the steps in [Context7](#context7).
   `node --test "scripts/**/*.test.mjs"`.
 - For a change to the evals: `node --test "evals/**/*.test.mjs"`. The tests
   start no session.
-- For a change to the worktree hook of the fstack plugin:
+- For a change to the worktree hook or the handoff hook of the fstack plugin:
   `node --test plugins/fstack/test/*.test.mjs`.
 - For update-project development:
   `node --test plugins/fstack/skills/update-project/scripts/audit.test.mjs`.

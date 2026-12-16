@@ -49,8 +49,12 @@ only their names:
   `.claude/worktrees/<name>`. The deny list covers `.env` files only under the
   session's folder, so a copy elsewhere, such as in `/tmp`, would be readable.
 
-Run its tests with `node --test plugins/fstack/test/*.test.mjs` from the repo
-root.
+It also holds a hook that adds the handoff of the handoff skill to the session
+that `/clear` starts, so you do not ask Claude to read it. See
+[After /clear](skills/handoff/README.md#after-clear).
+
+Run the tests of both hooks with `node --test plugins/fstack/test/*.test.mjs`
+from the repo root.
 
 Install it alone with:
 
