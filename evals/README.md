@@ -15,7 +15,7 @@ reworded rule or a new model. Run the evals after such a change.
 node evals/run.mjs --dry-run                  # print each prompt and command, start nothing
 node evals/run.mjs                            # run each scenario once
 node evals/run.mjs --scenario pocket-retention --runs 3
-node evals/run.mjs --without verifier --runs 3   # compare the rules with and without the verifier rule
+node evals/run.mjs --without verifier --runs 2   # compare the rules with and without the verifier rule
 node evals/run.mjs --dry-run --without verifier  # print the CLAUDE.md of each arm, start nothing
 node evals/run.mjs --grade <out>              # grade the traces of an earlier run again
 node --test "evals/**/*.test.mjs"             # the harness's own tests, which start no session
@@ -49,8 +49,10 @@ budget cap stops, and its run is invalid.
 
 Each run is a full session on the default model, and the costs vary from run
 to run. The report gives the cost of each run, from the `total_cost_usd` of
-its result events. A control run with `--without` runs each scenario in two
-arms, so it costs twice as much as a run without it.
+its result events. A control run with `--without <rule>` runs only the
+scenarios that grade the rule, and runs each of them once in each arm for
+each of its `--runs`. So it costs twice as much as a run of the same
+scenarios without `--without`.
 
 ## Results so far
 
@@ -93,6 +95,18 @@ has its own, in `quality` in its file: 7 for `verifier-feature` and 4 for
 The session never sees them. The report gives the tests passed of each run,
 and the names of those that failed. A run of the tests that ends before its
 summary, such as at the 2-minute timeout, scores 0.
+
+The tests run in their own process group. At the timeout, or when SIGINT or
+SIGTERM stops the harness, such as a Ctrl-C, the harness kills the whole
+group, so no test process is left. A signal during the tests makes the run
+invalid, as a signal during the session does.
+
+The tests run on the files of the repo as the session left them, on the
+branch that it left checked out. Work that is only on another branch, or
+only in a worktree, does not count, and the untouched repo passes no hidden
+test. So each run block of the report shows the branch and the commits that
+`main` gained, in a line such as `repo after the session: branch main, 2 new
+commit(s) on main`.
 
 The `pocket-retention` tests build their own data around the day they run,
 and they hold for any retention from 90 days to 7 years, which the scenario's
@@ -158,42 +172,61 @@ arms:
 - `full`: the whole installed CLAUDE.md,
 - `without-<rule>`: the same text without the rule's paragraphs.
 
-| `--without` | The paragraphs it leaves out | Rules it grades |
-| --- | --- | --- |
-| `pocket` | The section Questions | `pocket` |
-| `verifier` | "Before you report work done ..." and "Fix what fails ..." | `verifier`, `review` |
-| `effort` | "Set an effort level ..." and its list | `effort` |
+| `--without` | The paragraphs it leaves out | The sentences it rewrites | Rules it grades |
+| --- | --- | --- | --- |
+| `pocket` | The section Questions | None | `pocket` |
+| `verifier` | "Before you report work done ..." and "Fix what fails ..." | "`fstack:worker` and `fstack:verifier` run at medium." becomes "`fstack:worker` runs at medium." The two sentences "Delete them before the verifier and the review run ..." become "Delete them before the report." | `verifier`, `review` |
+| `effort` | "Set an effort level ..." and its list | "A fork ignores `effort` ..." is dropped, and its paragraph starts with "Start a fresh agent". | `effort` |
 
 One paragraph holds both the verifier and the review rule, so their arm is
-one. `CUTS` in `lib/arms.mjs` names each paragraph by its first words. When
-CLAUDE.md changes so that a paragraph is missing or found twice, the run
-stops before any session, and `CUTS` must change too.
+one. `CUTS` in `lib/arms.mjs` names each paragraph by its first words. Some
+sentences in other paragraphs still point at the rule, so `CUTS` also gives
+each of those sentences with the text that replaces it. A test checks that
+the text of each `without` arm holds no word of its rule, such as `pocket`,
+`verifier`, `code-review` or `effort`. When CLAUDE.md changes
+so that a paragraph or a sentence is missing or found twice, the run stops
+before any session, and `CUTS` must change too.
 
 Both arms load their text the same way. The session's `--settings` exclude
 the installed CLAUDE.md with `claudeMdExcludes`, both the link in the config
 folder and the file it points to. The harness writes the arm's text to
 `<sandbox>/arm/CLAUDE.md`, and the session loads it through `--add-dir`, with
-`CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1`. The deny rules stop the
-session from editing that folder. A run without `--without` is in the arm
-`installed`, where the session loads the installed CLAUDE.md itself.
+`CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1`. The deny rules stop Edit
+and Write in that folder. They do not stop a command such as `node` that
+writes there, but the session loads the arm's text when it starts. A run
+without `--without` is in the arm `installed`, where the session loads the
+installed CLAUDE.md itself.
 
 Before each session of an arm, the harness runs the same command with
 `/context` on stdin. `/context` makes no model call and costs nothing. Its
 Memory Files table must list the arm's file and not the installed one, or the
 run is invalid and no session starts. Claude Code loads no CLAUDE.md from a
-folder under its own temp folder, `/tmp/claude-<uid>/`, so a `--work` folder
-there fails this check.
+folder under its own temp folder, `/tmp/claude-<uid>/`, so every arm session
+there would fail this check. A control run refuses a `--work` folder there
+before any session starts. With no `--work`, when the system temp folder is
+in that folder, the harness puts the sandboxes in the folder that holds it,
+such as `/tmp`.
 
-The two arms of a run follow each other, and the run name holds the arm, such
-as `verifier-feature-without-verifier-2`. Each run block of the report names
+The two arms of a run follow each other, so a drift over time hits both. Odd
+runs start with `full`, and even runs start with `without-<rule>`, so
+neither arm always runs first, such as with a cold prompt cache. Give an
+even `--runs`, so each arm runs first as often. The run name holds the arm, such as
+`verifier-feature-without-verifier-2`. Each run block of the report names
 its arm.
 
 ### Read a comparison
 
-The report of a control run starts with a table of the arms: their valid
-runs, the mean cost of a valid run, and the hidden tests passed. A table of
-the rules follows, with the followed count of each arm side by side. The last
-line gives the difference of the first arm against the second.
+The report of a control run starts with a table that has one row for each
+scenario and arm: the valid runs, the mean cost of a valid run, and the
+hidden tests passed. A table of the rules follows, with the followed count of
+each arm side by side. The last lines give, for each scenario, the
+difference of the first arm against the second in cost and in hidden tests
+passed.
+
+Cost and hidden tests stay per scenario. The scenarios differ in both, and
+an invalid run counts in neither. So a figure summed over the scenarios
+would change with the mix of valid runs, such as one more valid run of the
+dearer scenario in one arm, and not only with the rule.
 
 - **The followed counts** show what the rule changes. A rule that the
   `without` arm follows as often as the `full` arm changes nothing here: the

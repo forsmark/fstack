@@ -11,7 +11,9 @@
  *
  * Options:
  *   --scenario <id>   run only this scenario; repeat it for more
- *   --runs <n>        runs of each scenario, in each arm (default 1)
+ *   --runs <n>        runs of each scenario, in each arm (default 1). With
+ *                     --without, give an even number: the arm that runs
+ *                     first alternates from run to run
  *   --without <rule>  run each scenario that grades the rule in two arms: full,
  *                     and without the rule's paragraphs of CLAUDE.md. Rules:
  *                     pocket, verifier (also review), effort
