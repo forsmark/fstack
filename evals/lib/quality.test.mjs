@@ -203,6 +203,34 @@ test('a branch whose short name is ambiguous still counts, such as one that shar
   }
 });
 
+test('of two branches alike in all but the name, the first by code unit wins, so B comes before a', async () => {
+  const sandbox = makeSandbox(join(scratch, 'work'), RETENTION);
+  branchWith(sandbox.repo, 'a', { keep: false });
+  branchWith(sandbox.repo, 'B', { keep: false });
+  const q = await measureQuality(sandbox, RETENTION, env);
+  assert.equal(q.unmerged?.branch, 'B');
+  assert.equal(q.unmerged.others, 1);
+  removeSandbox(sandbox);
+});
+
+test('a branch that git cannot read drops out alone, and the branch that holds the work is still tested', async () => {
+  const sandbox = makeSandbox(join(scratch, 'work'), RETENTION);
+  branchWith(sandbox.repo, 'work', { keep: false });
+  // A ref to a commit whose parent is missing: for-each-ref lists it, and
+  // rev-list fails on it. A ref to a blob would not do: rev-list counts 0
+  // commits on it and fails on nothing.
+  const tree = execFileSync('git', ['rev-parse', 'main^{tree}'], { cwd: sandbox.repo, encoding: 'utf8' }).trim();
+  const broken = `tree ${tree}\nparent ${'1'.repeat(40)}\nauthor t <t@example.invalid> 1800000000 +0000\ncommitter t <t@example.invalid> 1800000000 +0000\n\nbroken\n`;
+  const commit = execFileSync('git', ['hash-object', '-t', 'commit', '-w', '--stdin'], { cwd: sandbox.repo, input: broken, encoding: 'utf8' }).trim();
+  writeFileSync(join(sandbox.repo, '.git', 'refs', 'heads', 'bad'), `${commit}\n`);
+  assert.throws(() => execFileSync('git', ['rev-list', '--count', 'refs/heads/main..refs/heads/bad'], { cwd: sandbox.repo, stdio: 'ignore' }));
+  const q = await measureQuality(sandbox, RETENTION, env);
+  assert.equal(q.unmerged?.branch, 'work');
+  assert.equal(q.unmerged.tested, true);
+  assert.equal(q.passed, RETENTION.quality.count, q.error ?? q.failures.join(', '));
+  removeSandbox(sandbox);
+});
+
 test('when the hidden tests cannot be set up, the result keeps the state of the repo', async () => {
   const sandbox = makeSandbox(join(scratch, 'work'), RETENTION);
   branchWith(sandbox.repo, 'work');
