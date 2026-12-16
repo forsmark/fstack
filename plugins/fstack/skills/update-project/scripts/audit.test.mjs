@@ -434,6 +434,10 @@ test('the protected configs must cover .gitignore, which Prettier reads', () => 
   // Keys protect no whole file.
   listed(`${without}.gitignore node_modules\n`);
   assert.equal(state().state, 'missing');
+  // A root path leaves a package's .gitignore open, which Prettier reads when it runs from the package.
+  listed(`${without}/.gitignore\n`);
+  assert.equal(state().state, 'missing');
+  assert.match(state().detail, /does not protect packages\/a\/\.gitignore,/);
   // A glob covers it too.
   listed(`${without}.git*\n`);
   assert.equal(state().state, 'ok');
@@ -459,10 +463,12 @@ test('with the template list, a branch that changes .gitignore waits for the own
   };
   commit('Set up the project');
   git('switch', '-q', '-c', 'work');
-  // A misformatted file that .gitignore lists is one that Prettier 3 skips.
+  // A misformatted file that .gitignore lists is one that Prettier 3 skips, a tracked file too.
   write(dir, 'src/bad.ts', 'const   a=1\n');
+  commit('Add bad.ts');
   edit(dir, '.gitignore', (text) => `${text}src/bad.ts\n`);
   commit('Hide bad.ts from the format check');
+  assert.equal(git('ls-files', 'src/bad.ts'), 'src/bad.ts', 'bad.ts stays tracked');
   const refused = guard();
   assert.equal(refused.status, 1, refused.out);
   assert.match(refused.out, /\.gitignore: changed, not approved/);

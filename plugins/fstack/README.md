@@ -41,6 +41,8 @@ only their names:
 - Unlike Claude Code, it copies no file out of a folder that git ignores as a
   whole, such as `node_modules`, even when `.worktreeinclude` names the file.
   To have such a file copied, ignore the file in `.gitignore`, not its folder.
+  In a project with the template list of protected configs, each `.gitignore`
+  change on a branch waits for the owner's approval.
 - It copies a regular file, or a link to one as a regular file. It skips a
   folder, a broken link, and a file that git does not ignore in the worktree.
 - It never overwrites a file that the worktree has, and it keeps the file's
