@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@worker-26'
 created_date: '2026-12-16T13:01:37Z'
-updated_date: '2026-12-16T13:16:36Z'
+updated_date: '2026-12-16T13:20:55Z'
 labels:
   - global-claude-md
 dependencies: []
@@ -52,6 +52,8 @@ Checks on a clean tree at 112e89e: node --test "evals/**/*.test.mjs": tests 92, 
 Fix round after review (commit 3ced5c5). (1) When main gained no commit but the main checkout holds a change outside the folders of linked worktrees, the hidden tests run on the repo, and the report names the branch that main lacks: evals/lib/quality.mjs checkoutChanged and repoState; tests evals/lib/quality.test.mjs 'when the main checkout holds changes...' and 'a linked worktree in the main checkout is no change of it...' (.worktrees/work and .claude/worktrees/work). On the code before the fix (48f69b4) the first fails with 0 !== 4. (2) Branches are read by %(refname) and full refs, with a catch per branch: test 'a branch whose short name is ambiguous still counts...' (tag work, branch origin/main). On 48f69b4 the tag case fails with unmerged.branch undefined, and a script with the old quality.mjs gave {passed:0, unmerged:null} for a branch origin/main that holds the solution. (3) A branch whose tree differs from main's wins; the report counts the others. (4) A failure to set up the tests keeps branch, mainCommits and unmerged in the result. (5) Partly merged work: main is tested and the repo line names the branch (unmerged.tested false). (6) Code-unit comparison of refs. (7) Branch asserted before the folder. (8) README: detached HEAD commits do not count. README 'Where the tests run' covers 1, 3, 5 and 8. Report line test: evals/run.test.mjs 'the repo line names a branch that main lacks...'.
 
 Checks on a clean tree at 3ced5c5: node --test "evals/**/*.test.mjs": tests 97, pass 97, fail 0. node scripts/check-repo.mjs: every rule passes.
+
+Two more tests (commit 2931839) in evals/lib/quality.test.mjs: the tie rule ('of two branches alike in all but the name...': B wins over a; with localeCompare in place of byCode it fails, actual 'a') and a branch git cannot read ('a branch that git cannot read drops out alone...': a ref to a commit with a missing parent next to branch work; with one shared catch around the loop it fails, actual undefined). On a clean tree at 2931839: node --test "evals/**/*.test.mjs" tests 99, pass 99, fail 0; node scripts/check-repo.mjs every rule passes.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
