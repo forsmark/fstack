@@ -7,7 +7,7 @@ status: Done
 assignee:
   - '@worker-19'
 created_date: '2026-12-16T10:14:26Z'
-updated_date: '2026-12-16T12:26:10Z'
+updated_date: '2026-12-16T12:32:28Z'
 labels:
   - practice
 dependencies: []
@@ -49,6 +49,15 @@ AC 1: plugins/fstack/skills/affected-tests/templates/verify/protected-configs.te
 AC 2: :843 'still passes the branch that adds the list onto a base without one' (check with base and verify adopt), :856 'still passes, from the command, a branch that adds the list onto a base that holds the check but no list' (exit 0), and the existing 'counts a list that the merge base lacks as missing, so the branch adopts the check'.
 AC 3: :772 and :797 fork work before main holds the list, loosen tsconfig.json, then git merge main into work: the command exits 1 and verify fails with 'tsconfig.json: changed, not approved'; with the approval line verify passes.
 Checks on commit 2e856e2, clean tree: template tests in a scratch repo 209 of 209 pass; node scripts/check-repo.mjs: every rule passes; node --test plugins/fstack/skills/update-project/scripts/audit.test.mjs: 64 of 64 pass.
+
+Fix round after the verifier and the code review (commit b5d1d02):
+1. The command also counts the list at the HEAD of the checkout that runs it, tracked at HEAD (plugins/fstack/skills/affected-tests/templates/verify/protected-configs.mjs:536-537, decision at :360). Test plugins/fstack/skills/affected-tests/templates/verify/protected-configs.test.mjs:847 'stops the command against a base that lags behind the checkout that adopted the check': --base origin/main, with origin/main without the list, exits 2. On the code before the fix it exits 0 and says 'adopts the check'. Test :875 'passes the adopting branch from an untracked copy of the check on a base without the list' exits 0.
+2. The update-project step, the affected-tests skill and the header comments of verify.mjs and protected-configs.mjs now say that a branch that forked before the adoption usually carries an older verify.mjs that checks nothing. Its own verify then passes, and the command before the merge is the only stop.
+3. verify passes the advice for running again to describeProtected (plugins/fstack/skills/affected-tests/templates/verify.mjs:374). An affected run names `node scripts/verify.mjs --affected --list`, and a full run says 'run verify again' (test :797, full run at :815).
+4. The command reads the base's list at baseCommit and uses the name only in the message. On a detached HEAD it names a 12-character commit. Test :862 'names the base by its short commit on a detached HEAD, and reads the list at that commit'.
+The test 'prints the stack of an error…' now anchors on the first line of the body of checkProtectedConfigs, not on its signature. verify.mjs fstack template line: f2a2a341efe9.
+On the code before the fix, 4 tests fail: the tests at :847 and :862, plus the two whose messages changed.
+Checks on b5d1d02, clean tree: template tests in a scratch repo, 212 of 212 pass; node scripts/check-repo.mjs, every rule passes; audit.test.mjs, 64 of 64 pass.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
