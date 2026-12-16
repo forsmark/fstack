@@ -112,7 +112,12 @@ Each session past the threshold gets one record,
 `.asked/<session id>.json` in the handoff folder (`FSTACK_HANDOFF_DIR` names
 another folder, as for the handoff hook). The record notes the ask, the last
 block and the fallback. Each time the hook writes a record, it deletes the
-records older than 30 days.
+records older than 30 days. When the handoff folder or `.asked`
+exists but another user can write it, the hooks write no record and block
+nothing. The same holds when a link or anything other than a file of this
+user sits at a record's path: the hook leaves it as it is. A record is
+written to a new file and renamed into place, so no write goes through a
+link.
 
 Limits:
 

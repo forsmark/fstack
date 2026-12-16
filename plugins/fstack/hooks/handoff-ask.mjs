@@ -45,10 +45,11 @@
  *
  * Each hook exits 0, and blocks nothing after an error of its own.
  */
-import { closeSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, unlinkSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { closeSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { HANDOFF, handoffDir, makeDir, projectHandoffs, safeDir, safeFile } from './handoff.mjs';
+import { HANDOFF, handoffDir, projectHandoffs, safeDir, safeFile } from './handoff.mjs';
 
 export const DEFAULT_ASK_TOKENS = 300_000;
 export const DEFAULT_CEILING_PERCENT = 50;
@@ -192,11 +193,46 @@ export function readRecord(session, env = process.env) {
   }
 }
 
-/** Writes the record of a session, and deletes the records older than RECORD_DAYS. */
+/** Whether a folder is missing, or a folder of this user that no other user can write. */
+function usable(dir) {
+  try {
+    lstatSync(dir);
+  } catch (error) {
+    return error.code === 'ENOENT';
+  }
+  return safeDir(dir);
+}
+
+/**
+ * Whether the hooks may use the handoff folder and the record folder. When
+ * either is there but another user could have put a file in it, the hooks
+ * write no record and block nothing. They never repair a folder's mode.
+ */
+export const foldersSafe = (env = process.env) => usable(handoffDir(env)) && usable(askDir(env));
+
+/** Makes a missing folder for this user alone, and tells whether the folder is safe. */
+function ensureDir(dir) {
+  try {
+    mkdirSync(dir, { mode: 0o700 });
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+  }
+  return safeDir(dir);
+}
+
+/**
+ * Writes the record of a session, and deletes the records older than
+ * RECORD_DAYS. It writes a new file and renames it over the record, so it
+ * never writes through a link. It returns false and writes nothing when a
+ * folder is unsafe, or when something other than a regular file of this
+ * user holds the record's path.
+ */
 function writeRecord(session, record, env, now) {
-  makeDir(handoffDir(env));
+  if (!foldersSafe(env)) return false;
   const dir = askDir(env);
-  makeDir(dir);
+  if (!ensureDir(handoffDir(env)) || !ensureDir(dir)) return false;
+  const path = join(dir, `${sessionName(session)}.json`);
+  if (!usableFile(path)) return false;
   for (const name of readdirSync(dir)) {
     try {
       if (now - lstatSync(join(dir, name)).mtimeMs > RECORD_DAYS * 86_400_000) unlinkSync(join(dir, name));
@@ -204,7 +240,25 @@ function writeRecord(session, record, env, now) {
       // Another session may have deleted it.
     }
   }
-  writeFileSync(join(dir, `${sessionName(session)}.json`), `${JSON.stringify(record)}\n`, { mode: 0o600 });
+  const temp = join(dir, `.${sessionName(session)}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
+  writeFileSync(temp, `${JSON.stringify(record)}\n`, { mode: 0o600, flag: 'wx' });
+  try {
+    renameSync(temp, path);
+  } catch (error) {
+    unlinkSync(temp);
+    throw error;
+  }
+  return true;
+}
+
+/** Whether a path is missing, or a regular file of this user. */
+function usableFile(path) {
+  try {
+    lstatSync(path);
+  } catch (error) {
+    return error.code === 'ENOENT';
+  }
+  return safeFile(path);
 }
 
 /** Whether a handoff of the project folder was written at or after a time. */
@@ -240,7 +294,7 @@ export function stop(payload, { env = process.env, now = Date.now() } = {}) {
   if (payload?.hook_event_name !== 'Stop' || payload.stop_hook_active || payload.agent_id) return null;
   const session = sessionName(payload.session_id);
   const project = projectOf(payload, env);
-  if (!session || !project) return null;
+  if (!session || !project || !foldersSafe(env)) return null;
   const record = readRecord(session, env);
   if (record?.askedAt) return null;
   const usage = contextUsage(payload.transcript_path);
@@ -248,7 +302,7 @@ export function stop(payload, { env = process.env, now = Date.now() } = {}) {
   const threshold = askTokens(usage.model, env);
   if (!threshold || usage.tokens < threshold) return null;
   const ceiling = ceilingTokens(usage.model, env, threshold);
-  writeRecord(session, { ...(record ?? { since: now, project, session }), askedAt: now, tokens: usage.tokens }, env, now);
+  if (!writeRecord(session, { ...(record ?? { since: now, project, session }), askedAt: now, tokens: usage.tokens }, env, now)) return null;
   const hold = ceiling > threshold && ceiling > usage.tokens ? ` Until a handoff is written, the fstack plugin holds back automatic compaction up to ${thousands(ceiling)} tokens.` : '';
   return {
     decision: 'block',
@@ -263,7 +317,7 @@ export function stop(payload, { env = process.env, now = Date.now() } = {}) {
 export function preCompact(payload, { env = process.env, now = Date.now() } = {}) {
   if (payload?.hook_event_name !== 'PreCompact' || payload.trigger !== 'auto' || payload.agent_id) return null;
   const session = sessionName(payload.session_id);
-  if (!session) return null;
+  if (!session || !foldersSafe(env)) return null;
   const usage = contextUsage(payload.transcript_path);
   if (!usage) return null;
   const threshold = askTokens(usage.model, env);
@@ -285,7 +339,7 @@ export function preCompact(payload, { env = process.env, now = Date.now() } = {}
     if (!project || usage.tokens < threshold || usage.tokens >= ceiling) return null;
     record = { since: now, project, session };
   }
-  writeRecord(session, { ...record, blockedAt: usage.tokens }, env, now);
+  if (!writeRecord(session, { ...record, blockedAt: usage.tokens }, env, now)) return null;
   return {
     decision: 'block',
     reason: `fstack: automatic compaction waits for a handoff of this session, up to ${thousands(ceiling)} tokens. Write it with the fstack:handoff skill, then have the user type /clear.`,

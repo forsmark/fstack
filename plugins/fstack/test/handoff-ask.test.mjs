@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -201,6 +201,56 @@ test('no record is read from a handoff folder that another user can write', { sk
   assert.ok(readRecord(s.session, s.env));
 });
 
+const POSIX = { skip: process.getuid?.() === undefined };
+
+/** Runs both hooks past the threshold and under the ceiling, and returns their outputs. */
+function bothHooks(s) {
+  return [stop(s, transcript(s, 320_000)), compact({ ...s, session: `${s.session}-held` }, transcript(s, 350_000))];
+}
+
+test('in a handoff folder that another user can write, both hooks block nothing, write no record and leave the mode', POSIX, () => {
+  const s = setup();
+  mkdirSync(s.dir, { mode: 0o700 });
+  chmodSync(s.dir, 0o777);
+  assert.deepEqual(bothHooks(s), [null, null]);
+  assert.equal(existsSync(askDir(s.env)), false);
+  assert.equal(statSync(s.dir).mode & 0o777, 0o777);
+});
+
+test('in a record folder that another user can write, both hooks block nothing, write no record and leave the mode', POSIX, () => {
+  const s = setup();
+  mkdirSync(askDir(s.env), { recursive: true, mode: 0o700 });
+  chmodSync(s.dir, 0o700);
+  chmodSync(askDir(s.env), 0o777);
+  assert.deepEqual(bothHooks(s), [null, null]);
+  assert.deepEqual(readdirSync(askDir(s.env)), []);
+  assert.equal(statSync(askDir(s.env)).mode & 0o777, 0o777);
+  assert.equal(statSync(s.dir).mode & 0o777, 0o700);
+});
+
+test('a link at the record path stays a link, and its target keeps its content', POSIX, () => {
+  const s = setup();
+  mkdirSync(askDir(s.env), { recursive: true, mode: 0o700 });
+  chmodSync(s.dir, 0o700);
+  chmodSync(askDir(s.env), 0o700);
+  const victim = join(s.project, 'victim.txt');
+  writeFileSync(victim, 'keep me\n');
+  for (const session of [s.session, `${s.session}-held`]) symlinkSync(victim, join(askDir(s.env), `${session}.json`));
+  const outputs = bothHooks(s);
+  assert.equal(readFileSync(victim, 'utf8'), 'keep me\n');
+  assert.deepEqual(outputs, [null, null]);
+  for (const session of [s.session, `${s.session}-held`]) assert.ok(lstatSync(join(askDir(s.env), `${session}.json`)).isSymbolicLink());
+});
+
+test('a record is a regular file with mode 600, and no temporary file stays', () => {
+  const s = setup();
+  stop(s, transcript(s, 320_000));
+  assert.deepEqual(readdirSync(askDir(s.env)), [`${s.session}.json`]);
+  const stat = lstatSync(recordPath(s));
+  assert.ok(stat.isFile());
+  assert.equal(stat.mode & 0o777, 0o600);
+});
+
 test('a transcript that cannot be read gets no block from either hook', () => {
   const s = setup();
   const garbage = join(s.project, 'garbage.jsonl');
@@ -226,17 +276,25 @@ test('bad input never blocks', () => {
   }
 });
 
-test('an error of the hook itself, such as a record it cannot write, blocks nothing', () => {
+test('an error of the hook itself, such as a record folder it cannot make, blocks nothing', { skip: !process.getuid || process.getuid() === 0 }, () => {
   const s = setup();
-  writeFileSync(s.dir, 'not a folder');
+  mkdirSync(s.dir, { mode: 0o700 });
+  chmodSync(s.dir, 0o500);
   const r = spawnSync(process.execPath, [HOOK], {
     input: JSON.stringify({ hook_event_name: 'Stop', session_id: s.session, cwd: s.project, transcript_path: transcript(s, 320_000) }),
     encoding: 'utf8',
     env: s.env,
   });
+  chmodSync(s.dir, 0o700);
   assert.equal(r.status, 0);
   assert.equal(r.stdout, '');
   assert.match(r.stderr, /fstack handoff-ask:/);
+});
+
+test('a handoff folder path that is a file blocks nothing', () => {
+  const s = setup();
+  writeFileSync(s.dir, 'not a folder');
+  assert.deepEqual(bothHooks(s), [null, null]);
 });
 
 test('when the model is unknown, the ceiling is the threshold, so compaction is never blocked', () => {
