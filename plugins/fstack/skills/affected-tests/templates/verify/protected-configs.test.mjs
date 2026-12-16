@@ -118,14 +118,16 @@ function repo(files, { withList = true, list = LIST, module = '// the check\n', 
     const result = spawnSync('node', ['scripts/verify/protected-configs.mjs', ...args], { cwd: root, encoding: 'utf8', env: { ...gitEnv, ...env } });
     return { status: result.status, out: result.stdout + result.stderr };
   };
-  /** The affected list of verify against main, which checks the protected configs as a run does. */
-  const verifyList = (env = {}) => {
+  /** verify with `args`, run in this repository. */
+  const runVerify = (args, env = {}) => {
     const outside = { ...gitEnv, ...env };
     // Without the runner's context, a command that verify starts reports as a run of its own.
     delete outside.NODE_TEST_CONTEXT;
-    const result = spawnSync('node', ['scripts/verify.mjs', '--affected', '--list', '--base', 'main'], { cwd: root, encoding: 'utf8', env: outside });
+    const result = spawnSync('node', ['scripts/verify.mjs', ...args], { cwd: root, encoding: 'utf8', env: outside });
     return { status: result.status, out: result.stdout + result.stderr };
   };
+  /** The affected list of verify against main, which checks the protected configs as a run does. */
+  const verifyList = (env = {}) => runVerify(['--affected', '--list', '--base', 'main'], env);
   const approve = (path, hashOf = hash(path)) =>
     writeFileSync(
       join(root, PATHS.approvals),
@@ -135,7 +137,7 @@ function repo(files, { withList = true, list = LIST, module = '// the check\n', 
     git('add', '-A');
     git('commit', '-q', '-m', message);
   };
-  return { root, git, write, check, hash, approve, commit, command, verifyList };
+  return { root, git, write, check, hash, approve, commit, command, verify: runVerify, verifyList };
 }
 
 const CONFIGS = {
@@ -701,13 +703,16 @@ describe('a git command that fails', () => {
 
   it("runs the branch's copy of the check when the merge base lacks it", () => {
     const r = repo(CONFIGS, { withList: false, verify: true });
+    // Only the branch's copy says whose copy it is, so the line shows which copy ran.
+    const marked = real().replace('so this branch adopts the check', "so this branch adopts the check, said the branch's copy");
+    assert.notEqual(marked, real());
     r.write(PATHS.list, LIST);
-    r.write('scripts/verify/protected-configs.mjs', real());
+    r.write('scripts/verify/protected-configs.mjs', marked);
     r.write('tsconfig.json', loose);
     r.commit('Adopt the check');
     const verified = r.verifyList();
     assert.equal(verified.status, 0, verified.out);
-    assert.match(verified.out, /this branch adopts the check/);
+    assert.match(verified.out, /this branch adopts the check, said the branch's copy/);
   });
 
   it('counts a protected file that the merge base lacks as new, so it waits for the owner', () => {
@@ -724,6 +729,75 @@ describe('a git command that fails', () => {
     assert.equal(status, 1, out);
     assert.match(out, /^ {2}\.prettierrc: new, not approved/m);
     assert.match(out, /^ {2}packages\/a\/package\.json: new keys scripts\.lint, not approved/m);
+  });
+});
+
+describe('verify, when a git command that it needs fails', () => {
+  const real = () => readFileSync(MODULE, 'utf8');
+
+  /** A repository whose merge base of `work` and `main` is the tip of neither. */
+  function forked() {
+    const r = repo(CONFIGS, { module: real(), verify: true });
+    r.write('src/work.js', 'export const work = 1;\n');
+    r.commit('Work');
+    r.git('switch', '-q', 'main');
+    r.write('src/main.js', 'export const main = 1;\n');
+    r.commit('Main');
+    r.git('switch', '-q', 'work');
+    return r;
+  }
+
+  it('fails on a merge base that git cannot read, and names the command', () => {
+    const r = forked();
+    const mergeBase = r.git('merge-base', 'main', 'work');
+    breakObject(r, mergeBase);
+    for (const args of [['--affected', '--list', '--base', 'main'], ['--base', 'main']]) {
+      const { status, out } = r.verify(args);
+      assert.equal(status, 1, out);
+      assert.match(out, /^verify: the merge base: git merge-base main HEAD failed: \S.*verify needs that command, so the run fails\.$/m);
+      assert.doesNotMatch(out, /found no common commit/);
+    }
+  });
+
+  it('says that it found no common commit only when git found none', () => {
+    const r = repo(CONFIGS, { module: real(), verify: true });
+    // An orphan branch that keeps the files, with a history of its own.
+    r.git('checkout', '-q', '--orphan', 'lone');
+    r.write('README.md', 'Alone.\n');
+    r.commit('Alone');
+    for (const base of ['main', 'origin/nowhere']) {
+      const { status, out } = r.verify(['--affected', '--list', '--base', base]);
+      assert.equal(status, 1, out);
+      assert.match(out, new RegExp(`^verify: found no common commit with ${base}\\. Fetch it`, 'm'));
+    }
+  });
+
+  it('fails an affected run on a list of changed files that git cannot give, and names the command', () => {
+    const r = forked();
+    const mergeBase = r.git('merge-base', 'main', 'work');
+    const fail = failingGit();
+    for (const [broken, named] of [
+      ['diff --name-only', `git diff --name-only --no-renames ${mergeBase} -z`],
+      ['ls-files --others', 'git ls-files --others --exclude-standard -z'],
+    ]) {
+      const { status, out } = r.verifyList(fail(broken));
+      assert.equal(status, 1, out);
+      assert.ok(
+        out.includes(`verify: the affected files: ${named} failed: fatal: the test breaks this command. verify needs that command, so the run fails.`),
+        out,
+      );
+      assert.doesNotMatch(out, /^verify: affected since/m);
+    }
+  });
+
+  it('prints the stack of an error that the check throws, other than a failed git command', () => {
+    const start = 'export function checkProtectedConfigs({ root, mergeBase, paths = guardPaths(root), commit = null }) {';
+    const throwing = real().replace(start, `${start}\n  throw new Error('the check broke');`);
+    assert.notEqual(throwing, real());
+    const r = repo(CONFIGS, { module: throwing, verify: true });
+    const { status, out } = r.verifyList();
+    assert.equal(status, 1, out);
+    assert.match(out, /^verify: protected configs: the check threw, so the run fails\.\nError: the check broke\n\s+at (?:Module\.)?checkProtectedConfigs /m);
   });
 });
 

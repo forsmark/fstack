@@ -34,14 +34,15 @@
  * the merge base's copy of verify/protected-configs.mjs, so a branch that
  * changes the check does not change its own run. This file is the branch's
  * own, so the session that merges also runs that check from the base. A git
- * command that the check needs and that fails fails the run, and the run names
- * it. See verify/protected-configs.mjs.
+ * command that verify or the check needs and that fails, such as the merge
+ * base, the changed files or the base's copy of the check, fails the run, and
+ * the run names it. See verify/protected-configs.mjs.
  *
  * A project edits CONFIG. Keep the rest, and keep the next line: the fstack
  * audit reads it to tell this copy from an older one. The line is a hash of
  * the template's code, without its comments. When you merge in a newer
  * template, take its line too.
- * fstack template f34cb774e79b
+ * fstack template 8da3e4cc534a
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -129,34 +130,55 @@ const run = ([cmd, ...args]) => spawnSync(cmd, args, { cwd: TOP, stdio: 'inherit
 // lock. The tree can change while a run waits.
 const before = snapshot(process.cwd(), base);
 
-/**
- * The merge base with `base`. Every run needs it, as the protected configs
- * compare with it. Without it, as in a shallow clone, the run fails.
- */
-function mergeBaseOf() {
-  const merged = spawnSync('git', ['merge-base', base, 'HEAD'], { encoding: 'utf8' });
-  if (merged.status === 0) return merged.stdout.trim();
-  console.error(
-    `verify: found no common commit with ${base}. Fetch it, or pass --base <ref>. In CI, fetch the whole history, such as with fetch-depth: 0.`,
-  );
-  process.exit(1);
-}
+/** A git command from the root, with room for a large output. */
+const gitRun = (args) => spawnSync('git', args, { cwd: TOP, encoding: 'utf8', maxBuffer: 1 << 28 });
 
 /**
- * A git command that the check of the protected configs needs. When it fails,
- * the run fails and names it: a failed read is no missing file.
+ * Fails the run on a git command that verify needs and that failed, and names
+ * it with git's reason. `what` says which part of verify needs it.
  */
-function guardGit(args) {
-  const result = spawnSync('git', args, { cwd: TOP, encoding: 'utf8', maxBuffer: 1 << 28 });
-  if (result.status === 0) return result.stdout;
+function gitFailed(args, result, what) {
   const why =
     result.error?.message ??
     (result.stderr ?? '').trim().split('\n').filter(Boolean).pop() ??
     `exit status ${result.status ?? result.signal}`;
-  console.error(
-    `verify: protected configs: git ${args.join(' ')} failed: ${why}. The check needs that command, so the run fails.`,
-  );
+  console.error(`verify: ${what}: git ${args.join(' ')} failed: ${why}. verify needs that command, so the run fails.`);
   process.exit(1);
+}
+
+/**
+ * The output of a git command that verify needs. A failure, or an output
+ * larger than the buffer, fails the run: a failed read is no missing file and
+ * no change.
+ */
+function mustGit(args, what) {
+  const result = gitRun(args);
+  if (result.status === 0 && !result.error) return result.stdout;
+  return gitFailed(args, result, what);
+}
+
+/**
+ * The merge base with `base`. Every run needs it, as the protected configs
+ * compare with it. Without it, as in a shallow clone, the run fails. git says
+ * "none" by exit status 1, and any other failure fails the run with its
+ * command.
+ */
+function mergeBaseOf() {
+  const none = () => {
+    console.error(
+      `verify: found no common commit with ${base}. Fetch it, or pass --base <ref>. In CI, fetch the whole history, such as with fetch-depth: 0.`,
+    );
+    process.exit(1);
+  };
+  const resolve = ['rev-parse', '--verify', '--quiet', `${base}^{commit}`];
+  const resolved = gitRun(resolve);
+  if (resolved.status === 1 && !resolved.error) none();
+  if (resolved.status !== 0 || resolved.error) gitFailed(resolve, resolved, 'the merge base');
+  const args = ['merge-base', base, 'HEAD'];
+  const merged = gitRun(args);
+  if (merged.status === 0 && !merged.error) return merged.stdout.trim();
+  if (merged.status === 1 && !merged.error) none();
+  return gitFailed(args, merged, 'the merge base');
 }
 
 /**
@@ -168,12 +190,12 @@ function guardGit(args) {
 async function loadGuard(mergeBase) {
   const folder = join(import.meta.dirname, 'verify');
   const own = relative(TOP, join(folder, 'protected-configs.mjs')).split('\\').join('/');
-  const entry = guardGit(['ls-tree', '-z', '--full-tree', mergeBase, '--', own])
+  const entry = mustGit(['ls-tree', '-z', '--full-tree', mergeBase, '--', own], 'protected configs')
     .split('\0')
     .find((line) => line.slice(line.indexOf('\t') + 1) === own);
   const [, type, blob] = entry ? entry.slice(0, entry.indexOf('\t')).split(' ') : [];
   if (type !== 'blob') return { folder, module: await import('./verify/protected-configs.mjs') };
-  const text = guardGit(['cat-file', 'blob', blob]);
+  const text = mustGit(['cat-file', 'blob', blob], 'protected configs');
   const copy = mkdtempSync(join(tmpdir(), 'verify-guard-'));
   try {
     writeFileSync(join(copy, 'protected-configs.mjs'), text);
@@ -190,10 +212,8 @@ async function loadGuard(mergeBase) {
 function changes() {
   // From the root, with -z: each path is relative to the root and unquoted, also
   // when verify runs in a subfolder or a name holds a character outside ASCII.
-  const paths = (cmd) =>
-    spawnSync('git', [...cmd, '-z'], { cwd: TOP, encoding: 'utf8' })
-      .stdout.split('\0')
-      .filter(Boolean);
+  // A failed or cut-short list would test too little, so it fails the run.
+  const paths = (cmd) => mustGit([...cmd, '-z'], 'the affected files').split('\0').filter(Boolean);
   const mergeBase = mergeBaseOf();
   // --no-renames lists a moved file at both paths, so the package it left still runs its tests.
   const files = [
@@ -307,12 +327,16 @@ if (scope.scripts) commands.push(CONFIG.testScripts);
 const protectedBase = affected ? mergeBase : mergeBaseOf();
 const { folder: guardFolder, module: protectedConfigs } = await loadGuard(protectedBase);
 const guard = protectedConfigs.guardPaths(TOP, guardFolder);
-// A check that throws, such as on a git command that failed, fails the run with its message.
+// A check that throws fails the run: a GitFailed with its one line, any other error with its stack.
 let configs;
 try {
   configs = protectedConfigs.checkProtectedConfigs({ root: TOP, mergeBase: protectedBase, paths: guard });
 } catch (error) {
-  console.error(`verify: protected configs: ${error.message}. The check could not finish, so the run fails.`);
+  if (error.name === 'GitFailed') {
+    console.error(`verify: protected configs: ${error.message}. The check needs that command, so the run fails.`);
+  } else {
+    console.error(`verify: protected configs: the check threw, so the run fails.\n${error.stack}`);
+  }
   process.exit(1);
 }
 

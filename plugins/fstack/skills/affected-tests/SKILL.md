@@ -83,7 +83,7 @@ It reads the branch's last commit, with the main checkout's copy of the code and
 
 A full or an affected verify fails when the base does not resolve or has no common commit with HEAD, because it cannot compare. In CI, fetch the whole history, such as with `fetch-depth: 0`.
 
-A git command that the check needs and that fails, such as on a broken object or a diff larger than the buffer, fails verify and makes the command exit 2. Both name the command. Only a file that a commit lacks counts as missing: a merge base without the list still adopts the check, and a new protected file still waits for the owner. The check runs the merge base's copy of `verify/protected-configs.mjs`, so the rule holds once the merge base holds a copy that has it.
+A git command that the check needs and that fails, such as on a broken object or a diff larger than the buffer, fails verify and makes the command exit 2. Both name the command. verify fails the same way when git cannot give it the merge base or the changed files of an affected run, so a failed read never tests too little. It says that it found no common commit only when git finds none. Only a file that a commit lacks counts as missing: a merge base without the list still adopts the check, and a new protected file still waits for the owner. The check runs the merge base's copy of `verify/protected-configs.mjs`, so the rule holds once the merge base holds a copy that has it.
 
 ### Approve a change
 
