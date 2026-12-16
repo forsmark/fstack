@@ -36,13 +36,19 @@
  * own, so the session that merges also runs that check from the base. A git
  * command that verify or the check needs and that fails, such as the merge
  * base, the changed files or the base's copy of the check, fails the run, and
- * the run names it. See verify/protected-configs.mjs.
+ * the run names it. A branch whose merge base lacks the list of protected
+ * configs adopts the check only while the base lacks it too. When the base
+ * holds it, the branch forked before the base adopted the check, and this
+ * file fails the run until the branch merges the base in. Such a branch can
+ * carry an older verify.mjs that checks no protected config. Then its own run
+ * passes, and only the check before the merge, run from the base, stops it.
+ * See verify/protected-configs.mjs.
  *
  * A project edits CONFIG. Keep the rest, and keep the next line: the fstack
  * audit reads it to tell this copy from an older one. The line is a hash of
  * the template's code, without its comments. When you merge in a newer
  * template, take its line too.
- * fstack template 8da3e4cc534a
+ * fstack template f2a2a341efe9
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -330,7 +336,8 @@ const guard = protectedConfigs.guardPaths(TOP, guardFolder);
 // A check that throws fails the run: a GitFailed with its one line, any other error with its stack.
 let configs;
 try {
-  configs = protectedConfigs.checkProtectedConfigs({ root: TOP, mergeBase: protectedBase, paths: guard });
+  // With the base, a branch that forked before the base adopted the check fails instead of adopting it.
+  configs = protectedConfigs.checkProtectedConfigs({ root: TOP, mergeBase: protectedBase, paths: guard, base });
 } catch (error) {
   if (error.name === 'GitFailed') {
     console.error(`verify: protected configs: ${error.message}. The check needs that command, so the run fails.`);
@@ -339,6 +346,16 @@ try {
   }
   process.exit(1);
 }
+
+const script = relative(process.cwd(), process.argv[1]);
+/** The affected list's command, which an affected run needs again after any change to the branch. */
+const LIST_COMMAND = shellLine([
+  'node',
+  script,
+  '--affected',
+  '--list',
+  ...(base === CONFIG.base ? [] : ['--base', base]),
+]);
 
 // The list. An agent reads it before the run, and puts it in its report.
 const list = [];
@@ -353,7 +370,9 @@ if (affected) {
 } else {
   list.push('verify: full run: every check and every test.');
 }
-list.push(...protectedConfigs.describeProtected(configs, guard));
+// After a merge, an affected run needs its list again before it runs.
+const again = affected ? `run \`${LIST_COMMAND}\` and then verify again` : 'run verify again';
+list.push(...protectedConfigs.describeProtected(configs, guard, { again }));
 if (lacksSpecChecks) {
   list.push(
     `verify: spec checks: openspec/checks.json exists, but ${SPEC_CHECKS} does not, so the run fails. Run \`spec-checks vendor\` and commit the copy.`,
@@ -375,14 +394,6 @@ function listedFile() {
   return found.status === 0 ? join(found.stdout.trim(), 'verify-list') : null;
 }
 const hash = createHash('sha256').update(list.join('\n')).digest('hex');
-const script = relative(process.cwd(), process.argv[1]);
-const LIST_COMMAND = shellLine([
-  'node',
-  script,
-  '--affected',
-  '--list',
-  ...(base === CONFIG.base ? [] : ['--base', base]),
-]);
 
 /** Keeps the hash of the list for the gate. False when it cannot. */
 function keepList() {
@@ -442,7 +453,6 @@ function verifyAll() {
     }
   } else if (status === 0 && before && !before.upToDate) {
     const why = `the branch lacks the newest commit of ${base}, so the merge would hold code that this run did not test`;
-    const again = affected ? `run \`${LIST_COMMAND}\` and then verify again` : 'run verify again';
     console.log(`verify: recorded nothing, as ${why}. Merge ${base} in, then ${again}.`);
   } else if (status === 0) {
     console.log('verify: recorded nothing, as the tree was not clean or moved during the run');
