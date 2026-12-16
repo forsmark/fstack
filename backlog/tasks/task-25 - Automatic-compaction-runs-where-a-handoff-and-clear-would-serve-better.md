@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@worker-25'
 created_date: '2026-12-16T12:22:11Z'
-updated_date: '2026-12-16T12:38:47Z'
+updated_date: '2026-12-16T12:43:10Z'
 labels:
   - fstack-plugin
 dependencies: []
@@ -67,6 +67,12 @@ Review 1: an unchanged size since the last block lets that one compaction run wi
 Review 3, 7 and verifier D, E: plugins/fstack/README.md:105 cites the default auto-compact thresholds for 400K, :111 documents the records, :117 lists the limits (headless sessions included, with FSTACK_HANDOFF_ASK_TOKENS=0 to turn them off, since no hook field or documented env var tells them apart; any handoff of the project folder ends the hold; a handoff saved in the system temp folder is not seen). hooks.json description names the records. Review 4: makeDir(handoffDir) before .asked (plugins/fstack/hooks/handoff-ask.mjs:197), safeDir(handoffDir) in readRecord (plugins/fstack/hooks/handoff-ask.mjs:184), test plugins/fstack/test/handoff-ask.test.mjs:194. Review 5: no hold when the ceiling is at or under the threshold, and the Stop reason leaves the hold out (plugins/fstack/hooks/handoff-ask.mjs:252), test plugins/fstack/test/handoff-ask.test.mjs:183. Review 6: output_tokens counted (plugins/fstack/hooks/handoff-ask.mjs:136), test plugins/fstack/test/handoff-ask.test.mjs:317. Review 8: CEILING_PERCENT 0 holds nothing, a bad value counts as 50 (plugins/fstack/hooks/handoff-ask.mjs:118), test plugins/fstack/test/handoff-ask.test.mjs:251. Root README.md handoff row names the hook.
 
 Checks on the clean tree at 8dd3992: node --test plugins/fstack/test/*.test.mjs 62 tests, 62 pass, 0 fail. node scripts/check-repo.mjs: every rule passes.
+
+Last fix (commit 31180ba): unsafe folders and links. Both hooks return before any write when the handoff folder or .asked exists and safeDir fails (plugins/fstack/hooks/handoff-ask.mjs:211 foldersSafe, used at plugins/fstack/hooks/handoff-ask.mjs:297 and plugins/fstack/hooks/handoff-ask.mjs:320). writeRecord (plugins/fstack/hooks/handoff-ask.mjs:230) checks again, makes only missing folders with mode 700 and checks them after (no chmod repair; handoff.mjs makeDir unchanged), leaves a record path that holds a link or anything other than a file of this user (plugins/fstack/hooks/handoff-ask.mjs:235), and writes a new file with mode 600 and flag wx that it renames over the record (plugins/fstack/hooks/handoff-ask.mjs:246). The callers return null when writeRecord returns false (plugins/fstack/hooks/handoff-ask.mjs:305, plugins/fstack/hooks/handoff-ask.mjs:342).
+
+Tests: plugins/fstack/test/handoff-ask.test.mjs:211 'in a handoff folder that another user can write, both hooks block nothing, write no record and leave the mode'; plugins/fstack/test/handoff-ask.test.mjs:220 'in a record folder that another user can write, ...'; plugins/fstack/test/handoff-ask.test.mjs:231 'a link at the record path stays a link, and its target keeps its content'; plugins/fstack/test/handoff-ask.test.mjs:245 'a record is a regular file with mode 600, and no temporary file stays'; plugins/fstack/test/handoff-ask.test.mjs:294 'a handoff folder path that is a file blocks nothing'; the error test at plugins/fstack/test/handoff-ask.test.mjs:279 now uses a read-only handoff folder. On the code before the fix, the tests at :211, :220 and :231 failed (pass 26, fail 3); at :231 the link's target held the record JSON '{"since":...,"blockedAt":350000}'. Mutations: removing the link check fails :231; disabling both folder guards fails :211 and :220.
+
+Checks on the clean tree at 31180ba: node --test plugins/fstack/test/*.test.mjs 67 tests, 67 pass, 0 fail. node scripts/check-repo.mjs: every rule passes.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
