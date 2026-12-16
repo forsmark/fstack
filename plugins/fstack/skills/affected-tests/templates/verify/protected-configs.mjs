@@ -14,13 +14,16 @@
  * merges runs it before each `git merge`, also when a pass record exists: the
  * branch's own verify runs the branch's own code, and a branch can change it.
  * It exits 0 when the branch passes, 1 when it changes a protected config
- * without approval, and 2 when it cannot check.
+ * without approval, and 2 when it cannot check, such as when a git command
+ * that it needs fails. Then it names the command.
  *
  * protected-configs.txt lists the protected files. The check reads the list as
  * it is at the merge base, so a branch that shortens the list changes nothing
  * for its own run. The list names itself, so a change to it waits for the
  * owner too. A merge base without the list checks nothing: that branch adopts
- * the check.
+ * the check. Only a list that the merge base lacks counts so: when git fails
+ * to read the list, the diff or another file, the check throws GitFailed, and
+ * verify and the command fail.
  *
  * The check refuses every edit, delete, rename or mode change of a protected
  * file that exists at the merge base, a tightening too. A new protected file
@@ -79,13 +82,63 @@ export function guardPaths(root, folder = HERE) {
   };
 }
 
-function git(root, args) {
-  const result = spawnSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28 });
-  return result.status === 0 ? result.stdout : null;
+/**
+ * A git command that the check needs and that failed, such as on a broken
+ * object or an output larger than the buffer. Its message names the command,
+ * so verify and the command fail and say which. A failed read never counts as
+ * a missing file or as no change.
+ */
+export class GitFailed extends Error {
+  constructor(args, result) {
+    const said = (result.stderr ?? '').trim().split('\n').filter(Boolean).pop();
+    const why = result.error?.message ?? said ?? `exit status ${result.status ?? result.signal}`;
+    super(`git ${args.join(' ')} failed: ${why}`);
+    this.name = 'GitFailed';
+  }
 }
 
-/** A file's text at a commit, or null when the commit lacks it. */
-const textAt = (root, commit, path) => git(root, ['show', `${commit}:${path}`]);
+const spawnGit = (root, args) => spawnSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28 });
+
+/** The output of a git command. A failure throws GitFailed. */
+function git(root, args) {
+  const result = spawnGit(root, args);
+  if (result.status !== 0) throw new GitFailed(args, result);
+  return result.stdout;
+}
+
+/**
+ * The output of a git command whose exit status 1 means "none", such as
+ * `rev-parse --verify --quiet` of a ref that does not exist, or `merge-base`
+ * of two commits without a common one: null then. Any other failure throws.
+ */
+function gitOrNone(root, args) {
+  const result = spawnGit(root, args);
+  if (result.status === 1 && !result.error) return null;
+  if (result.status !== 0) throw new GitFailed(args, result);
+  return result.stdout;
+}
+
+/**
+ * The blob of the file at `path` in a commit, or null when the commit holds
+ * no file there. `ls-tree` lists nothing for a path that the commit lacks and
+ * fails only when git cannot read the commit, so a missing file and a failed
+ * read stay apart.
+ */
+function blobAt(root, commit, path) {
+  for (const entry of git(root, ['ls-tree', '-z', '--full-tree', commit, '--', path]).split('\0')) {
+    const tab = entry.indexOf('\t');
+    if (tab < 0 || entry.slice(tab + 1) !== path) continue;
+    const [, type, blob] = entry.slice(0, tab).split(' ');
+    return type === 'blob' ? blob : null;
+  }
+  return null;
+}
+
+/** A file's text at a commit, or null when the commit lacks it. A failed read throws GitFailed. */
+function textAt(root, commit, path) {
+  const blob = blobAt(root, commit, path);
+  return blob === null ? null : git(root, ['cat-file', 'blob', blob]);
+}
 
 /**
  * A glob as a RegExp on a path from the root. `*` matches within one folder,
@@ -203,7 +256,7 @@ const heldKeys = (text, keys) => {
 
 /** The changes of a `git diff --raw -z` output, each with its modes and its blob at the base. */
 function rawChanges(raw) {
-  const parts = (raw ?? '').split('\0');
+  const parts = raw.split('\0');
   const changes = [];
   for (let i = 0; i < parts.length - 1; i += 2) {
     const [oldMode, newMode, oldBlob, , status] = parts[i].slice(1).split(' ');
@@ -222,7 +275,7 @@ export function branchReader(root, commit = null) {
   if (commit) {
     return {
       text: (path) => textAt(root, commit, path),
-      blob: (path) => git(root, ['rev-parse', '--verify', '--quiet', `${commit}:${path}`])?.trim() ?? null,
+      blob: (path) => blobAt(root, commit, path),
       changes: (mergeBase) =>
         rawChanges(git(root, ['diff', '--raw', '--no-abbrev', '--no-renames', '-z', mergeBase, commit])),
     };
@@ -230,10 +283,10 @@ export function branchReader(root, commit = null) {
   const exists = (path) => existsSync(join(root, path));
   return {
     text: (path) => (exists(path) ? readFileSync(join(root, path), 'utf8') : null),
-    blob: (path) => (exists(path) ? (git(root, ['hash-object', '--', path])?.trim() ?? null) : null),
+    blob: (path) => (exists(path) ? git(root, ['hash-object', '--', path]).trim() : null),
     changes: (mergeBase) => {
       const tracked = rawChanges(git(root, ['diff', '--raw', '--no-abbrev', '--no-renames', '-z', mergeBase]));
-      const untracked = (git(root, ['ls-files', '--others', '--exclude-standard', '-z']) ?? '')
+      const untracked = git(root, ['ls-files', '--others', '--exclude-standard', '-z'])
         .split('\0')
         .filter(Boolean)
         .map((path) => ({ path, status: 'A', oldMode: '000000', newMode: null, oldBlob: null }));
@@ -258,6 +311,7 @@ const SPEC_CHECKS_CONFIG = 'openspec/checks.json';
  * list. Each change has `path`, `kind` (`changed`, `deleted`, `new` or
  * `mode`), `keys` for a file protected by key, `hash`, and `verdict`:
  * `approved` with its `approval`, `first` for a first config, or `refused`.
+ * A git command that fails throws GitFailed.
  */
 export function checkProtectedConfigs({ root, mergeBase, paths = guardPaths(root), commit = null }) {
   const listText = textAt(root, mergeBase, paths.list);
@@ -267,7 +321,7 @@ export function checkProtectedConfigs({ root, mergeBase, paths = guardPaths(root
 
   // Whether the merge base holds a config of the repo, apart from the guard's own files,
   // the vendored spec-checks CLI and the config of the spec checks.
-  const atBase = (git(root, ['ls-tree', '-r', '-z', '--name-only', mergeBase]) ?? '')
+  const atBase = git(root, ['ls-tree', '-r', '-z', '--name-only', mergeBase])
     .split('\0')
     .filter(
       (path) =>
@@ -346,8 +400,22 @@ export function describeProtected(result, paths) {
   return lines;
 }
 
-/** The command: checks `--branch` against `--base` with this checkout's copy of the code and the list. */
+/**
+ * The command: checks `--branch` against `--base` with this checkout's copy
+ * of the code and the list. A git command that fails exits 2 and names the
+ * command, as the check cannot tell what the branch changed.
+ */
 function main(args) {
+  try {
+    return checkBranch(args);
+  } catch (error) {
+    if (!(error instanceof GitFailed)) throw error;
+    console.error(`protected-configs: ${error.message}. The check needs that command, so it cannot check the branch.`);
+    return 2;
+  }
+}
+
+function checkBranch(args) {
   const valueOf = (flag) => {
     const joined = args.find((arg) => arg.startsWith(`${flag}=`));
     return joined ? joined.slice(flag.length + 1) : args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined;
@@ -359,14 +427,15 @@ function main(args) {
     return 2;
   };
   if (!branchRef || branchRef.startsWith('--')) return fail('--branch needs a branch, such as --branch task-12.');
-  const root = git(process.cwd(), ['rev-parse', '--show-toplevel'])?.trim();
+  const top = spawnGit(process.cwd(), ['rev-parse', '--show-toplevel']);
+  const root = top.status === 0 ? top.stdout.trim() : null;
   if (!root) return fail('run it in the checkout of the base.');
-  const commit = git(root, ['rev-parse', '--verify', '--quiet', `${branchRef}^{commit}`])?.trim();
-  const baseCommit = git(root, ['rev-parse', '--verify', '--quiet', `${baseRef}^{commit}`])?.trim();
+  const commit = gitOrNone(root, ['rev-parse', '--verify', '--quiet', `${branchRef}^{commit}`])?.trim();
+  const baseCommit = gitOrNone(root, ['rev-parse', '--verify', '--quiet', `${baseRef}^{commit}`])?.trim();
   if (!commit) return fail(`found no branch ${branchRef}.`);
   if (!baseCommit) return fail(`found no base ${baseRef}.`);
   // In the branch's own checkout, HEAD is the branch, and the check would compare the branch with itself.
-  const head = git(root, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'])?.trim();
+  const head = gitOrNone(root, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'])?.trim();
   if (commit === baseCommit || commit === head) {
     return fail(`${branchRef} is the checked-out HEAD or the base. Run it in the main checkout, on the base, before the merge.`);
   }
@@ -375,7 +444,7 @@ function main(args) {
   const atBase = self.startsWith('../') ? null : textAt(root, baseCommit, self);
   if (atBase === null) {
     // A copy that the base does not hold, such as a worktree's, could be any code. The base's own copy decides.
-    const copies = (git(root, ['ls-tree', '-r', '-z', '--name-only', baseCommit]) ?? '')
+    const copies = git(root, ['ls-tree', '-r', '-z', '--name-only', baseCommit])
       .split('\0')
       .filter((path) => path === 'protected-configs.mjs' || path.endsWith('/protected-configs.mjs'));
     if (copies.length > 0) {
@@ -384,7 +453,7 @@ function main(args) {
   } else if (atBase !== readFileSync(fileURLToPath(import.meta.url), 'utf8')) {
     return fail(`${self} differs from its copy at ${baseRef}. Run it from a clean checkout of the base.`);
   }
-  const mergeBase = git(root, ['merge-base', baseCommit, commit])?.trim();
+  const mergeBase = gitOrNone(root, ['merge-base', baseCommit, commit])?.trim();
   if (!mergeBase) return fail(`${branchRef} has no common commit with ${baseRef}.`);
   const paths = guardPaths(realpathSync(root), dirname(realpathSync(fileURLToPath(import.meta.url))));
   const result = checkProtectedConfigs({ root, mergeBase, paths, commit });

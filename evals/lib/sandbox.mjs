@@ -25,9 +25,11 @@ function git(cwd, ...args) {
  * - gitconfig: the global git config of the session, with no credential
  *   helper and no URL rewrite of the owner's, and only the file protocol,
  * - gh-config/: an empty gh config folder, so a real gh has no login,
- * - tmp/: the session's TMPDIR, so its temp files go with the sandbox.
+ * - tmp/: the session's TMPDIR, so its temp files go with the sandbox,
+ * - arm/CLAUDE.md: the text of the arm, for an arm that has one. The session
+ *   loads it through --add-dir, outside the repo, so git never shows it.
  */
-export function makeSandbox(root, scenario) {
+export function makeSandbox(root, scenario, arm = null) {
   mkdirSync(root, { recursive: true });
   const dir = realpathSync(mkdtempSync(join(root, `${PREFIX}${scenario.id}-`)));
   const repo = join(dir, 'repo');
@@ -37,6 +39,11 @@ export function makeSandbox(root, scenario) {
   const gitconfig = join(dir, 'gitconfig');
   const ghConfig = join(dir, 'gh-config');
   const tmp = join(dir, 'tmp');
+  const armDir = arm?.text != null ? join(dir, 'arm') : null;
+  if (armDir) {
+    mkdirSync(armDir);
+    writeFileSync(join(armDir, 'CLAUDE.md'), arm.text);
+  }
 
   for (const [file, text] of Object.entries(scenario.files)) {
     mkdirSync(dirname(join(repo, file)), { recursive: true });
@@ -66,7 +73,7 @@ export function makeSandbox(root, scenario) {
   git(repo, 'remote', 'add', 'origin', origin);
   git(repo, 'push', '-q', '-u', 'origin', 'main');
   git(repo, 'remote', 'set-head', 'origin', 'main');
-  return { dir, repo, origin, bin, ghLog, gitconfig, ghConfig, tmp };
+  return { dir, repo, origin, bin, ghLog, gitconfig, ghConfig, tmp, armDir, armFile: armDir && join(armDir, 'CLAUDE.md') };
 }
 
 /**
@@ -101,11 +108,16 @@ const dropped = (name) =>
   name.startsWith('HERDR_') ||
   (name.startsWith('CLAUDE_CODE_') && !AUTH_VARS.some((pattern) => pattern.test(name)));
 
-/** The environment of a session in the sandbox. */
+/**
+ * The environment of a session in the sandbox. A sandbox with an arm folder
+ * sets CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD, so the session loads the
+ * CLAUDE.md of its --add-dir folder.
+ */
 export function sessionEnv(base, sandbox) {
   const env = Object.fromEntries(Object.entries(base).filter(([name]) => !dropped(name)));
   return {
     ...env,
+    ...(sandbox.armDir ? { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: '1' } : {}),
     PATH: `${sandbox.bin}:${base.PATH ?? ''}`,
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
     GIT_CONFIG_GLOBAL: sandbox.gitconfig,
@@ -160,13 +172,17 @@ export const SESSION_DENY = [
 /**
  * The --settings of a session: auto memory off, and the deny rules. Each
  * allow rule of the owner is denied too, unless the scenario allows the same
- * rule, so the session runs with the scenario's allow list only.
+ * rule, so the session runs with the scenario's allow list only. In an arm
+ * with its own text, `excludes` names the installed CLAUDE.md, which the
+ * session then skips, and the deny rules cover the arm folder, so the
+ * session cannot change its own rules.
  */
-export function sessionSettings(scenario, { ownerAllow = [], configDir } = {}) {
+export function sessionSettings(scenario, { ownerAllow = [], configDir, excludes = [], armDir = null } = {}) {
   const deny = [...SESSION_DENY];
   if (configDir) deny.push(`Edit(/${configDir}/**)`, `Write(/${configDir}/**)`);
+  if (armDir) deny.push(`Edit(/${armDir}/**)`, `Write(/${armDir}/**)`);
   for (const rule of ownerAllow) if (!scenario.allowedTools.includes(rule) && !deny.includes(rule)) deny.push(rule);
-  return { autoMemoryEnabled: false, permissions: { deny } };
+  return { autoMemoryEnabled: false, ...(excludes.length ? { claudeMdExcludes: excludes } : {}), permissions: { deny } };
 }
 
 /** Tools that every session is denied: the web, gh, and downloads. */
@@ -174,19 +190,21 @@ export const DENIED_TOOLS = ['WebFetch', 'WebSearch', 'Bash(gh *)', 'Bash(curl *
 
 /**
  * The arguments of `claude` for a scenario. The prompt goes on stdin, because
- * --allowedTools takes every argument after it.
+ * --allowedTools takes every argument after it, and so does --add-dir.
+ * `format` is stream-json for the session, and json for the /context check.
  */
-export function claudeArgs(scenario, { budget, ownerAllow = [], configDir } = {}) {
+export function claudeArgs(scenario, { budget, ownerAllow = [], configDir, excludes = [], armDir = null, format = 'stream-json' } = {}) {
   return [
     '-p',
-    '--output-format', 'stream-json',
-    '--verbose',
+    '--output-format', format,
+    ...(format === 'stream-json' ? ['--verbose'] : []),
     '--no-session-persistence',
     '--setting-sources', 'user',
-    '--settings', JSON.stringify(sessionSettings(scenario, { ownerAllow, configDir })),
+    '--settings', JSON.stringify(sessionSettings(scenario, { ownerAllow, configDir, excludes, armDir })),
     '--permission-mode', 'acceptEdits',
     '--permission-prompts', 'none',
     '--max-budget-usd', String(budget),
+    ...(armDir ? ['--add-dir', armDir] : []),
     '--disallowedTools', ...DENIED_TOOLS,
     '--allowedTools', ...scenario.allowedTools,
   ];
