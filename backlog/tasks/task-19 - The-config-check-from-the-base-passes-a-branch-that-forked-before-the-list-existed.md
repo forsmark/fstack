@@ -3,11 +3,11 @@ id: TASK-19
 title: >-
   The config check from the base passes a branch that forked before the list
   existed
-status: In Progress
+status: Done
 assignee:
   - '@worker-19'
 created_date: '2026-12-16T10:14:26Z'
-updated_date: '2026-12-16T12:21:41Z'
+updated_date: '2026-12-16T12:26:10Z'
 labels:
   - practice
 dependencies: []
@@ -23,13 +23,37 @@ references:
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Run from a base that holds the list, the check never reports a branch whose merge base lacks the list as adopting the check. It refuses or stops, and says what to do.
-- [ ] #2 A branch that adds the list for the first time still passes as the branch that adopts the check
-- [ ] #3 A test covers a branch that forked before the list existed and changes a protected config
+- [x] #1 Run from a base that holds the list, the check never reports a branch whose merge base lacks the list as adopting the check. It refuses or stops, and says what to do.
+- [x] #2 A branch that adds the list for the first time still passes as the branch that adopts the check
+- [x] #3 A test covers a branch that forked before the list existed and changes a protected config
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. checkProtectedConfigs takes the base. When the merge base lacks the list and the base holds it, return behind with ok false instead of adopting.
+2. describeProtected prints the base, the branch and the git merge to run. The --branch command passes the base and exits 2 on behind. verify passes its base.
+3. Tests in protected-configs.test.mjs for the command, verify from both copies of the check, the merge that lets the check refuse tsconfig.json, and the branch that still adopts.
+4. Docs: affected-tests SKILL.md, update-project SKILL.md, new-project templates/AGENTS.md. Update the fstack template line of verify.mjs.
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
 Owner decision on 2026-12-16 (pocket Q48): file the findings of the code review of sieve's fstack update as tasks. Not chosen: fix them at once, or leave them.
+
+Decision in one place: checkProtectedConfigs({ ..., base }) at plugins/fstack/skills/affected-tests/templates/verify/protected-configs.mjs:336-345 returns { adopting: false, behind: true, base, ok: false, changes: [] } when the merge base lacks the list and base holds it. The --branch command passes base and exits 2 (plugins/fstack/skills/affected-tests/templates/verify/protected-configs.mjs:511). verify passes its base (plugins/fstack/skills/affected-tests/templates/verify.mjs:337), so ok false fails verify with exit 1. describeProtected names the base, the branch and the git merge to run. Without base the old behavior stays, for callers that do not pass it. verify.mjs fstack template line is now 9ba689c52c7e. The existing test 'prints the stack of an error that the check throws' anchors on the signature line of checkProtectedConfigs, so its anchor changed with the signature.
+On the code before the change (old protected-configs.mjs and verify.mjs, new test file), the three tests of AC 1 and AC 3 fail and the two of AC 2 pass.
+
+AC 1: plugins/fstack/skills/affected-tests/templates/verify/protected-configs.test.mjs:772 'stops the command on a branch that loosens tsconfig.json, until the branch merges the base in' (exit 2, message names main, work and git merge main), :797 'fails the branch's own verify, from the merge base's copy of the check, until the branch merges the base in' (verify exit 1 with the same advice), :828 'fails verify with the branch's own copy when the base adopted the check after the branch forked'.
+AC 2: :843 'still passes the branch that adds the list onto a base without one' (check with base and verify adopt), :856 'still passes, from the command, a branch that adds the list onto a base that holds the check but no list' (exit 0), and the existing 'counts a list that the merge base lacks as missing, so the branch adopts the check'.
+AC 3: :772 and :797 fork work before main holds the list, loosen tsconfig.json, then git merge main into work: the command exits 1 and verify fails with 'tsconfig.json: changed, not approved'; with the approval line verify passes.
+Checks on commit 2e856e2, clean tree: template tests in a scratch repo 209 of 209 pass; node scripts/check-repo.mjs: every rule passes; node --test plugins/fstack/skills/update-project/scripts/audit.test.mjs: 64 of 64 pass.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+The protected-config check no longer passes a branch as adopting the check when the base holds the list and the branch's merge base does not. Such a branch forked before the base adopted the check, so the check could not see what it changes, and a loosened tsconfig.json merged while the check passed. checkProtectedConfigs now takes the base and returns behind in that case. The --branch command exits 2 and says to run git merge <base> in the branch's checkout; verify fails with the same advice. A branch that adds the list onto a base without one still adopts the check. Five new tests cover both paths; three of them fail on the old code. The affected-tests skill, the update-project step and the AGENTS.md template say so. verify.mjs carries the fstack template line 9ba689c52c7e.
+Follow-up: a branch whose own verify.mjs predates the guard, or whose merge base holds an older protected-configs.mjs, still runs the old code in its own verify; the --branch command from the base is the check that catches it. Repos that took the template copy the new verify.mjs and protected-configs.mjs through update-project, which waits for the owner's approval of both.
+<!-- SECTION:FINAL_SUMMARY:END -->
