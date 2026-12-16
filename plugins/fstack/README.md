@@ -69,37 +69,62 @@ the hooks of `hooks/handoff-ask.mjs` ask for one first:
 - **PreCompact**, `auto` only: while the handoff is due, the hook blocks
   automatic compaction, and Claude Code tries again before the next request.
   The handoff is due from the ask until a new handoff of the project folder
-  is saved. Once the context reaches the ceiling, compaction runs as the
-  fallback, and later compactions of the session run too. The fallback also
-  runs when no answer came since the last block, because the block then made
-  a request fail, as when Claude Code compacts to recover from the context
-  limit.
+  is saved. When a session passes the threshold within one turn, before any
+  Stop could ask, the hook holds compaction from then on, and the next Stop
+  asks.
+- **Fallback**: once the context reaches the ceiling, compaction runs, and
+  later compactions of the session run too. When the context size has not
+  changed since the last block, no answer came in between: the request
+  failed, such as by Esc, a network error or the context limit. Then that one
+  compaction runs, and the hold goes on at the next new size.
 
 A manual `/compact` is never blocked. A session under the threshold sees no
 change. Neither hook blocks anything when it cannot read the context size
 from the transcript, or after an error of its own.
 
-The context size is the input tokens of the last answer in the transcript,
-cache reads and writes included. The context window comes from the model of
-that answer: 1M for Opus 4.7 and later, Sonnet 5 and later, Haiku 5.5 and the
-Fable models, and 200K for older models without `[1m]`. With
-`CLAUDE_CODE_DISABLE_1M_CONTEXT=1` each model counts as 200K. For a model the
-hook does not know, the ceiling is the threshold, so compaction is never
-blocked.
+The context size is the tokens of the last answer in the transcript: its
+input with cache reads and writes, and its output. The context window comes
+from the model of that answer: 1M for Opus 4.7 and later, Sonnet 5 and later,
+Haiku 5.5 and the Fable models, and 200K for older models without `[1m]`.
+With `CLAUDE_CODE_DISABLE_1M_CONTEXT=1` each model counts as 200K. For a
+model the hook does not know, the threshold is 300K and the ceiling is the
+threshold.
 
 Change the defaults with these environment variables, in your shell or in the
 `env` of a settings file. A count takes a `k` or `M` suffix:
 
-| Variable                         | Default | Meaning                                                        |
-| -------------------------------- | ------- | -------------------------------------------------------------- |
-| `FSTACK_HANDOFF_ASK_TOKENS`      | `300k`  | The threshold of the ask. `0` turns both hooks off.            |
-| `FSTACK_HANDOFF_CEILING_PERCENT` | `80`    | The ceiling, as a percentage of the model's context window.    |
-| `FSTACK_HANDOFF_CEILING_TOKENS`  | none    | The ceiling as a count. It wins over the percentage when set.  |
+| Variable                         | Default                                     | Meaning                                                                                                                                |
+| -------------------------------- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `FSTACK_HANDOFF_ASK_TOKENS`      | the smaller of `300k` and 60% of the window | The threshold of the ask. `0` turns both hooks off.                                                                                    |
+| `FSTACK_HANDOFF_CEILING_PERCENT` | `50`                                        | The ceiling, as a percentage of the model's context window. `0` holds nothing. A value that is no number from 0 to 100 counts as `50`. |
+| `FSTACK_HANDOFF_CEILING_TOKENS`  | none                                        | The ceiling as a count. It wins over the percentage when set.                                                                          |
 
-With the defaults, a session on a 1M model is asked at 300K. Claude Code
-compacts such a session near 400K by default, so compaction then waits for
-the handoff up to 800K. On a 200K window the session compacts before it
-reaches 300K, so set a lower threshold there, such as `120k`.
+With the defaults, a session on a 1M model is asked at 300K, and compaction
+waits for the handoff up to 500K. Claude Code compacts such a session near
+400K by default, as the
+[default auto-compact thresholds](https://code.claude.com/docs/en/model-config#default-auto-compact-thresholds)
+say. On a 200K window the ask comes at 120K, and the ceiling of 100K is under
+it, so nothing is held: compaction runs at its usual point. When the ceiling
+is at or under the threshold, the hold does not apply, and the ask does not
+mention it.
+
+Each session past the threshold gets one record,
+`.asked/<session id>.json` in the handoff folder (`FSTACK_HANDOFF_DIR` names
+another folder, as for the handoff hook). The record notes the ask, the last
+block and the fallback. Each time the hook writes a record, it deletes the
+records older than 30 days.
+
+Limits:
+
+- Headless sessions, such as `claude -p` and the Agent SDK, get the ask too,
+  though no user types `/clear` there. No hook field or documented variable
+  tells them from an interactive session. Set `FSTACK_HANDOFF_ASK_TOKENS=0`
+  in their environment to turn the hooks off.
+- Any new handoff of the project folder ends the hold, also one that another
+  session in the same folder wrote.
+- When `handoff.mjs path` fails and the skill saves the handoff in the
+  system's temp folder, the hook does not see it, so the hold goes on until
+  the ceiling.
 
 Run the tests of the hooks with `node --test plugins/fstack/test/*.test.mjs`
 from the repo root.

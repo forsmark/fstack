@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { askDir, ceilingTokens, contextUsage, contextWindow, parseTokens } from '../hooks/handoff-ask.mjs';
+import { askDir, askTokens, ceilingTokens, contextUsage, contextWindow, parseTokens, readRecord } from '../hooks/handoff-ask.mjs';
 
 const HOOK = fileURLToPath(new URL('../hooks/handoff-ask.mjs', import.meta.url));
 const HANDOFF = fileURLToPath(new URL('../hooks/handoff.mjs', import.meta.url));
@@ -28,13 +28,13 @@ function setup(extra = {}) {
 
 /**
  * A fake transcript: a user line, an assistant line whose usage sums to
- * tokens, and a line after it that is no assistant message.
+ * tokens with its output, and a line after it that is no assistant message.
  */
 function transcript(s, tokens, { model = 'claude-opus-5-5', name = 'transcript.jsonl' } = {}) {
   const path = join(s.project, name);
   const lines = [
     { type: 'user', message: { role: 'user', content: 'hello' } },
-    { type: 'assistant', isSidechain: false, message: { model, usage: { input_tokens: 2, cache_creation_input_tokens: 1000, cache_read_input_tokens: tokens - 1002, output_tokens: 50 } } },
+    { type: 'assistant', isSidechain: false, message: { model, usage: { input_tokens: 2, cache_creation_input_tokens: 1000, cache_read_input_tokens: tokens - 1052, output_tokens: 50 } } },
     { type: 'system', subtype: 'turn_duration' },
   ];
   writeFileSync(path, lines.map((line) => JSON.stringify(line)).join('\n') + '\n');
@@ -69,7 +69,7 @@ test('past the threshold, Stop blocks once with a reason that names the skill an
   assert.match(first.reason, /fstack:handoff/);
   assert.match(first.reason, /\/clear/);
   assert.match(first.reason, /about 320K tokens, past the handoff threshold of 300K/);
-  assert.match(first.reason, /up to 800K tokens/);
+  assert.match(first.reason, /up to 500K tokens/);
   assert.ok(existsSync(recordPath(s)));
   assert.equal(stop(s, path), null, 'a second Stop in the session gets no block');
 });
@@ -106,25 +106,44 @@ test('a subagent or teammate is never asked and its compaction never waits', () 
 test('while the handoff is due and the context is under the ceiling, automatic compaction is blocked, each time', () => {
   const s = setup();
   stop(s, transcript(s, 320_000));
-  const first = compact(s, transcript(s, 500_000));
+  const first = compact(s, transcript(s, 400_000));
   assert.equal(first.decision, 'block');
   assert.match(first.reason, /fstack:handoff/);
-  assert.equal(compact(s, transcript(s, 510_000)).decision, 'block', 'PreCompact runs again before the next request, and blocks again');
+  assert.equal(compact(s, transcript(s, 410_000)).decision, 'block', 'PreCompact runs again before the next request, and blocks again');
 });
 
-test('when no answer came since the last block, compaction runs as the fallback', () => {
+test('when no answer came since the last block, that one compaction runs, and the hold goes on at a new size', () => {
   const s = setup();
   stop(s, transcript(s, 320_000));
-  const path = transcript(s, 500_000);
+  const path = transcript(s, 400_000);
   assert.equal(compact(s, path).decision, 'block');
-  assert.equal(compact(s, path), null, 'the request after the block failed, such as past the context limit');
-  assert.equal(compact(s, transcript(s, 520_000)), null, 'later compactions of the session run too');
+  assert.equal(compact(s, path), null, 'the request after the block failed, such as an interrupt or the context limit');
+  assert.equal(JSON.parse(readFileSync(recordPath(s), 'utf8')).fallbackAt, undefined);
+  assert.equal(compact(s, transcript(s, 420_000)).decision, 'block', 'a later PreCompact at a new size blocks again');
+});
+
+test('a session that passes the threshold within one turn is held first and asked at the next Stop, once', () => {
+  const s = setup();
+  const held = compact(s, transcript(s, 350_000));
+  assert.equal(held?.decision, 'block', 'PreCompact holds compaction before any Stop');
+  const asked = stop(s, transcript(s, 360_000));
+  assert.equal(asked?.decision, 'block', 'the next Stop asks');
+  assert.match(asked.reason, /fstack:handoff/);
+  assert.equal(stop(s, transcript(s, 370_000)), null, 'it asks once');
+  assert.equal(compact(s, transcript(s, 380_000)).decision, 'block', 'the hold goes on');
+});
+
+test('a session asked first is not asked again after PreCompact holds it', () => {
+  const s = setup();
+  assert.equal(stop(s, transcript(s, 320_000)).decision, 'block');
+  assert.equal(compact(s, transcript(s, 350_000)).decision, 'block');
+  assert.equal(stop(s, transcript(s, 360_000)), null);
 });
 
 test('past the ceiling compaction runs as the fallback, and later compactions of the session run too', () => {
   const s = setup();
   stop(s, transcript(s, 320_000));
-  assert.equal(compact(s, transcript(s, 800_000)), null);
+  assert.equal(compact(s, transcript(s, 500_000)), null);
   assert.ok(JSON.parse(readFileSync(recordPath(s), 'utf8')).fallbackAt);
   assert.equal(compact(s, transcript(s, 400_000)), null);
 });
@@ -154,10 +173,32 @@ test('a manual /compact is never blocked', () => {
   assert.equal(compact(s, transcript(s, 400_000)).decision, 'block', 'the handoff is still due after the manual /compact');
 });
 
-test('compaction is not blocked in a session that was not asked', () => {
+test('compaction is not blocked in a session under the threshold, while another session is held', () => {
   const s = setup();
   stop(s, transcript(s, 320_000));
-  assert.equal(compact({ ...s, session: 'other-session' }, transcript(s, 400_000)), null);
+  assert.equal(compact({ ...s, session: 'other-session' }, transcript(s, 250_000)), null);
+  assert.equal(compact(s, transcript(s, 400_000)).decision, 'block');
+});
+
+test('on a 200K window the ask comes at 120K, and nothing is held, since the ceiling is under the threshold', () => {
+  const s = setup();
+  assert.equal(stop(s, transcript(s, 110_000, { model: 'claude-opus-4-6' })), null);
+  const asked = stop(s, transcript(s, 130_000, { model: 'claude-opus-4-6' }));
+  assert.equal(asked.decision, 'block');
+  assert.match(asked.reason, /threshold of 120K/);
+  assert.doesNotMatch(asked.reason, /holds back automatic compaction/);
+  assert.equal(compact(s, transcript(s, 150_000, { model: 'claude-opus-4-6' })), null);
+  assert.equal(compact({ ...s, session: 'other' }, transcript(s, 130_000, { model: 'claude-opus-4-6' })), null);
+});
+
+test('no record is read from a handoff folder that another user can write', { skip: process.getuid?.() === undefined }, () => {
+  const s = setup();
+  stop(s, transcript(s, 320_000));
+  assert.ok(readRecord(s.session, s.env));
+  chmodSync(s.dir, 0o777);
+  assert.equal(readRecord(s.session, s.env), null);
+  chmodSync(s.dir, 0o700);
+  assert.ok(readRecord(s.session, s.env));
 });
 
 test('a transcript that cannot be read gets no block from either hook', () => {
@@ -212,12 +253,23 @@ test('the environment changes the threshold and the ceiling', () => {
   assert.equal(stop(low, transcript(low, 150_000)).decision, 'block');
 
   const off = setup({ FSTACK_HANDOFF_ASK_TOKENS: '0' });
-  assert.equal(stop(off, transcript(off, 900_000)), null);
+  assert.equal(stop(off, transcript(off, 400_000)), null);
+  assert.equal(compact(off, transcript(off, 400_000)), null);
 
-  const half = setup({ FSTACK_HANDOFF_CEILING_PERCENT: '50' });
-  stop(half, transcript(half, 320_000));
-  assert.equal(compact(half, transcript(half, 450_000)).decision, 'block');
-  assert.equal(compact(half, transcript(half, 500_000)), null);
+  const share = setup({ FSTACK_HANDOFF_CEILING_PERCENT: '40' });
+  stop(share, transcript(share, 320_000));
+  assert.equal(compact(share, transcript(share, 350_000)).decision, 'block');
+  assert.equal(compact(share, transcript(share, 400_000)), null);
+
+  const none = setup({ FSTACK_HANDOFF_CEILING_PERCENT: '0' });
+  const asked = stop(none, transcript(none, 320_000));
+  assert.doesNotMatch(asked.reason, /holds back automatic compaction/);
+  assert.equal(compact(none, transcript(none, 330_000)), null, '0 holds nothing');
+
+  const bad = setup({ FSTACK_HANDOFF_CEILING_PERCENT: 'lots' });
+  stop(bad, transcript(bad, 320_000));
+  assert.equal(compact(bad, transcript(bad, 450_000)).decision, 'block', 'a bad value counts as the default of 50');
+  assert.equal(compact(bad, transcript(bad, 500_000)), null);
 
   const fixed = setup({ FSTACK_HANDOFF_CEILING_TOKENS: '350k' });
   stop(fixed, transcript(fixed, 320_000));
@@ -241,10 +293,15 @@ test('the context window follows the model table of the docs', () => {
   assert.equal(contextWindow(undefined, env), null);
   assert.equal(contextWindow('claude-opus-5-5', { CLAUDE_CODE_DISABLE_1M_CONTEXT: '1' }), 200_000);
   assert.equal(contextWindow('my-gateway-model', { CLAUDE_CODE_MAX_CONTEXT_TOKENS: '400000' }), 400_000);
-  assert.equal(ceilingTokens('claude-opus-5-5', env), 800_000);
-  assert.equal(ceilingTokens('claude-opus-4-6', env), 160_000);
+  assert.equal(askTokens('claude-opus-5-5', env), 300_000);
+  assert.equal(askTokens('claude-opus-4-6', env), 120_000);
+  assert.equal(askTokens('my-gateway-model', env), 300_000);
+  assert.equal(askTokens('claude-opus-4-6', { FSTACK_HANDOFF_ASK_TOKENS: '150k' }), 150_000, 'the variable wins');
+  assert.equal(ceilingTokens('claude-opus-5-5', env), 500_000);
+  assert.equal(ceilingTokens('claude-opus-4-6', env), 100_000);
   assert.equal(ceilingTokens('my-gateway-model', env), 300_000);
-  assert.equal(ceilingTokens('claude-opus-5-5', { FSTACK_HANDOFF_CEILING_PERCENT: '500' }), 800_000, 'a percentage past 100 falls back to the default');
+  assert.equal(ceilingTokens('claude-opus-5-5', { FSTACK_HANDOFF_CEILING_PERCENT: '500' }), 500_000, 'a percentage past 100 counts as the default');
+  assert.equal(ceilingTokens('claude-opus-5-5', { FSTACK_HANDOFF_CEILING_PERCENT: '0' }), 0);
 });
 
 test('token counts take a k or M suffix, and anything else is no count', () => {
@@ -257,10 +314,10 @@ test('token counts take a k or M suffix, and anything else is no count', () => {
   assert.equal(parseTokens('lots'), null);
 });
 
-test('the context size is the last assistant message of the main session, far back in a long transcript too', () => {
+test('the context size is the last assistant message of the main session with its output, far back in a long transcript too', () => {
   const s = setup();
   const path = join(s.project, 'long.jsonl');
-  const assistant = (tokens, extra = {}) => JSON.stringify({ type: 'assistant', message: { model: 'claude-opus-5-5', usage: { input_tokens: tokens, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } }, ...extra });
+  const assistant = (tokens, extra = {}) => JSON.stringify({ type: 'assistant', message: { model: 'claude-opus-5-5', usage: { input_tokens: tokens - 1000, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 1000 } }, ...extra });
   const filler = JSON.stringify({ type: 'user', message: { content: 'x'.repeat(10_000) } });
   const lines = [
     assistant(111_000),

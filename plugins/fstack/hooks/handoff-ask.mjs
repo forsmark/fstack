@@ -11,30 +11,36 @@
  *   PreCompact, matcher auto   blocks automatic compaction while the handoff
  *                              is due and the context is under the ceiling
  *
- * The handoff is due once the Stop hook asked in this session, until a new
- * handoff of the project folder appears in the folder of handoff.mjs. Past
- * the ceiling, compaction runs as the fallback, and the record notes it, so
- * no later compaction of the session waits. The fallback also runs when the
- * context size is the same as at the last block: no answer came since, so
- * the block made the request fail, as when Claude Code compacts to recover
- * from the context limit. Claude Code runs PreCompact
- * again before each request after a block (probe of 2026-12-16 on Claude
- * Code 2.1.348), so the first request past the ceiling compacts. Should a
- * later version not run it again, the session reaches the context limit,
- * Claude Code compacts to recover, and that PreCompact is past the ceiling.
+ * Each session past the threshold gets a record in .asked/ of the handoff
+ * folder. Stop writes it when it asks. PreCompact writes it when the session
+ * passed the threshold within one turn, before any Stop could ask; the next
+ * Stop then asks. The handoff is due from the record's start until a new
+ * handoff of the project folder appears in the folder of handoff.mjs.
  *
- * The context size is input_tokens + cache_creation_input_tokens +
- * cache_read_input_tokens of the last assistant message's usage in the
- * transcript. The transcript format is not documented, so each hook does
- * nothing when it cannot read a size. The context window comes from the
- * model id of that message, by the table of
- * code.claude.com/docs/en/model-config. When the model is unknown, the
- * ceiling is the threshold, so the hook never blocks.
+ * Past the ceiling, compaction runs as the fallback, and the record notes
+ * it, so no later compaction of the session waits. When the context size is
+ * the same as at the last block, no answer came since: the request failed,
+ * such as by an interrupt, a network error or the context limit. Then that
+ * one compaction runs, and the hold goes on at the next new size. Claude Code
+ * runs PreCompact again before each request after a block (probe of
+ * 2026-12-16 on Claude Code 2.1.348), so the first request past the ceiling
+ * compacts.
+ *
+ * The context size is the input, cache and output tokens of the last
+ * assistant message's usage in the transcript. The transcript format is not
+ * documented, so each hook does nothing when it cannot read a size. The
+ * context window comes from the model id of that message, by the table of
+ * code.claude.com/docs/en/model-config. When the window is unknown, the
+ * ceiling is the threshold, so the hook never blocks. When the ceiling is at
+ * or under the threshold, nothing is held.
  *
  * The environment changes the defaults. A count takes a k or M suffix:
  *
- *   FSTACK_HANDOFF_ASK_TOKENS        the threshold, 300k; 0 turns both hooks off
- *   FSTACK_HANDOFF_CEILING_PERCENT   the ceiling as a percentage of the context window, 80
+ *   FSTACK_HANDOFF_ASK_TOKENS        the threshold: the smaller of 300k and 60% of
+ *                                    a known window, else 300k; 0 turns both hooks off
+ *   FSTACK_HANDOFF_CEILING_PERCENT   the ceiling as a percentage of the window, 50;
+ *                                    0 holds nothing, a value that is no number
+ *                                    from 0 to 100 counts as 50
  *   FSTACK_HANDOFF_CEILING_TOKENS    the ceiling as a count, which wins over the percentage
  *
  * Each hook exits 0, and blocks nothing after an error of its own.
@@ -45,12 +51,15 @@ import { fileURLToPath } from 'node:url';
 import { HANDOFF, handoffDir, makeDir, projectHandoffs, safeDir, safeFile } from './handoff.mjs';
 
 export const DEFAULT_ASK_TOKENS = 300_000;
-export const DEFAULT_CEILING_PERCENT = 80;
+export const DEFAULT_CEILING_PERCENT = 50;
+
+/** The default threshold on a known window, as a percentage of it, when that is under DEFAULT_ASK_TOKENS. */
+export const DEFAULT_ASK_PERCENT = 60;
 
 /** How far back the hook reads a transcript, at most. */
 const MAX_TAIL = 64 * 1024 * 1024;
 
-/** How long an ask record stays. */
+/** How long a record stays. */
 const RECORD_DAYS = 30;
 
 /** A token count such as 300000, 300k or 1M, or null when the value is no count. */
@@ -61,8 +70,17 @@ export function parseTokens(value) {
   return Math.floor(Number(match[1]) * unit);
 }
 
-/** The threshold of the ask. 0 means off. */
-export const askTokens = (env = process.env) => parseTokens(env.FSTACK_HANDOFF_ASK_TOKENS) ?? DEFAULT_ASK_TOKENS;
+/**
+ * The threshold of the ask for a model: the count from the environment, else
+ * the smaller of DEFAULT_ASK_TOKENS and DEFAULT_ASK_PERCENT of a known
+ * window. 0 means off.
+ */
+export function askTokens(model, env = process.env) {
+  const tokens = parseTokens(env.FSTACK_HANDOFF_ASK_TOKENS);
+  if (tokens !== null) return tokens;
+  const window = contextWindow(model, env);
+  return window ? Math.min(DEFAULT_ASK_TOKENS, Math.floor((window * DEFAULT_ASK_PERCENT) / 100)) : DEFAULT_ASK_TOKENS;
+}
 
 /**
  * The context window of a model id, or null when the model is unknown. From
@@ -86,14 +104,18 @@ export function contextWindow(model, env = process.env) {
   return version >= native ? 1_000_000 : 200_000;
 }
 
-/** The ceiling of the block for a model: a count from the environment, a percentage of the window, or the threshold. */
-export function ceilingTokens(model, env = process.env) {
+/**
+ * The ceiling of the hold for a model: a count from the environment, a
+ * percentage of the window, or the threshold when the window is unknown. A
+ * percentage that is no number from 0 to 100 counts as the default.
+ */
+export function ceilingTokens(model, env = process.env, threshold = askTokens(model, env)) {
   const tokens = parseTokens(env.FSTACK_HANDOFF_CEILING_TOKENS);
   if (tokens !== null) return tokens;
   const window = contextWindow(model, env);
-  if (!window) return askTokens(env);
+  if (!window) return threshold;
   const percent = parseTokens(env.FSTACK_HANDOFF_CEILING_PERCENT);
-  const share = percent !== null && percent > 0 && percent <= 100 ? percent : DEFAULT_CEILING_PERCENT;
+  const share = percent !== null && percent <= 100 ? percent : DEFAULT_CEILING_PERCENT;
   return Math.floor((window * share) / 100);
 }
 
@@ -110,7 +132,8 @@ function usageOf(line) {
   const usage = message?.usage;
   if (!Number.isFinite(usage?.input_tokens)) return null;
   const count = (n) => (Number.isFinite(n) && n > 0 ? n : 0);
-  const tokens = count(usage.input_tokens) + count(usage.cache_creation_input_tokens) + count(usage.cache_read_input_tokens);
+  // The answer's output is part of the next request's input.
+  const tokens = count(usage.input_tokens) + count(usage.cache_creation_input_tokens) + count(usage.cache_read_input_tokens) + count(usage.output_tokens);
   const model = [message.model, entry.requestedModel].find((m) => typeof m === 'string' && m.includes('[1m]')) ?? message.model;
   return { tokens, model: typeof model === 'string' ? model : null };
 }
@@ -145,28 +168,33 @@ export function contextUsage(path) {
   }
 }
 
-/** The folder of the ask records. No project folder's slug starts with a dot. */
+/** The folder of the records. No project folder's slug starts with a dot. */
 export const askDir = (env = process.env) => join(handoffDir(env), '.asked');
 
 const sessionName = (id) => (typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(id) ? id : null);
 
-/** The ask record of a session, or null. */
-export function readAsk(session, env = process.env) {
+/**
+ * The record of a session, or null. since is when the hold or the ask began,
+ * askedAt when Stop asked, blockedAt the context size of the last block, and
+ * fallbackAt when the fallback ran.
+ */
+export function readRecord(session, env = process.env) {
   const name = sessionName(session);
   const dir = askDir(env);
-  if (!name || !safeDir(dir)) return null;
+  if (!name || !safeDir(handoffDir(env)) || !safeDir(dir)) return null;
   const path = join(dir, `${name}.json`);
   if (!safeFile(path)) return null;
   try {
     const record = JSON.parse(readFileSync(path, 'utf8'));
-    return Number.isFinite(record?.askedAt) && typeof record.project === 'string' ? record : null;
+    return Number.isFinite(record?.since) && typeof record.project === 'string' ? record : null;
   } catch {
     return null;
   }
 }
 
-/** Records the ask of a session, and deletes the records older than RECORD_DAYS. */
-function writeAsk(session, record, env, now) {
+/** Writes the record of a session, and deletes the records older than RECORD_DAYS. */
+function writeRecord(session, record, env, now) {
+  makeDir(handoffDir(env));
   const dir = askDir(env);
   makeDir(dir);
   for (const name of readdirSync(dir)) {
@@ -201,19 +229,27 @@ export function handoffSince(project, time, env = process.env) {
 
 const thousands = (n) => `${Math.round(n / 1000)}K`;
 
+/** The project folder of a payload, as the fstack:handoff skill names it. */
+const projectOf = (payload, env) => {
+  const project = env.CLAUDE_PROJECT_DIR || payload.cwd;
+  return typeof project === 'string' && project ? project : null;
+};
+
 /** The hook's output for a Stop payload, or null when it lets Claude stop. */
 export function stop(payload, { env = process.env, now = Date.now() } = {}) {
   if (payload?.hook_event_name !== 'Stop' || payload.stop_hook_active || payload.agent_id) return null;
-  const threshold = askTokens(env);
   const session = sessionName(payload.session_id);
-  const project = env.CLAUDE_PROJECT_DIR || payload.cwd;
-  if (!threshold || !session || typeof project !== 'string' || !project) return null;
-  if (readAsk(session, env)) return null;
+  const project = projectOf(payload, env);
+  if (!session || !project) return null;
+  const record = readRecord(session, env);
+  if (record?.askedAt) return null;
   const usage = contextUsage(payload.transcript_path);
-  if (!usage || usage.tokens < threshold) return null;
-  const ceiling = ceilingTokens(usage.model, env);
-  writeAsk(session, { askedAt: now, project, tokens: usage.tokens, session }, env, now);
-  const hold = ceiling > usage.tokens ? ` Until a handoff is written, the fstack plugin holds back automatic compaction up to ${thousands(ceiling)} tokens.` : '';
+  if (!usage) return null;
+  const threshold = askTokens(usage.model, env);
+  if (!threshold || usage.tokens < threshold) return null;
+  const ceiling = ceilingTokens(usage.model, env, threshold);
+  writeRecord(session, { ...(record ?? { since: now, project, session }), askedAt: now, tokens: usage.tokens }, env, now);
+  const hold = ceiling > threshold && ceiling > usage.tokens ? ` Until a handoff is written, the fstack plugin holds back automatic compaction up to ${thousands(ceiling)} tokens.` : '';
   return {
     decision: 'block',
     reason:
@@ -226,23 +262,33 @@ export function stop(payload, { env = process.env, now = Date.now() } = {}) {
 /** The hook's output for a PreCompact payload, or null when compaction runs. */
 export function preCompact(payload, { env = process.env, now = Date.now() } = {}) {
   if (payload?.hook_event_name !== 'PreCompact' || payload.trigger !== 'auto' || payload.agent_id) return null;
-  if (!askTokens(env)) return null;
-  const record = readAsk(payload.session_id, env);
-  if (!record || record.fallbackAt || handoffSince(record.project, record.askedAt, env)) return null;
+  const session = sessionName(payload.session_id);
+  if (!session) return null;
   const usage = contextUsage(payload.transcript_path);
   if (!usage) return null;
-  const ceiling = ceilingTokens(usage.model, env);
-  const path = join(askDir(env), `${sessionName(payload.session_id)}.json`);
-  // No answer since the last block: the block made a request fail, such as one past the context limit.
-  if (usage.tokens >= ceiling || usage.tokens === record.blockedAt) {
-    // The fallback ran, so later compactions of this session run too.
-    writeFileSync(path, `${JSON.stringify({ ...record, fallbackAt: now })}\n`, { mode: 0o600 });
-    return null;
+  const threshold = askTokens(usage.model, env);
+  const ceiling = ceilingTokens(usage.model, env, threshold);
+  if (!threshold || ceiling <= threshold) return null;
+  let record = readRecord(session, env);
+  if (record) {
+    if (record.fallbackAt || handoffSince(record.project, record.since, env)) return null;
+    if (usage.tokens >= ceiling) {
+      // The fallback ran, so later compactions of this session run too.
+      writeRecord(session, { ...record, fallbackAt: now }, env, now);
+      return null;
+    }
+    // No answer since the last block, so the request failed: this one compaction runs.
+    if (usage.tokens === record.blockedAt) return null;
+  } else {
+    // The session passed the threshold within one turn: hold now, and the next Stop asks.
+    const project = projectOf(payload, env);
+    if (!project || usage.tokens < threshold || usage.tokens >= ceiling) return null;
+    record = { since: now, project, session };
   }
-  writeFileSync(path, `${JSON.stringify({ ...record, blockedAt: usage.tokens })}\n`, { mode: 0o600 });
+  writeRecord(session, { ...record, blockedAt: usage.tokens }, env, now);
   return {
     decision: 'block',
-    reason: `fstack: automatic compaction waits for the handoff that this session was asked for, up to ${thousands(ceiling)} tokens. Write it with the fstack:handoff skill, then have the user type /clear.`,
+    reason: `fstack: automatic compaction waits for a handoff of this session, up to ${thousands(ceiling)} tokens. Write it with the fstack:handoff skill, then have the user type /clear.`,
   };
 }
 

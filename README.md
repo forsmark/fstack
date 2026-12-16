@@ -86,7 +86,7 @@ The skills ship in the `fstack` plugin, so each one runs as
 | [writing-for-agents](plugins/fstack/skills/writing-for-agents/README.md) | A reference for documents that agents read: skills, agent files, `AGENTS.md` and `CLAUDE.md`. Ported from Matt Pocock's skills. |
 | [diagnose](plugins/fstack/skills/diagnose/README.md) | A diagnosis loop for hard bugs: build a command that goes red on the bug before you guess at a cause. Ported from Matt Pocock's skills. |
 | [grill](plugins/fstack/skills/grill/README.md) | Interviews you about a plan in rounds of questions until no decision is left open. Ported from Matt Pocock's skills. |
-| [handoff](plugins/fstack/skills/handoff/README.md) | Writes a handoff document that lets a fresh session continue the work. usage-limits asks for one at 90% when the work cannot resume after the 5-hour reset, and cache-warmer before an idle session's cache lapses. A hook adds it to the session that `/clear` starts. Ported from Matt Pocock's skills. |
+| [handoff](plugins/fstack/skills/handoff/README.md) | Writes a handoff document that lets a fresh session continue the work. usage-limits asks for one at 90% when the work cannot resume after the 5-hour reset, and cache-warmer before an idle session's cache lapses. A hook adds it to the session that `/clear` starts. A hook asks for one past 300K tokens and holds back automatic compaction until it is written. Ported from Matt Pocock's skills. |
 | [openspec-migrate](plugins/fstack/skills/openspec-migrate/README.md) | Temporary. Moves one repo to OpenSpec 2.1 skills. |
 
 The plugin also ships four agents for orchestrate. `fstack:reader` reads on
