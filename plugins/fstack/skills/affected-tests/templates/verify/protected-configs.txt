@@ -19,6 +19,9 @@ eslint.config.*
 prettier.config.*
 .prettierignore
 .editorconfig
+# Prettier 3 also skips each file that .gitignore lists, a tracked file too, so
+# a line in .gitignore turns the format check off for that file.
+.gitignore
 
 # TypeScript, as whole files: strict false, skipLibCheck or a wider exclude
 # passes the typecheck without a fix to the code.

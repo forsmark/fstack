@@ -340,7 +340,7 @@ test('hasTestRunner reads a JSON file that holds no object as no runner', () => 
 test('the default list protects the configs of a pnpm and turbo repo, and the guard', async () => {
   const { parseList, protectionOf } = await import(pathToFileURL(join(AFFECTED_TEMPLATES, 'verify/protected-configs.mjs')).href);
   const list = parseList(readFileSync(join(AFFECTED_TEMPLATES, 'verify/protected-configs.txt'), 'utf8'));
-  for (const path of ['eslint.config.mjs', 'apps/web/eslint.config.base.mjs', '.eslintrc.json', '.prettierrc', 'prettier.config.mjs', '.editorconfig', 'tsconfig.json', 'apps/web/tsconfig.build.json', 'packages/typescript-config/base.json', 'packages/eslint-config/base.js', 'scripts/verify.mjs', 'scripts/verify/protected-configs.mjs', 'scripts/verify/protected-configs.txt', 'scripts/heavy-lock.mjs', 'scripts/verify/record.mjs', 'tools/spec-checks/bin/spec-checks', 'tools/spec-checks/lib/coverage.mjs', 'tools/spec-checks/lib/view/server.mjs', 'tools/spec-checks/VERSION']) {
+  for (const path of ['eslint.config.mjs', 'apps/web/eslint.config.base.mjs', '.eslintrc.json', '.prettierrc', 'prettier.config.mjs', '.editorconfig', '.gitignore', 'tsconfig.json', 'apps/web/tsconfig.build.json', 'packages/typescript-config/base.json', 'packages/eslint-config/base.js', 'scripts/verify.mjs', 'scripts/verify/protected-configs.mjs', 'scripts/verify/protected-configs.txt', 'scripts/heavy-lock.mjs', 'scripts/verify/record.mjs', 'tools/spec-checks/bin/spec-checks', 'tools/spec-checks/lib/coverage.mjs', 'tools/spec-checks/lib/view/server.mjs', 'tools/spec-checks/VERSION']) {
     assert.deepEqual(protectionOf(list, path), { keys: [] }, path);
   }
   assert.deepEqual(protectionOf(list, 'openspec/checks.json').keys, ['baseRefs', 'checks', 'extra']);
@@ -416,6 +416,61 @@ test('the protected configs must cover verify, the guard and the modules that ve
   // No list: no check.
   rmSync(join(dir, 'scripts/verify/protected-configs.txt'));
   assert.equal(state(), undefined);
+});
+
+test('the protected configs must cover .gitignore, which Prettier reads', () => {
+  const dir = fullRepo();
+  const state = () => affectedCheck(audit(dir, env()), 'gitignore-protected');
+  assert.equal(state().state, 'ok');
+  const list = readFileSync(join(dir, 'scripts/verify/protected-configs.txt'), 'utf8');
+  const without = list.replace(/^\.gitignore\n/m, '');
+  assert.notEqual(without, list, 'the template list holds .gitignore');
+  const listed = (text) => write(dir, 'scripts/verify/protected-configs.txt', text);
+  // A list from before .gitignore was protected.
+  listed(without);
+  assert.equal(state().state, 'missing');
+  assert.match(state().detail, /does not protect \.gitignore/);
+  assert.match(format(audit(dir, env())), /Parts with gaps: affected-tests/);
+  // Keys protect no whole file.
+  listed(`${without}.gitignore node_modules\n`);
+  assert.equal(state().state, 'missing');
+  // A glob covers it too.
+  listed(`${without}.git*\n`);
+  assert.equal(state().state, 'ok');
+  // No list: no check.
+  rmSync(join(dir, 'scripts/verify/protected-configs.txt'));
+  assert.equal(state(), undefined);
+});
+
+test('with the template list, a branch that changes .gitignore waits for the owner', () => {
+  const dir = fullRepo();
+  const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.com', GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.com' };
+  const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', env: gitEnv }).trim();
+  const commit = (message) => {
+    git('add', '-A');
+    git('commit', '-q', '-m', message);
+  };
+  // The guard runs from the base, as the session that merges runs it.
+  const guard = () => {
+    git('switch', '-q', 'main');
+    const result = spawnSync('node', ['scripts/verify/protected-configs.mjs', '--branch', 'work'], { cwd: dir, encoding: 'utf8', env: gitEnv });
+    git('switch', '-q', 'work');
+    return { status: result.status, out: result.stdout + result.stderr };
+  };
+  commit('Set up the project');
+  git('switch', '-q', '-c', 'work');
+  // A misformatted file that .gitignore lists is one that Prettier 3 skips.
+  write(dir, 'src/bad.ts', 'const   a=1\n');
+  edit(dir, '.gitignore', (text) => `${text}src/bad.ts\n`);
+  commit('Hide bad.ts from the format check');
+  const refused = guard();
+  assert.equal(refused.status, 1, refused.out);
+  assert.match(refused.out, /\.gitignore: changed, not approved/);
+  const hash = git('hash-object', '--', '.gitignore');
+  edit(dir, 'scripts/verify/config-approvals.txt', (text) => `${text}${hash} .gitignore 2026-12-16 the owner said yes\n`);
+  commit('Approve .gitignore');
+  const approved = guard();
+  assert.equal(approved.status, 0, approved.out);
 });
 
 test('a changed protected-config module is old, and an edited list or approvals file is not', () => {

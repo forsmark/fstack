@@ -52,7 +52,7 @@ The check refuses every edit, delete, rename or mode change of a protected file 
 ### What the default list protects
 
 - ESLint: `eslint.config.*`, shared configs such as `eslint.config.base.mjs`, `.eslintrc` and `.eslintrc.*`, and `.eslintignore`.
-- Prettier: `.prettierrc` and `.prettierrc.*`, `prettier.config.*`, `.prettierignore`, and `.editorconfig`, which Prettier reads.
+- Prettier: `.prettierrc` and `.prettierrc.*`, `prettier.config.*`, `.prettierignore`, and `.editorconfig` and `.gitignore`, which Prettier reads. Prettier 3 skips each file that `.gitignore` lists, a tracked file too, so a line in `.gitignore` turns the format check off for that file.
 - TypeScript: `tsconfig*.json`, as whole files. `tsconfig.json` is in because typecheck is a check that verify runs: `"strict": false`, `skipLibCheck` or a wider `exclude` passes it without a fix to the code. The ecc hook that this follows leaves it out, because a tsconfig edit is ordinary work. Here that work costs one approval.
 - The shared config packages of a pnpm and turbo repo: `packages/typescript-config/**` and `packages/eslint-config/**`.
 - `package.json`, by key: `eslintConfig`, `prettier`, and the `lint`, `format` and `typecheck` scripts. The rest of the file changes with the dependencies, so it stays out.
