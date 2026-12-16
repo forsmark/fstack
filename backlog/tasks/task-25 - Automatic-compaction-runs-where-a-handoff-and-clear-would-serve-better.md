@@ -1,9 +1,11 @@
 ---
 id: TASK-25
 title: Automatic compaction runs where a handoff and /clear would serve better
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@worker-25'
 created_date: '2026-12-16T12:22:11Z'
+updated_date: '2026-12-16T12:22:57Z'
 labels:
   - fstack-plugin
 dependencies: []
