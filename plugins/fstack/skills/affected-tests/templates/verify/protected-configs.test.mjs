@@ -33,6 +33,8 @@ const LIST = [
   'scripts/verify.mjs',
   'scripts/verify/protected-configs.mjs',
   'scripts/verify/protected-configs.txt',
+  'scripts/heavy-lock.mjs',
+  'scripts/verify/record.mjs',
   '',
 ].join('\n');
 
@@ -40,7 +42,13 @@ const LIST = [
 const PATHS = {
   list: 'scripts/verify/protected-configs.txt',
   approvals: 'scripts/verify/config-approvals.txt',
-  guard: ['scripts/verify/protected-configs.mjs', 'scripts/verify/protected-configs.txt', 'scripts/verify.mjs'],
+  guard: [
+    'scripts/verify/protected-configs.mjs',
+    'scripts/verify/protected-configs.txt',
+    'scripts/verify.mjs',
+    'scripts/heavy-lock.mjs',
+    'scripts/verify/record.mjs',
+  ],
 };
 
 const gitEnv = {
@@ -76,6 +84,8 @@ function repo(files, { withList = true, list = LIST, module = '// the check\n' }
   };
   write('README.md', 'A repo.\n');
   write('scripts/verify.mjs', '// verify\n');
+  write('scripts/heavy-lock.mjs', '// the heavy lock\n');
+  write('scripts/verify/record.mjs', '// the record\n');
   if (withList) {
     write(PATHS.list, list);
     write(PATHS.approvals, '# approvals\n');
@@ -274,16 +284,16 @@ describe('checkProtectedConfigs', () => {
   /** The spec-checks files that new-project's first commit holds, and their lines in the list. */
   const SPEC_FILES = {
     'tools/spec-checks/bin/spec-checks': '// the CLI\n',
-    'openspec/checks.json': '{ "checks": ["validate", "coverage"], "extra": [], "coverage": { "adapters": [] } }\n',
+    'openspec/checks.json': '{ "checks": ["validate", "coverage"], "extra": [], "baseRefs": ["main"], "coverage": { "adapters": [] } }\n',
   };
-  const SPEC_LIST = `${LIST}tools/spec-checks/**\nopenspec/checks.json checks extra\n`;
+  const SPEC_LIST = `${LIST}tools/spec-checks/**\nopenspec/checks.json checks extra baseRefs\n`;
 
   it('passes a new protected file while the merge base holds only the spec-checks files besides the guard', () => {
     const r = repo(SPEC_FILES, { list: SPEC_LIST });
     r.write('eslint.config.mjs', CONFIGS['eslint.config.mjs']);
     r.write('tsconfig.json', CONFIGS['tsconfig.json']);
     // The first stack change adds its test runners to coverage.adapters. That key is open.
-    r.write('openspec/checks.json', '{ "checks": ["validate", "coverage"], "extra": [], "coverage": { "adapters": [{ "kind": "vitest", "roots": ["src"] }] } }\n');
+    r.write('openspec/checks.json', '{ "checks": ["validate", "coverage"], "extra": [], "baseRefs": ["main"], "coverage": { "adapters": [{ "kind": "vitest", "roots": ["src"] }] } }\n');
     r.commit();
     const result = r.check();
     assert.equal(result.ok, true);
@@ -303,8 +313,10 @@ describe('checkProtectedConfigs', () => {
     for (const [path, text, verdict] of [
       ['tools/spec-checks/bin/spec-checks', '// a stub\n', 'tools/spec-checks/bin/spec-checks changed refused'],
       ['tools/spec-checks/lib/new.mjs', '// new\n', 'tools/spec-checks/lib/new.mjs new refused'],
-      ['openspec/checks.json', '{ "checks": [], "extra": [], "coverage": { "adapters": [] } }\n', 'openspec/checks.json changed refused'],
-      ['openspec/checks.json', '{ "checks": ["validate", "coverage"], "coverage": { "adapters": [] } }\n', 'openspec/checks.json changed refused'],
+      ['openspec/checks.json', '{ "checks": [], "extra": [], "baseRefs": ["main"], "coverage": { "adapters": [] } }\n', 'openspec/checks.json changed refused'],
+      ['openspec/checks.json', '{ "checks": ["validate", "coverage"], "baseRefs": ["main"], "coverage": { "adapters": [] } }\n', 'openspec/checks.json changed refused'],
+      // A base of HEAD makes the spec checks compare the branch with itself.
+      ['openspec/checks.json', '{ "checks": ["validate", "coverage"], "extra": [], "baseRefs": ["HEAD"], "coverage": { "adapters": [] } }\n', 'openspec/checks.json changed refused'],
     ]) {
       const r = repo(SPEC_FILES, { list: SPEC_LIST });
       r.write(path, text);
@@ -312,6 +324,17 @@ describe('checkProtectedConfigs', () => {
       const result = r.check();
       assert.equal(result.ok, false, path);
       assert.deepEqual(verdicts(result), [verdict]);
+    }
+  });
+
+  it('refuses a change to the modules that verify.mjs runs before any check', () => {
+    for (const path of ['scripts/heavy-lock.mjs', 'scripts/verify/record.mjs']) {
+      const r = repo({});
+      r.write(path, 'process.exit(0);\n');
+      r.commit();
+      const result = r.check();
+      assert.equal(result.ok, false, path);
+      assert.deepEqual(verdicts(result), [`${path} changed refused`]);
     }
   });
 
@@ -479,6 +502,17 @@ describe('the command', () => {
     assert.equal(status, 1, out);
   });
 
+  it('passes the first configs while the merge base holds only the guard and the modules that verify.mjs runs', () => {
+    const r = repo({ 'src/a.js': 'export const a = 1;\n' }, { module: real() });
+    r.write('eslint.config.mjs', CONFIGS['eslint.config.mjs']);
+    r.write('tsconfig.json', CONFIGS['tsconfig.json']);
+    r.commit();
+    r.git('switch', '-q', 'main');
+    const { status, out } = r.command('--branch', 'work');
+    assert.equal(status, 0, out);
+    assert.match(out, /^ {2}eslint\.config\.mjs: new, passes as a first config of the repo$/m);
+  });
+
   it('passes a branch whose changes the owner approved', () => {
     const r = repo(CONFIGS, { module: real() });
     r.write('tsconfig.json', '{ "compilerOptions": { "strict": true, "noUncheckedIndexedAccess": true } }\n');
@@ -540,11 +574,18 @@ describe('the command', () => {
 });
 
 describe('guardPaths', () => {
-  it('names the list, the approvals, this module and verify.mjs from the root', () => {
+  it('names the list, the approvals, this module, verify.mjs and the modules it runs from the root', () => {
     const root = join(import.meta.dirname, '..', '..');
     const paths = guardPaths(root);
     const folder = paths.list.slice(0, paths.list.lastIndexOf('/'));
+    const above = folder.slice(0, folder.lastIndexOf('/') + 1);
     assert.equal(paths.approvals, `${folder}/config-approvals.txt`);
-    assert.deepEqual(paths.guard, [`${folder}/protected-configs.mjs`, paths.list, `${folder.slice(0, folder.lastIndexOf('/') + 1)}verify.mjs`]);
+    assert.deepEqual(paths.guard, [
+      `${folder}/protected-configs.mjs`,
+      paths.list,
+      `${above}verify.mjs`,
+      `${above}heavy-lock.mjs`,
+      `${folder}/record.mjs`,
+    ]);
   });
 });

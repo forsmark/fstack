@@ -2,7 +2,8 @@
 /**
  * The protected configs: verify fails when a branch changes a lint, format or
  * compiler config, the vendored spec-checks CLI, the keys of
- * openspec/checks.json that turn spec checks off, or the guard itself, without
+ * openspec/checks.json that turn spec checks off or move their base, or the
+ * guard itself with the modules that verify.mjs runs before any check, without
  * the owner's approval. An agent whose change fails a check could otherwise
  * loosen the check instead of fixing the code.
  *
@@ -57,15 +58,24 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 
 /**
  * The paths of the guard's files from the root of the checkout, for the guard
- * in `folder`: the list, the approvals, this module and verify.mjs in the
- * folder above. A new file among them never counts as a config of the repo.
+ * in `folder`: the list, the approvals, this module, and verify.mjs with
+ * heavy-lock.mjs in the folder above. record.mjs beside this module counts too:
+ * verify.mjs runs it and heavy-lock.mjs before any check, so the list protects
+ * them. A file among them never counts as a config of the repo, so a new
+ * project that holds them still adds its first configs without approval.
  */
 export function guardPaths(root, folder = HERE) {
   const from = (file) => relative(root, join(folder, file)).split('\\').join('/');
   return {
     list: from('protected-configs.txt'),
     approvals: from('config-approvals.txt'),
-    guard: [from('protected-configs.mjs'), from('protected-configs.txt'), from('../verify.mjs')],
+    guard: [
+      from('protected-configs.mjs'),
+      from('protected-configs.txt'),
+      from('../verify.mjs'),
+      from('../heavy-lock.mjs'),
+      from('record.mjs'),
+    ],
   };
 }
 

@@ -41,11 +41,18 @@ package.json eslintConfig prettier scripts.lint scripts.format scripts.typecheck
 tools/spec-checks/**
 
 # The keys of the spec checks' config that turn checks off: an empty checks or
-# extra makes the CLI check nothing. The rest of the file, such as
-# coverage.adapters, changes with the stack.
-openspec/checks.json checks extra
+# extra makes the CLI check nothing, and a baseRefs of HEAD makes it compare the
+# branch with itself. The rest of the file, such as coverage.adapters, changes
+# with the stack.
+openspec/checks.json checks extra baseRefs
 
 # The guard itself, and verify.mjs, whose CONFIG.checks runs lint and typecheck.
 scripts/verify.mjs
 scripts/verify/protected-configs.mjs
 scripts/verify/protected-configs.txt
+
+# The modules that verify.mjs imports and runs before any check: an early exit
+# in one of them passes verify with no check run. verify/affected.mjs stays
+# open, because agents add EXTRA_TESTS entries there.
+scripts/heavy-lock.mjs
+scripts/verify/record.mjs
