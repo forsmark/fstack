@@ -1,9 +1,11 @@
 ---
 id: TASK-22
 title: heavy-lock exits 1 with no message when the job cannot start
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@worker-22'
 created_date: '2026-12-16T10:14:27Z'
+updated_date: '2026-12-16T10:41:49Z'
 labels:
   - practice
 dependencies: []
