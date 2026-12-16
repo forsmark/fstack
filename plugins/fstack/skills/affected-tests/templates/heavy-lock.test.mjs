@@ -350,10 +350,14 @@ describe('the heavy-lock command', { skip: spawnSync('flock', ['--version']).err
     const started = join(dir, 'job-started');
     const go = join(dir, 'job-go');
     const mark = join(dir, 'job-ended');
+    const killed = join(dir, 'job-killed');
     // The job runs under the lock, so it starts only after the command took the lock.
     // It ends when the test writes `go`, and not after a time that a busy machine can outrun.
-    // It also ends after 30 s, so a test that fails leaves no job behind for long.
-    const job = `touch ${started}; i=0; while [ ! -e ${go} ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i + 1)); done; touch ${mark}`;
+    // It also ends when the test folder is gone, or after 30 s, so a test that fails leaves no job behind.
+    // It records a signal that ends it early, so the test can name that cause.
+    const job =
+      `trap 'touch ${killed}; exit 143' HUP INT TERM; touch ${started}; i=0; ` +
+      `while [ ! -e ${go} ] && [ -d ${dir} ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i + 1)); done; touch ${mark}`;
     const command = spawn('node', [MODULE, 'sh', '-c', job], { env, stdio: ['ignore', 'ignore', 'pipe'] });
     let stderr = '';
     command.stderr.on('data', (chunk) => (stderr += chunk));
@@ -378,15 +382,20 @@ describe('the heavy-lock command', { skip: spawnSync('flock', ['--version']).err
         if (Date.now() > stopBy) assert.fail('the command did not end within 10 s of SIGTERM');
         await sleep(20);
       }
+      assert.equal(existsSync(killed), false, 'the job got a signal and ended early');
       assert.equal(existsSync(mark), false, 'the job ended before the test let it');
       assert.equal(spawnSync('flock', ['--nonblock', lock, 'true']).status, 1, 'the lock was free while the job ran');
       writeFileSync(go, '');
       // A flock that waits gets the lock only after the job ended.
       assert.equal(spawnSync('flock', ['--wait', '10', lock, 'true']).status, 0);
-      assert.equal(existsSync(mark), true);
+      assert.equal(existsSync(killed), false, 'the job got a signal and ended early');
+      assert.equal(existsSync(mark), true, 'the job did not end as the test let it');
     } finally {
       writeFileSync(go, '');
       if (ended === undefined) command.kill('SIGKILL');
+      // Wait up to 2 s for the job to end. Its stderr closes when the command and the job are gone,
+      // so the job neither outlives the test folder nor keeps the test run open.
+      await Promise.race([closed, sleep(2000, undefined, { ref: false })]);
     }
   });
 
