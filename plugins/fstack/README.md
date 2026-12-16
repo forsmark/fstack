@@ -55,7 +55,53 @@ It also holds a hook that adds the handoff of the handoff skill to the session
 that `/clear` starts, so you do not ask Claude to read it. See
 [After /clear](skills/handoff/README.md#after-clear).
 
-Run the tests of both hooks with `node --test plugins/fstack/test/*.test.mjs`
+### Handoff before compaction
+
+Automatic compaction sums up a long session in place. A handoff and `/clear`
+start a fresh session from a summary that Claude wrote for that purpose, so
+the hooks of `hooks/handoff-ask.mjs` ask for one first:
+
+- **Stop**: when Claude ends a turn and the session's context holds more than
+  the threshold, the hook keeps Claude going once, with a reason that asks for
+  a handoff with the handoff skill. Claude writes it, then ends the turn by
+  telling you to type `/clear`, which only you can do. The hook asks once per
+  session, and never while a Stop hook already keeps Claude going.
+- **PreCompact**, `auto` only: while the handoff is due, the hook blocks
+  automatic compaction, and Claude Code tries again before the next request.
+  The handoff is due from the ask until a new handoff of the project folder
+  is saved. Once the context reaches the ceiling, compaction runs as the
+  fallback, and later compactions of the session run too. The fallback also
+  runs when no answer came since the last block, because the block then made
+  a request fail, as when Claude Code compacts to recover from the context
+  limit.
+
+A manual `/compact` is never blocked. A session under the threshold sees no
+change. Neither hook blocks anything when it cannot read the context size
+from the transcript, or after an error of its own.
+
+The context size is the input tokens of the last answer in the transcript,
+cache reads and writes included. The context window comes from the model of
+that answer: 1M for Opus 4.7 and later, Sonnet 5 and later, Haiku 5.5 and the
+Fable models, and 200K for older models without `[1m]`. With
+`CLAUDE_CODE_DISABLE_1M_CONTEXT=1` each model counts as 200K. For a model the
+hook does not know, the ceiling is the threshold, so compaction is never
+blocked.
+
+Change the defaults with these environment variables, in your shell or in the
+`env` of a settings file. A count takes a `k` or `M` suffix:
+
+| Variable                         | Default | Meaning                                                        |
+| -------------------------------- | ------- | -------------------------------------------------------------- |
+| `FSTACK_HANDOFF_ASK_TOKENS`      | `300k`  | The threshold of the ask. `0` turns both hooks off.            |
+| `FSTACK_HANDOFF_CEILING_PERCENT` | `80`    | The ceiling, as a percentage of the model's context window.    |
+| `FSTACK_HANDOFF_CEILING_TOKENS`  | none    | The ceiling as a count. It wins over the percentage when set.  |
+
+With the defaults, a session on a 1M model is asked at 300K. Claude Code
+compacts such a session near 400K by default, so compaction then waits for
+the handoff up to 800K. On a 200K window the session compacts before it
+reaches 300K, so set a lower threshold there, such as `120k`.
+
+Run the tests of the hooks with `node --test plugins/fstack/test/*.test.mjs`
 from the repo root.
 
 Install it alone with:
