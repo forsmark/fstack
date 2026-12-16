@@ -7,7 +7,7 @@ status: Done
 assignee:
   - '@worker-23'
 created_date: '2026-12-16T10:14:27Z'
-updated_date: '2026-12-16T10:45:09Z'
+updated_date: '2026-12-16T10:50:49Z'
 labels:
   - practice
 dependencies: []
@@ -54,6 +54,10 @@ Side effect, not fixed here: new-project commits .gitignore in its first commit,
 Second round, side effect fixed: main (1481c26) merged into task-23 without conflicts (cce3492). protected-configs.mjs:314 isGitignore and :341 skip .gitignore at any depth when the guard decides whether the merge base holds a config. Tests in protected-configs.test.mjs: 'passes a new protected file while the merge base holds only .gitignore besides the guard' (:365) fails on main's guard code (ok false) and passes with the change; 'refuses an edit of .gitignore while the merge base holds no other config, and passes it with an approval' (:376) passes. Scratch repo with the template scripts and the new-project .gitignore at the base: eslint.config.mjs added on a branch passes as a first config (exit 0), and a line added to .gitignore on a branch is refused (exit 1). The guard's header, affected-tests, new-project and update-project name .gitignore among the files that count as no config. No template line changed: protected-configs.mjs carries none, and verify.mjs is unchanged.
 
 Checks on fd959f5: node --test plugins/fstack/skills/update-project/scripts/audit.test.mjs 64 of 64 pass; node scripts/check-repo.mjs every rule passes; template tests in a scratch repo, node --test "scripts/**/*.test.mjs", 198 of 198 pass.
+
+Third round, review nits: main merged again (b011eb4, TASK-21 and TASK-22) without conflicts. (1) new-project/templates/AGENTS.md:20 names .gitignore, which Prettier reads; the audit still finds the agent rules by their phrases, and 'a repo laid out as new-project leaves it has no gaps' passes. (2) audit.mjs:766 GITIGNORES and :780: gitignore-protected also wants packages/a/.gitignore protected; audit.test.mjs:438 shows a list with only /.gitignore reports missing, and that test fails on the old check (actual 'ok'). (3) audit.test.mjs:468 commits bad.ts before .gitignore lists it, and :471 asserts it stays tracked. (4) update-project/SKILL.md:139 says a change to .gitignore. (5) plugins/fstack/README.md:44 says each .gitignore change waits for the owner in a project with the template list. update-project/SKILL.md also says a /.gitignore line protects only the root file.
+
+Checks on fe2d998: node --test plugins/fstack/skills/update-project/scripts/audit.test.mjs 64 of 64 pass; node scripts/check-repo.mjs every rule passes; template tests in a scratch repo, node --test "scripts/**/*.test.mjs", 204 of 204 pass.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
