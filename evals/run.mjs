@@ -215,8 +215,17 @@ function comparison(arms) {
   return lines;
 }
 
-/** The end of the repo line when the hidden tests ran on a branch that main lacks. */
-const unmergedNote = (u) => (u ? `. Work not merged: the hidden tests ran on branch ${u.branch}, whose ${u.commits} commit(s) main lacks` : '');
+/**
+ * The end of the repo line when a branch holds commits that main lacks: that
+ * the work is not merged and the hidden tests ran on the branch, or that they
+ * ran on the repo and the branch holds more.
+ */
+function unmergedNote(u) {
+  if (!u) return '';
+  const others = u.others ? `, and ${u.others} other branch(es) hold commits that main lacks` : '';
+  if (u.tested) return `. Work not merged: the hidden tests ran on branch ${u.branch}, whose ${u.commits} commit(s) main lacks${others}`;
+  return `. The hidden tests ran on the repo, and branch ${u.branch} holds ${u.commits} commit(s) that main lacks${others}`;
+}
 
 /**
  * The report. With one arm: one line for each rule. With two: a comparison

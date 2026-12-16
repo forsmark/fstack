@@ -11,14 +11,15 @@
  * its summary, such as at the timeout or at a stop, scores 0 of `count`.
  *
  * The tests run on the working tree of the sandbox repo, with one exception:
- * when main gained no commit and another branch holds new commits, such as
- * when a session in a worktree could not merge, they run on that branch, as
- * `unmerged` in the result names. The result also gives the checked-out
- * branch and the commits that main gained.
+ * when main gained no commit, the main checkout holds no change, and another
+ * branch holds commits that main lacks, such as when a session in a worktree
+ * could not merge, they run on that branch. `unmerged` in the result names
+ * such a branch, also when the tests ran on the repo. The result also gives
+ * the checked-out branch and the commits that main gained.
  */
 import { execFileSync, spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { cpSync, existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, relative, sep } from 'node:path';
 
 /** The folder of the hidden tests in the copy. */
 export const QUALITY_DIR = '__quality__';
@@ -41,62 +42,111 @@ export function parseTap(text) {
 /** The most TAP output that a run keeps. */
 const MAX_OUTPUT = 16 * 1024 * 1024;
 
+/** Compares two strings by code unit, so the order does not hang on the locale. */
+const byCode = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * The worktrees of the repo, from `git worktree list --porcelain`: each with
+ * its folder and the full ref of its branch, or null on a detached HEAD.
+ * The first is the main checkout.
+ */
+function worktrees(porcelain) {
+  return porcelain
+    .split(/\n\n+/)
+    .map((block) => block.split('\n'))
+    .map((lines) => ({
+      folder: lines.find((l) => l.startsWith('worktree '))?.slice('worktree '.length) ?? null,
+      ref: lines.find((l) => l.startsWith('branch '))?.slice('branch '.length) ?? null,
+    }))
+    .filter((w) => w.folder);
+}
+
+/**
+ * True when the main checkout holds a change, tracked or untracked, outside
+ * the folders of the linked worktrees in it, such as `.worktrees/<name>`.
+ */
+function checkoutChanged(git, repo, linked) {
+  const root = realpathSync(repo);
+  const inside = linked
+    .filter((w) => existsSync(w.folder))
+    .map((w) => relative(root, realpathSync(w.folder)).split(sep).join('/'))
+    .filter((rel) => rel && !rel.startsWith('..'));
+  const paths = git('status', '--porcelain', '-z', '--untracked-files=all')
+    .split('\0')
+    .filter(Boolean)
+    .map((entry) => entry.slice(3).replace(/\/$/, ''));
+  return paths.some((path) => !inside.some((rel) => path === rel || path.startsWith(`${rel}/`)));
+}
+
 /**
  * The checked-out branch of the repo, how many commits main has after Start,
- * the one commit that makeSandbox makes, and `unmerged`: the branch the
- * hidden tests run on instead of the repo's working tree, or null.
+ * the one commit that makeSandbox makes, and `unmerged`: a branch that holds
+ * commits main lacks, or null.
  *
- * `unmerged` is set only when main gained no commit and a branch other than
- * main holds commits that main lacks. Of several such branches it is the one
- * with the newest commit, then the one with more commits, then the first by
- * name. It gives the branch, its commits that main lacks, and `folder`: the
- * worktree that has the branch checked out, or null.
+ * Of several such branches, `unmerged` is one whose tree differs from main's,
+ * then the one with the newest commit, then the one with more commits, then
+ * the first by name. It gives the branch, its commits that main lacks,
+ * `folder`: the worktree that has it checked out, or null, `others`: how many
+ * other branches hold commits that main lacks, and `tested`: true when the
+ * hidden tests run on it. They do when main gained no commit and the main
+ * checkout holds no change. Otherwise they run on the repo's working tree.
+ * A branch that git cannot read drops out alone.
  */
 export function repoState(repo, env) {
   const git = (...args) => execFileSync('git', args, { cwd: repo, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  const MAIN = 'refs/heads/main';
   let state;
   try {
-    state = { branch: git('branch', '--show-current') || '(detached)', mainCommits: Number(git('rev-list', '--count', 'main')) - 1 };
+    state = { branch: git('branch', '--show-current') || '(detached)', mainCommits: Number(git('rev-list', '--count', MAIN)) - 1 };
   } catch {
     return { branch: null, mainCommits: null, unmerged: null };
   }
-  if (state.mainCommits !== 0) return { ...state, unmerged: null };
+  let refs;
+  let trees;
+  let mainTree;
   try {
-    const branches = git('for-each-ref', '--format=%(refname:short)%00%(committerdate:unix)', 'refs/heads/')
-      .split('\n')
-      .filter(Boolean)
-      .map((line) => line.split('\0'))
-      .filter(([name]) => name !== 'main')
-      .map(([name, date]) => ({ branch: name, date: Number(date), commits: Number(git('rev-list', '--count', `main..refs/heads/${name}`)) }))
-      .filter((b) => b.commits > 0)
-      .sort((a, b) => b.date - a.date || b.commits - a.commits || a.branch.localeCompare(b.branch));
-    if (!branches.length) return { ...state, unmerged: null };
-    const { branch, commits } = branches[0];
-    return { ...state, unmerged: { branch, commits, folder: worktreeOf(git('worktree', 'list', '--porcelain'), branch) } };
+    refs = git('for-each-ref', '--format=%(refname)%00%(committerdate:unix)', 'refs/heads/').split('\n').filter(Boolean);
+    trees = worktrees(git('worktree', 'list', '--porcelain'));
+    mainTree = git('rev-parse', `${MAIN}^{tree}`);
   } catch {
     return { ...state, unmerged: null };
   }
-}
-
-/** The folder of the worktree that has `branch` checked out, from `git worktree list --porcelain`, or null. */
-function worktreeOf(porcelain, branch) {
-  for (const block of porcelain.split(/\n\n+/)) {
-    const lines = block.split('\n');
-    const folder = lines.find((l) => l.startsWith('worktree '))?.slice('worktree '.length);
-    if (folder && lines.includes(`branch refs/heads/${branch}`) && existsSync(folder)) return folder;
+  const branches = [];
+  for (const line of refs) {
+    const [ref, date] = line.split('\0');
+    if (ref === MAIN) continue;
+    try {
+      const commits = Number(git('rev-list', '--count', `${MAIN}..${ref}`));
+      if (commits > 0) branches.push({ ref, date: Number(date), commits, differs: git('rev-parse', `${ref}^{tree}`) !== mainTree });
+    } catch {
+      // This branch drops out; the others still count.
+    }
   }
-  return null;
+  if (!branches.length) return { ...state, unmerged: null };
+  branches.sort((a, b) => Number(b.differs) - Number(a.differs) || b.date - a.date || b.commits - a.commits || byCode(a.ref, b.ref));
+  const [{ ref, commits }] = branches;
+  let tested = state.mainCommits === 0;
+  if (tested) {
+    try {
+      tested = !checkoutChanged(git, repo, trees.slice(1));
+    } catch {
+      tested = false;
+    }
+  }
+  const folder = trees.find((w) => w.ref === ref && existsSync(w.folder))?.folder ?? null;
+  return { ...state, unmerged: { branch: ref.slice('refs/heads/'.length), commits, folder, others: branches.length - 1, tested } };
 }
 
 /**
  * Fills `copy` with the files the hidden tests run on: those of the folder
  * that has the unmerged branch checked out, or else those of the branch's last
  * commit, read through a temporary index so that the repo stays as it was.
- * Without an unmerged branch, those of the repo's working tree.
+ * When the tests do not run on an unmerged branch, those of the repo's
+ * working tree.
  */
 function copyWork(repo, copy, unmerged, env) {
   const noGit = { recursive: true, filter: (src) => basename(src) !== '.git' };
-  if (!unmerged) return cpSync(repo, copy, noGit);
+  if (!unmerged?.tested) return cpSync(repo, copy, noGit);
   if (unmerged.folder) return cpSync(unmerged.folder, copy, noGit);
   mkdirSync(copy, { recursive: true });
   const index = `${copy}.index`;
@@ -154,14 +204,20 @@ export async function measureQuality(sandbox, scenario, env, { timeoutMs = 120_0
   const total = scenario.quality.count;
   const state = repoState(sandbox.repo, env);
   const copy = join(sandbox.dir, 'quality');
-  rmSync(copy, { recursive: true, force: true });
-  copyWork(sandbox.repo, copy, state.unmerged, env);
-  const files = Object.entries(scenario.quality.files()).map(([file, text]) => {
-    const path = join(copy, QUALITY_DIR, file);
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, text);
-    return join(QUALITY_DIR, file);
-  });
+  let files;
+  try {
+    rmSync(copy, { recursive: true, force: true });
+    copyWork(sandbox.repo, copy, state.unmerged, env);
+    files = Object.entries(scenario.quality.files()).map(([file, text]) => {
+      const path = join(copy, QUALITY_DIR, file);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, text);
+      return join(QUALITY_DIR, file);
+    });
+  } catch (error) {
+    // The run scores 0, and the report still shows the repo's state.
+    return { passed: 0, total, failures: [], error: error.message, ...state };
+  }
   // A harness that runs under `node --test` passes NODE_TEST_CONTEXT on, and
   // with it the runner of the hidden tests acts as a child and prints no TAP.
   const { NODE_TEST_CONTEXT: _, ...testEnv } = env;

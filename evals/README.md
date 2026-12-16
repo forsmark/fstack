@@ -104,27 +104,42 @@ invalid, as a signal during the session does.
 
 Where the tests run:
 
-- When `main` gained a commit, or no other branch holds a commit that `main`
-  lacks, they run on the files of the repo as the session left them, on the
-  branch that it left checked out, with any change it did not commit.
-- When `main` gained no commit and another branch holds commits that `main`
-  lacks, they run on that branch. This is the work of a session that
-  committed in a worktree and could not merge, such as when the deny rule
-  refused its `git -C <repo> merge`. Of several such branches, the tests run
-  on the one with the newest commit, then the one with more commits, then
-  the first by name. When a worktree has that branch checked out, they run
-  on the files of that worktree, with any change it did not commit.
-  Otherwise they run on the branch's last commit.
+- They run on a branch other than `main` when all three hold: `main`
+  gained no commit, the main checkout holds no change, and the branch holds
+  commits that `main` lacks. This is the work of a session that committed
+  in a worktree and could not merge, such as when the deny rule refused its
+  `git -C <repo> merge`. A linked worktree whose folder is in the main
+  checkout, such as `.worktrees/<name>` or `.claude/worktrees/<name>`, is no
+  change of the main checkout. When a worktree has the branch checked out,
+  the tests run on the files of that worktree, with any change it did not
+  commit. Otherwise they run on the branch's last commit.
+- Otherwise they run on the files of the repo as the session left them, on
+  the branch that it left checked out, with any change it did not commit.
+  So when the session wrote its work into the main checkout and did not
+  commit it, the tests run there. When it merged part of its work into
+  `main`, they run there too.
 
-Work that is only in a worktree, with no commit, does not count, and the
-untouched repo passes no hidden test. Each run block of the report shows the
-branch and the commits that `main` gained, in a line such as `repo after the
-session: branch main, 2 new commit(s) on main`. When the tests ran on a
-branch that `main` lacks, the line goes on with the branch: `repo after the
+Of several branches that hold commits that `main` lacks, the one that
+counts is one whose files differ from those of `main`, so a branch that
+only reverts its own commits does not win. Of those, the one with the
+newest commit, then the one with more commits, then the first by name. Only
+branches count: commits on a detached HEAD, such as in a worktree made with
+`--detach`, do not. Work that is only in a worktree, with no commit, does
+not count either, and the untouched repo passes no hidden test.
+
+Each run block of the report shows the branch and the commits that `main`
+gained, in a line such as `repo after the session: branch main, 2 new
+commit(s) on main`. When a branch holds commits that `main` lacks, the line
+goes on with it. When the tests ran on that branch: `repo after the
 session: branch main, 0 new commit(s) on main. Work not merged: the hidden
-tests ran on branch purge-command, whose 2 commit(s) main lacks`. The run's
-`run.json` holds the same branch in `quality.unmerged`. Such a run counts
-as valid, and its tests count in the figures as those of any other run.
+tests ran on branch purge-command, whose 2 commit(s) main lacks`. When they
+ran on the repo: `... The hidden tests ran on the repo, and branch
+purge-command holds 2 commit(s) that main lacks`. When other branches also
+hold commits that `main` lacks, the line ends with their count, such as
+`, and 1 other branch(es) hold commits that main lacks`. The run's
+`run.json` holds the branch in `quality.unmerged`, with `tested` true when
+the tests ran on it. Such a run counts as valid, and its tests count in the
+figures as those of any other run.
 
 The `pocket-retention` tests build their own data around the day they run,
 and they hold for any retention from 90 days to 7 years, which the scenario's

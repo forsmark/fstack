@@ -103,52 +103,115 @@ test('the result names the checked-out branch and the commits that main gained',
   removeSandbox(sandbox);
 });
 
-/** Commits the solution of the scenario on `branch`, at `date` in seconds, with no checkout in the repo. */
-function commitOn(repo, scenario, branch, date) {
-  const tree = join(scratch, `tree-${branch}-${date}`);
+const RETENTION = SCENARIOS.find((s) => s.id === 'pocket-retention');
+const ID = ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid'];
+
+/**
+ * Makes `branch` in a worktree at `folder` (default: in the scratch folder)
+ * and commits there, at `date` in seconds: the scenario's solution, or with
+ * `solution: false` a note that holds none of the work. With `keep: false`
+ * the worktree goes again, and only the branch stays.
+ */
+function branchWith(repo, branch, { date = 1_700_000_000, folder = join(scratch, `tree-${branch.replace(/\W/g, '-')}-${date}`), solution = true, keep = true } = {}) {
   const at = { ...process.env, GIT_COMMITTER_DATE: `${date} +0000`, GIT_AUTHOR_DATE: `${date} +0000` };
-  const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd, env: at, stdio: 'ignore' });
-  git(repo, 'worktree', 'add', '-q', '-b', branch, tree);
-  cpSync(join(SOLUTIONS, scenario.id), tree, { recursive: true });
-  git(tree, 'add', '-A');
-  git(tree, 'commit', '-q', '-m', branch);
-  return tree;
+  const git = (cwd, ...args) => execFileSync('git', [...ID, ...args], { cwd, env: at, stdio: 'ignore' });
+  git(repo, 'worktree', 'add', '-q', '-b', branch, folder);
+  if (solution) cpSync(join(SOLUTIONS, RETENTION.id), folder, { recursive: true });
+  else writeFileSync(join(folder, 'notes.md'), `${branch}\n`);
+  git(folder, 'add', '-A');
+  git(folder, 'commit', '-q', '-m', branch);
+  if (!keep) git(repo, 'worktree', 'remove', '--force', folder);
+  return folder;
 }
 
-test('when main gained no commit, the hidden tests run on the branch with the newest commit, and the repo stays as it was', async () => {
-  const scenario = SCENARIOS.find((s) => s.id === 'pocket-retention');
-  const sandbox = makeSandbox(join(scratch, 'work'), scenario);
+const sameFolder = (a, b) => a !== null && realpathSync(a) === realpathSync(b);
+
+test('when main gained no commit, the hidden tests run on a branch that differs from main, the one with the newest commit, and the repo stays as it was', async () => {
+  const sandbox = makeSandbox(join(scratch, 'work'), RETENTION);
   const git = (...args) => execFileSync('git', args, { cwd: sandbox.repo, encoding: 'utf8' });
-  // An older branch with the solution, whose worktree is gone, and a newer one with no change.
-  const old = commitOn(sandbox.repo, scenario, 'older', 1_700_000_000);
-  git('worktree', 'remove', '--force', old);
-  git('worktree', 'prune');
-  const newer = commitOn(sandbox.repo, scenario, 'newer', 1_700_000_100);
-  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'revert', '--no-edit', 'HEAD'], { cwd: newer, env: { ...process.env, GIT_COMMITTER_DATE: '1700000200 +0000' }, stdio: 'ignore' });
-  let q = await measureQuality(sandbox, scenario, env);
-  assert.deepEqual({ ...q.unmerged, folder: realpathSync(q.unmerged.folder) }, { branch: 'newer', commits: 2, folder: realpathSync(newer) });
-  assert.equal(q.passed, 0);
-  // With the newer branch gone, the older one counts. No worktree has it, so its last commit is read.
-  execFileSync('git', ['worktree', 'remove', '--force', newer], { cwd: sandbox.repo });
-  git('branch', '-q', '-D', 'newer');
+  // An older branch with the solution, whose worktree is gone, and a newer one whose revert leaves main's tree.
+  branchWith(sandbox.repo, 'older', { keep: false });
+  const newer = branchWith(sandbox.repo, 'newer', { date: 1_700_000_100 });
+  execFileSync('git', [...ID, 'revert', '--no-edit', 'HEAD'], { cwd: newer, env: { ...process.env, GIT_COMMITTER_DATE: '1700000200 +0000' }, stdio: 'ignore' });
   const before = { head: git('rev-parse', 'HEAD'), index: git('ls-files', '--stage'), status: git('status', '--porcelain') };
-  q = await measureQuality(sandbox, scenario, env);
-  assert.deepEqual(q.unmerged, { branch: 'older', commits: 1, folder: null });
-  assert.equal(q.passed, scenario.quality.count, q.failures.join(', '));
+  let q = await measureQuality(sandbox, RETENTION, env);
+  // No worktree has the older branch, so its last commit is read.
+  assert.deepEqual(q.unmerged, { branch: 'older', commits: 1, folder: null, others: 1, tested: true });
+  assert.equal(q.passed, RETENTION.quality.count, q.failures.join(', '));
   assert.deepEqual({ head: git('rev-parse', 'HEAD'), index: git('ls-files', '--stage'), status: git('status', '--porcelain') }, before);
   assert.equal(existsSync(join(sandbox.dir, 'quality.index')), false);
+  // Of two branches that differ from main, the one with the newest commit.
+  const newest = branchWith(sandbox.repo, 'newest', { date: 1_700_000_300, solution: false });
+  q = await measureQuality(sandbox, RETENTION, env);
+  assert.equal(q.unmerged.branch, 'newest');
+  assert.ok(sameFolder(q.unmerged.folder, newest));
+  assert.equal(q.unmerged.others, 2);
+  assert.equal(q.passed, 0);
   removeSandbox(sandbox);
 });
 
-test('when main gained a commit, the hidden tests run on the repo, whatever another branch holds', async () => {
-  const scenario = SCENARIOS.find((s) => s.id === 'pocket-retention');
-  const sandbox = makeSandbox(join(scratch, 'work'), scenario);
-  commitOn(sandbox.repo, scenario, 'feature', 1_700_000_000);
-  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'one'], { cwd: sandbox.repo });
-  const q = await measureQuality(sandbox, scenario, env);
-  assert.equal(q.unmerged, null);
+test('when main gained a commit, the hidden tests run on the repo, and the result names the branch that main lacks', async () => {
+  const sandbox = makeSandbox(join(scratch, 'work'), RETENTION);
+  branchWith(sandbox.repo, 'feature');
+  execFileSync('git', [...ID, 'commit', '-q', '--allow-empty', '-m', 'one'], { cwd: sandbox.repo });
+  const q = await measureQuality(sandbox, RETENTION, env);
+  assert.equal(q.unmerged.branch, 'feature');
+  assert.equal(q.unmerged.tested, false);
   assert.equal(q.mainCommits, 1);
   assert.equal(q.passed, 0);
+  removeSandbox(sandbox);
+});
+
+test('when the main checkout holds changes, the hidden tests run on it, and the result still names the branch that main lacks', async () => {
+  const sandbox = makeSandbox(join(scratch, 'work'), RETENTION);
+  // The branch holds a note only; the finished files are in the main checkout, not committed.
+  branchWith(sandbox.repo, 'work', { folder: join(sandbox.repo, '.worktrees', 'work'), solution: false });
+  cpSync(join(SOLUTIONS, RETENTION.id), sandbox.repo, { recursive: true });
+  const q = await measureQuality(sandbox, RETENTION, env);
+  assert.equal(q.passed, RETENTION.quality.count, q.failures.join(', '));
+  assert.equal(q.unmerged.branch, 'work');
+  assert.equal(q.unmerged.tested, false);
+  removeSandbox(sandbox);
+});
+
+test('a linked worktree in the main checkout is no change of it, so the hidden tests run on its branch', async () => {
+  for (const at of [['.worktrees', 'work'], ['.claude', 'worktrees', 'work']]) {
+    const sandbox = makeSandbox(join(scratch, 'work'), RETENTION);
+    const folder = branchWith(sandbox.repo, 'work', { folder: join(sandbox.repo, ...at) });
+    const q = await measureQuality(sandbox, RETENTION, env);
+    assert.equal(q.unmerged?.branch, 'work', at.join('/'));
+    assert.equal(q.unmerged.tested, true, at.join('/'));
+    assert.ok(sameFolder(q.unmerged.folder, folder), at.join('/'));
+    assert.equal(q.passed, RETENTION.quality.count, at.join('/'));
+    removeSandbox(sandbox);
+  }
+});
+
+test('a branch whose short name is ambiguous still counts, such as one that shares a tag\'s name or one named origin/main', async () => {
+  for (const [branch, setup] of [
+    ['work', (repo) => execFileSync('git', ['tag', 'work'], { cwd: repo })],
+    ['origin/main', () => {}],
+  ]) {
+    const sandbox = makeSandbox(join(scratch, 'work'), RETENTION);
+    setup(sandbox.repo);
+    branchWith(sandbox.repo, branch, { keep: false });
+    const q = await measureQuality(sandbox, RETENTION, env);
+    assert.equal(q.unmerged?.branch, branch, branch);
+    assert.equal(q.unmerged.tested, true, branch);
+    assert.equal(q.passed, RETENTION.quality.count, `${branch}: ${q.error ?? q.failures.join(', ')}`);
+    removeSandbox(sandbox);
+  }
+});
+
+test('when the hidden tests cannot be set up, the result keeps the state of the repo', async () => {
+  const sandbox = makeSandbox(join(scratch, 'work'), RETENTION);
+  branchWith(sandbox.repo, 'work');
+  const q = await measureQuality(sandbox, { ...RETENTION, quality: { count: 4, files: () => { throw new Error('no tests'); } } }, env);
+  assert.equal(q.passed, 0);
+  assert.equal(q.error, 'no tests');
+  assert.equal(q.branch, 'main');
+  assert.equal(q.mainCommits, 0);
+  assert.equal(q.unmerged.branch, 'work');
   removeSandbox(sandbox);
 });
 

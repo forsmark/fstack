@@ -96,6 +96,13 @@ test('a session that merges its work into main gets the hidden tests run on main
   assert.equal(JSON.parse(readFileSync(join(r.out, 'pocket-retention-1', 'run.json'), 'utf8')).quality.unmerged, null);
 });
 
+test('the repo line names a branch that main lacks, whether the hidden tests ran on it or on the repo', () => {
+  const graded = (unmerged, mainCommits) => [{ name: 'a-1', scenario: 'a', arm: 'installed', cost: 1, turns: 3, quality: { passed: 1, total: 4, failures: [], error: null, branch: 'main', mainCommits, unmerged }, grade: { invalid: null, checks: {} } }];
+  assert.match(report(graded({ branch: 'work', commits: 2, folder: null, others: 1, tested: true }, 0)), /repo after the session: branch main, 0 new commit\(s\) on main\. Work not merged: the hidden tests ran on branch work, whose 2 commit\(s\) main lacks, and 1 other branch\(es\) hold commits that main lacks$/m);
+  assert.match(report(graded({ branch: 'more', commits: 1, folder: null, others: 0, tested: false }, 3)), /repo after the session: branch main, 3 new commit\(s\) on main\. The hidden tests ran on the repo, and branch more holds 1 commit\(s\) that main lacks$/m);
+  assert.match(report(graded(null, 3)), /repo after the session: branch main, 3 new commit\(s\) on main$/m);
+});
+
 test('--grade grades the traces of an earlier run again, and starts nothing', () => {
   const first = run(['--scenario', 'verifier-feature'], { FAKE_CLAUDE_TRACE: fixture('verifier-skipped') });
   assert.equal(first.status, 0, first.stderr);
