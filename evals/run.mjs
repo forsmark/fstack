@@ -18,7 +18,10 @@
  *                     and without the rule's paragraphs of CLAUDE.md. Rules:
  *                     pocket, verifier (also review), effort
  *   --out <dir>       where the traces and the summary go (default: a new temp folder)
- *   --work <dir>      where the sandboxes go (default: the system temp folder)
+ *   --work <dir>      where the sandboxes go (default: the system temp folder).
+ *                     With --without, a folder under /tmp/claude-<uid>/ is
+ *                     refused, and a default temp folder there moves to the
+ *                     folder that holds /tmp/claude-<uid>/
  *   --budget <usd>    the cap of one session, passed as --max-budget-usd (default 10)
  *   --timeout <min>   minutes before a session stops (default 30)
  *   --claude <path>   the claude command (default: claude)

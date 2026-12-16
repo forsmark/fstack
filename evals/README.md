@@ -219,9 +219,8 @@ its arm.
 The report of a control run starts with a table that has one row for each
 scenario and arm: the valid runs, the mean cost of a valid run, and the
 hidden tests passed. A table of the rules follows, with the followed count of
-each arm side by side. The last lines give, for each scenario, the
-difference of the first arm against the second in cost and in hidden tests
-passed.
+each arm side by side. Then one line for each scenario gives the difference
+of the first arm against the second in cost and in hidden tests passed.
 
 Cost and hidden tests stay per scenario. The scenarios differ in both, and
 an invalid run counts in neither. So a figure summed over the scenarios
@@ -246,7 +245,8 @@ next.
 ## The sandbox
 
 Each run gets a folder under the work folder, by default the system temp
-folder:
+folder. A control run moves that default out of `/tmp/claude-<uid>/`, as
+[Control arms](#control-arms) says. The folder holds:
 
 - `repo/`: the scenario's files, committed on `main`, pushed to the origin,
 - `origin.git/`: a local bare repo, the only remote,
