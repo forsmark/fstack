@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@worker-21'
 created_date: '2026-12-16T10:14:27Z'
-updated_date: '2026-12-16T10:30:36Z'
+updated_date: '2026-12-16T10:39:23Z'
 labels:
   - practice
 dependencies: []
@@ -44,6 +44,8 @@ Owner decision on 2026-12-16 (pocket Q48): file the findings of the code review 
 AC1 evidence: plugins/fstack/skills/affected-tests/templates/heavy-lock.test.mjs:362-372 waits for the job's start file with a 10 s deadline and fails at once when the command ended first. A scratch copy of heavy-lock.mjs that calls process.exit(3) before it takes the lock: node --test --test-name-pattern='holds the lock until the job ends' fails in 0.13 s with 'the command ended with status 3 before the job started. Its stderr: heavy-lock: broken on purpose for TASK-21'. The test before this change, on the same broken copy, ran until timeout 20 killed it (exit 124, 20.0 s).
 
 AC2 evidence: plugins/fstack/skills/affected-tests/templates/heavy-lock.test.mjs:356-357 and :381-385: the job ends only when the test writes the go file, after it asserted the marker absent and the lock held, so no timing decides the result. With 16 'node -e for(;;){}' processes, one per core of 16, started by pid and killed by pid after: 20 of 20 runs of the test passed in a row (each 133-228 ms; loadavg 5.35 at the end, it lags). Checks: template tests in a scratch repo 186/186 pass; node scripts/check-repo.mjs: every rule passes; audit.test.mjs 62/62.
+
+Fix round after the verifier (72b945f): a failed run could leave the job running to its 30 s cap, because the after hook deleted the test folder with the go file before the job saw it; the job's stderr pipe then kept node --test open for 31.8 s. Now the job loop also ends when the folder is gone (plugins/fstack/skills/affected-tests/templates/heavy-lock.test.mjs:360), and the finally waits up to 2 s for the job's stderr to close (plugins/fstack/skills/affected-tests/templates/heavy-lock.test.mjs:394-398). Evidence: scratch heavy-lock.mjs with fd removed from the shell's stdio (only node holds the lock): the test fails with 'the lock was free while the job ran', the whole node --test run takes 0.16 s, and ps shows 0 job processes after it. The job records HUP, INT or TERM in job-killed (plugins/fstack/skills/affected-tests/templates/heavy-lock.test.mjs:359), asserted absent at plugins/fstack/skills/affected-tests/templates/heavy-lock.test.mjs:385 and plugins/fstack/skills/affected-tests/templates/heavy-lock.test.mjs:391 with 'the job got a signal and ended early'. Evidence: scratch HOLD that sends SIGTERM to the job once the command is gone: the test fails at plugins/fstack/skills/affected-tests/templates/heavy-lock.test.mjs:391 with 'the job got a signal and ended early' in 0.17 s, 0 job processes left; the previous test said 'the lock was free while the job ran'. Unbroken: 30 runs in a row leave no job process. Rechecked: 20 of 20 runs pass with 16 CPU-bound node processes, killed by pid after; template tests 186/186; check-repo passes.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
