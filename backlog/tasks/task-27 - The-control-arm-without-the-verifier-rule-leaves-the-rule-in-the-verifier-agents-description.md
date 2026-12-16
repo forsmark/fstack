@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@worker-27'
 created_date: '2026-12-16T13:01:44Z'
-updated_date: '2026-12-16T13:21:51Z'
+updated_date: '2026-12-16T13:25:23Z'
 labels:
   - global-claude-md
 dependencies: []
@@ -29,6 +29,17 @@ The likely way: each session loads the fstack plugin from a copy made for its ar
 - [ ] #4 --dry-run shows each arm's cuts of the plugin text.
 - [ ] #5 Tests with the fake claude cover the arguments, the copy and the cuts, and evals/README.md describes them.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Find the source of the installed fstack plugin: a plugin of a local marketplace loads in place from the marketplace folder (docs: plugins/loading, In-place and copied plugins), others from installPath. Probe: a session today loads /home/forsmark/dev/fstack/plugins/fstack (0.14.0), not the cache 0.10.0 that installed_plugins.json names.
+2. CUTS gets a plugin part per rule: per file, paragraphs and sentences to cut, with a stop when one does not match once. Verifier arm: the verifier agent's 'Use after a unit of work and before you report it done.', orchestrate step 7's verifier, re-check and code-review bullets, and step 6's pointer to the re-check limit.
+3. makeSandbox copies the plugin into <sandbox>/plugin/fstack and writes the cut files; claudeArgs adds --plugin-dir, and the deny rules cover the copy.
+4. The /context check adds --debug-file and stops unless the debug log says the copy overrides the installed fstack, no managed lock ignored it, and the Custom Agents table lists the copy's agents.
+5. Dry run prints each arm's plugin copy and cuts. Residue: report a new plugins/data/fstack-inline.
+6. Fake claude, tests, README.
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
