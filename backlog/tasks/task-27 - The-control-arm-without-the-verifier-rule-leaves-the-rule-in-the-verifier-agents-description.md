@@ -7,7 +7,7 @@ status: Done
 assignee:
   - '@worker-27'
 created_date: '2026-12-16T13:01:44Z'
-updated_date: '2026-12-16T13:39:47Z'
+updated_date: '2026-12-16T13:40:30Z'
 labels:
   - global-claude-md
 dependencies: []
@@ -57,6 +57,16 @@ AC4: node evals/run.mjs --dry-run --without verifier prints '== Arm <arm>: the s
 AC5: the fake claude reports the --plugin-dir agents in /context, writes the debug lines, and logs the copy's texts (evals/fixtures/fake-claude.mjs). Tests cover the arguments (evals/lib/sandbox.test.mjs:251), the copy (evals/lib/sandbox.test.mjs:231, evals/run.test.mjs:253), the cuts (evals/lib/arms.test.mjs:153-197), the source (evals/lib/arms.test.mjs:218) and the residue (evals/run.test.mjs:389). evals/README.md:225 'The plugin copy' describes them, with the source choice, the check (evals/README.md:290) and the data folder in 'What a run leaves behind' (evals/README.md:431).
 
 Checks on the clean tree at bce3e84: node --test "evals/**/*.test.mjs": 112 pass, 0 fail (99 on main). node evals/run.mjs --dry-run --without verifier: exit 0.
+
+Fix round (verifier and code review at high):
+1. The task notes held the home path at lines 36, 49, 55, 67; now written as ~ (7b4a003). node scripts/check-repo.mjs: every rule passes, exit 0.
+2. evals/lib/arms.test.mjs:195 checks a line cut that matches 0 lines (a reworded '- Fix what fails, then give the verifier one re-check' bullet). Under the break found !== 1 -> found > 1 at evals/lib/arms.mjs:142, arms.test.mjs went red: pass 18, fail 1, on the holds-0-lines assertion; with the code restored it is green.
+3. A live control run copies the installed plugin once at the start (startCopy, evals/lib/sandbox.mjs:104; evals/run.mjs:550), makes the arms' cuts from that copy, and builds every sandbox from it. The copy is removed on exit. Test evals/run.test.mjs:409: the fake claude appends to the source's agents/worker.md at each call. Before the fix it went red (later calls saw 'changed at call ...'); after it, all 8 calls see the start text and the work folder is empty.
+4. evals/README.md:236 no longer says the pocket arm needs no cut; Limits (evals/README.md:501) names the arms that still carry their rule through another plugin: pocket through plugins/pocket/hooks/register.tsx, verifier through the backlog practice and the spec-checks apply reference, effort through fstack itself.
+5. installedPlugin takes only a user-scope install (evals/lib/arms.mjs:200) and puts metadata.pluginRoot in front of a bare source name (:210). Tests evals/lib/arms.test.mjs:272, :276.
+6. tableRows (evals/lib/arms.mjs:293) matches '### <heading>' as a whole line and takes the rows after the separator row. Test evals/lib/arms.test.mjs:290.
+7. evals/README.md:473 records the control run of 2026-12-16 (--without verifier --runs 2, 8 sessions, $10.15) and names TASK-26 and TASK-27 as its results.
+Checks on the clean tree at 67164dc: node --test "evals/**/*.test.mjs": 116 pass, 0 fail. node scripts/check-repo.mjs: exit 0. No real claude call in this round.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
