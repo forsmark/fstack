@@ -1,10 +1,11 @@
 ---
 id: TASK-18
 title: The rule evals have no control arm
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-12-07T12:05:32Z'
-updated_date: '2026-12-12T17:30:42Z'
+updated_date: '2026-12-16T09:46:57Z'
 labels:
   - global-claude-md
 dependencies: []
