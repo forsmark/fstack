@@ -3,9 +3,11 @@ id: TASK-23
 title: >-
   The default list of protected configs leaves out .gitignore, which Prettier
   reads
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@worker-23'
 created_date: '2026-12-16T10:14:27Z'
+updated_date: '2026-12-16T10:27:26Z'
 labels:
   - practice
 dependencies: []
