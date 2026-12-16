@@ -28,10 +28,12 @@
  * The check refuses every edit, delete, rename or mode change of a protected
  * file that exists at the merge base, a tightening too. A new protected file
  * passes only while the merge base holds no protected file other than the
- * guard's own files, the vendored spec-checks CLI and openspec/checks.json:
- * those are the repo's first configs. Later, a new config waits too, because a
- * nearer config replaces or extends the one above it. A new file of the
- * vendored CLI never passes as a first config.
+ * guard's own files, the vendored spec-checks CLI, openspec/checks.json and
+ * .gitignore, which a repo holds from its first commit: those are the repo's
+ * first configs. An edit of .gitignore still waits, because it exists at the
+ * merge base. Later, a new config waits too, because a nearer config replaces
+ * or extends the one above it. A new file of the vendored CLI never passes as
+ * a first config.
  *
  * The owner approves a change with a line in config-approvals.txt that the
  * branch adds:
@@ -305,6 +307,13 @@ const VENDORED_SPEC_CHECKS = 'tools/spec-checks/';
 const SPEC_CHECKS_CONFIG = 'openspec/checks.json';
 
 /**
+ * Whether a path is a .gitignore, at any depth. The list protects it, because
+ * Prettier skips each file that it lists. But a repo holds one from its first
+ * commit, so it counts as no config, and the first configs still pass.
+ */
+const isGitignore = (path) => path === '.gitignore' || path.endsWith('/.gitignore');
+
+/**
  * Checks the changes since `mergeBase` against the list and the approvals.
  * The branch is the working tree of `root`, or `commit` when given. Returns
  * `{ adopting, ok, changes }`. `adopting` is true when the merge base has no
@@ -320,12 +329,16 @@ export function checkProtectedConfigs({ root, mergeBase, paths = guardPaths(root
   const branch = branchReader(root, commit);
 
   // Whether the merge base holds a config of the repo, apart from the guard's own files,
-  // the vendored spec-checks CLI and the config of the spec checks.
+  // the vendored spec-checks CLI, the config of the spec checks and .gitignore.
   const atBase = git(root, ['ls-tree', '-r', '-z', '--name-only', mergeBase])
     .split('\0')
     .filter(
       (path) =>
-        path && !paths.guard.includes(path) && !path.startsWith(VENDORED_SPEC_CHECKS) && path !== SPEC_CHECKS_CONFIG,
+        path &&
+        !paths.guard.includes(path) &&
+        !path.startsWith(VENDORED_SPEC_CHECKS) &&
+        path !== SPEC_CHECKS_CONFIG &&
+        !isGitignore(path),
     );
   const hasConfig = atBase.some((path) => {
     const protection = protectionOf(list, path);

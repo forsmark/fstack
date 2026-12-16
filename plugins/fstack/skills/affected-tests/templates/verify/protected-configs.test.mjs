@@ -362,6 +362,28 @@ describe('checkProtectedConfigs', () => {
     }
   });
 
+  it('passes a new protected file while the merge base holds only .gitignore besides the guard', () => {
+    // A new project holds .gitignore from its first commit, and the list protects it.
+    const r = repo({ '.gitignore': 'node_modules/\n', 'packages/a/.gitignore': 'dist/\n' }, { list: `${LIST}.gitignore\n` });
+    r.write('eslint.config.mjs', CONFIGS['eslint.config.mjs']);
+    r.write('tsconfig.json', CONFIGS['tsconfig.json']);
+    r.commit();
+    const result = r.check();
+    assert.equal(result.ok, true);
+    assert.deepEqual(verdicts(result).sort(), ['eslint.config.mjs new first', 'tsconfig.json new first']);
+  });
+
+  it('refuses an edit of .gitignore while the merge base holds no other config, and passes it with an approval', () => {
+    const r = repo({ '.gitignore': 'node_modules/\n' }, { list: `${LIST}.gitignore\n` });
+    // A line in .gitignore makes Prettier skip a file, so the format check passes it unseen.
+    r.write('.gitignore', 'node_modules/\nsrc/bad.ts\n');
+    r.commit();
+    assert.deepEqual(verdicts(r.check()), ['.gitignore changed refused']);
+    r.approve('.gitignore');
+    r.commit('Approve');
+    assert.deepEqual(verdicts(r.check()), ['.gitignore changed approved']);
+  });
+
   it('refuses a new protected file once the merge base holds one', () => {
     const r = repo(CONFIGS);
     r.write('packages/a/tsconfig.json', '{ "extends": "../../tsconfig.json", "compilerOptions": { "strict": false } }\n');
