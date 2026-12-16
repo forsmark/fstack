@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { armText, contextProblem, customAgents, CUTS, installedPaths, installedPlugin, makeArms, memoryFiles, pluginAgents, pluginFiles, pluginProblem, scenariosFor } from './arms.mjs';
+import { armText, contextProblem, customAgents, CUTS, tableRows, installedPaths, installedPlugin, makeArms, memoryFiles, pluginAgents, pluginFiles, pluginProblem, scenariosFor } from './arms.mjs';
 import { RULES } from './grade.mjs';
 import { SCENARIOS } from '../scenarios/index.mjs';
 
@@ -190,6 +190,9 @@ test('a plugin cut whose line or sentence is missing or found twice, or whose fi
   const text = readFileSync(orchestrate, 'utf8');
   writeFileSync(orchestrate, `${text}\n- Fix what fails, then give the verifier one re-check, again.\n`);
   assert.throws(() => pluginFiles(copy, 'verifier'), /fstack skills\/orchestrate\/SKILL\.md holds 2 lines that start with "- Fix what fails, then give the verifier one re-check", not 1/);
+  // A bullet that was reworded, so its line cut matches none.
+  writeFileSync(orchestrate, text.replace('- Fix what fails, then give the verifier one re-check', '- Fix what fails, then hand the verifier one re-check'));
+  assert.throws(() => pluginFiles(copy, 'verifier'), /fstack skills\/orchestrate\/SKILL\.md holds 0 lines that start with "- Fix what fails, then give the verifier one re-check", not 1/);
   rmSync(orchestrate);
   assert.throws(() => pluginFiles(copy, 'verifier'), /the fstack plugin in .+ holds no skills\/orchestrate\/SKILL\.md\. Update CUTS/);
 });
@@ -205,12 +208,12 @@ test('makeArms gives each arm of a comparison a copy of the plugin, cut only in 
 });
 
 /** A config root whose plugin records name the fstack plugin of `market`. */
-function pluginRoot(name, { market = REPO, source = 'directory', installPath = join(scratch, 'cache', 'fstack'), enabled = true } = {}) {
+function pluginRoot(name, { market = REPO, source = 'directory', installPath = join(scratch, 'cache', 'fstack'), enabled = true, scope = 'user' } = {}) {
   const root = join(scratch, name);
   rmSync(root, { recursive: true, force: true });
   mkdirSync(join(root, 'plugins'), { recursive: true });
   writeFileSync(join(root, 'plugins', 'known_marketplaces.json'), JSON.stringify({ fstack: { source: { source, ...(source === 'github' ? { repo: 'o/r' } : { path: market }) }, installLocation: market } }));
-  writeFileSync(join(root, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'fstack@fstack': [{ scope: 'user', installPath, version: '0.1.0' }] } }));
+  writeFileSync(join(root, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'fstack@fstack': [{ scope, installPath, version: '0.1.0', ...(scope === 'user' ? {} : { projectPath: '/p' }) }] } }));
   writeFileSync(join(root, 'settings.json'), JSON.stringify({ enabledPlugins: { 'fstack@fstack': enabled } }));
   return root;
 }
@@ -264,4 +267,46 @@ test('pluginProblem passes only when the debug log shows that the copy replaced 
   assert.match(pluginProblem(AGENTS, `${REPLACED}[DEBUG] --plugin-dir copy of "fstack" ignored: plugin is locked by managed settings\n`, agents), /managed settings lock the fstack plugin/);
   assert.match(pluginProblem(AGENTS.replace('| fstack:worker | Plugin | 115 |\n', ''), REPLACED, agents), /the \/context agents of fstack are fstack:reader, fstack:researcher, fstack:verifier, not the copy's .+fstack:worker/);
   assert.match(pluginProblem('no table', REPLACED, agents), /no Custom Agents table/);
+});
+
+test('installedPlugin takes only a user-scope install, which a --setting-sources user session loads', () => {
+  assert.throws(() => installedPlugin(pluginRoot('project-scope', { scope: 'project' })), /needs a user-scope install of fstack@fstack, and installed_plugins\.json holds none/);
+});
+
+test('installedPlugin resolves a bare source name under metadata.pluginRoot, and a ./ source from the marketplace root', () => {
+  const market = join(scratch, 'market-root');
+  rmSync(market, { recursive: true, force: true });
+  mkdirSync(join(market, '.claude-plugin'), { recursive: true });
+  cpSync(PLUGIN, join(market, 'stack', 'fstack'), { recursive: true });
+  const catalog = (source) => writeFileSync(join(market, '.claude-plugin', 'marketplace.json'), JSON.stringify({ name: 'fstack', metadata: { pluginRoot: './stack' }, plugins: [{ name: 'fstack', source }] }));
+  catalog('fstack');
+  assert.equal(installedPlugin(pluginRoot('bare', { market })).dir, join(market, 'stack', 'fstack'));
+  // pluginRoot has no effect on a source that starts with ./
+  cpSync(PLUGIN, join(market, 'fstack'), { recursive: true });
+  catalog('./fstack');
+  assert.equal(installedPlugin(pluginRoot('dotted', { market })).dir, join(market, 'fstack'));
+});
+
+test('tableRows matches the heading as a whole line, and starts the rows after the separator row', () => {
+  const text = `### Custom Agents (deferred)
+
+| Agent Type | Source | Tokens |
+|---|---|---|
+| other:agent | Plugin | 9 |
+
+### Custom Agents
+
+Some words before the table.
+
+| Agent Type | Source | Tokens |
+| :--- | :---: | ---: |
+| fstack:worker | Plugin | 115 |
+
+### Memory Files
+`;
+  assert.deepEqual(tableRows(text, 'Custom Agents'), [['fstack:worker', 'Plugin', '115']]);
+  assert.deepEqual(customAgents(text), ['fstack:worker']);
+  assert.equal(tableRows('### Custom Agents (deferred)\n', 'Custom Agents'), null);
+  // A table with no separator row has no body row.
+  assert.deepEqual(tableRows('### Custom Agents\n\n| fstack:worker | Plugin | 115 |\n', 'Custom Agents'), []);
 });

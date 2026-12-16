@@ -39,7 +39,7 @@ import { pathToFileURL } from 'node:url';
 import { grade, RULES, summarize } from './lib/grade.mjs';
 import { contextProblem, CUTS, installedPaths, installedPlugin, makeArms, pluginAgents, pluginProblem, scenariosFor } from './lib/arms.mjs';
 import { measureQuality } from './lib/quality.mjs';
-import { claudeArgs, cleanSession, configRoot, makeSandbox, ownerAllowRules, pluginDataDir, removeSandbox, residue, sessionEnv, stateFile } from './lib/sandbox.mjs';
+import { claudeArgs, cleanSession, configRoot, makeSandbox, ownerAllowRules, pluginDataDir, removeSandbox, residue, sessionEnv, startCopy, stateFile } from './lib/sandbox.mjs';
 import { GRACE_MS, startSession } from './lib/session.mjs';
 import { cost, parseTrace, turns } from './lib/trace.mjs';
 import { SCENARIOS } from './scenarios/index.mjs';
@@ -528,10 +528,12 @@ async function main() {
   const installedText = existsSync(installed[0]) ? readFileSync(installed[0], 'utf8') : null;
   let scenarios;
   let arms;
+  let plugin = null;
   try {
     scenarios = runScenarios(values.scenario, values.without);
     if (values.without && installedText === null) throw new Error(`--without needs the installed CLAUDE.md, and ${installed[0]} does not exist`);
-    arms = makeArms(values.without, installedText, values.without ? installedPlugin(root) : null);
+    plugin = values.without ? installedPlugin(root) : null;
+    arms = makeArms(values.without, installedText, plugin);
     if (arms.some((a) => a.text != null)) values.work = armWork(values.work);
   } catch (error) {
     console.error(error.message);
@@ -541,6 +543,21 @@ async function main() {
   if (values['dry-run']) {
     console.log(dryRun(scenarios, { claude: values.claude, budget, runs, ownerAllow: ownerAllowRules(root), configDir: process.env.CLAUDE_CONFIG_DIR, arms, installed, installedText }));
     return;
+  }
+  if (plugin) {
+    // One copy of the installed plugin at the start: the arms cut it, and
+    // every sandbox copies it, so each run loads the same plugin.
+    const copy = startCopy(resolve(values.work ?? tmpdir()), plugin.dir, 'fstack');
+    // On any exit, also after a signal or an error. rmSync is synchronous, as an exit handler must be.
+    process.on('exit', () => removeSandbox(copy));
+    try {
+      arms = makeArms(values.without, installedText, { ...plugin, dir: copy.plugin });
+    } catch (error) {
+      console.error(error.message);
+      process.exitCode = 2;
+      return;
+    }
+    console.log(`Plugin: copied ${plugin.dir} to ${copy.plugin} for this run.`);
   }
   // A path is resolved here, because each session starts in its sandbox.
   const claude = values.claude.includes('/') ? resolve(values.claude) : values.claude;

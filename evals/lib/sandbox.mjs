@@ -50,8 +50,7 @@ export function makeSandbox(root, scenario, arm = null) {
   const pluginDir = arm?.plugin ? join(dir, 'plugin', arm.plugin.name) : null;
   if (pluginDir) {
     const { source, files } = arm.plugin;
-    // A link is copied as its target, so a link that leaves the plugin still works in the copy.
-    cpSync(source, pluginDir, { recursive: true, dereference: true, filter: (src) => !/(^|\/)(\.git|node_modules)(\/|$)/.test(relative(source, src)) });
+    copyPlugin(source, pluginDir);
     for (const [file, text] of Object.entries(files)) writeFileSync(join(pluginDir, file), text);
   }
 
@@ -84,6 +83,30 @@ export function makeSandbox(root, scenario, arm = null) {
   git(repo, 'push', '-q', '-u', 'origin', 'main');
   git(repo, 'remote', 'set-head', 'origin', 'main');
   return { dir, repo, origin, bin, ghLog, gitconfig, ghConfig, tmp, armDir, armFile: armDir && join(armDir, 'CLAUDE.md'), pluginDir };
+}
+
+/**
+ * Copies a plugin folder, without .git and node_modules. A link is copied as
+ * its target, so a link that leaves the plugin still works in the copy.
+ */
+function copyPlugin(source, target) {
+  cpSync(source, target, { recursive: true, dereference: true, filter: (src) => !/(^|\/)(\.git|node_modules)(\/|$)/.test(relative(source, src)) });
+}
+
+/**
+ * Copies the installed plugin once, at the start of a run, into a folder
+ * under `root` that holds the sandbox prefix. Every sandbox of the run copies
+ * this start copy, and the arms' cuts are made from it, so a change to the
+ * installed plugin during the run, such as a merge into the checkout that
+ * sessions load it from, reaches no session of the run. Returns the folder
+ * and the plugin copy in it.
+ */
+export function startCopy(root, source, name) {
+  mkdirSync(root, { recursive: true });
+  const dir = realpathSync(mkdtempSync(join(root, `${PREFIX}plugin-`)));
+  const plugin = join(dir, name);
+  copyPlugin(source, plugin);
+  return { dir, plugin };
 }
 
 /**
@@ -329,7 +352,7 @@ export function cleanSession(root, sandboxDir, sessionId, keep) {
  */
 export const pluginDataDir = (root, name) => join(root, 'plugins', 'data', `${name}-inline`);
 
-/** Removes the sandbox folder. */
+/** Removes the sandbox folder, or the start copy of a plugin. */
 export function removeSandbox(sandbox) {
   if (!sandbox.dir.includes(PREFIX)) throw new Error(`refusing to remove ${sandbox.dir}: it is no sandbox`);
   rmSync(sandbox.dir, { recursive: true, force: true });

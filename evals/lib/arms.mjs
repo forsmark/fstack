@@ -196,15 +196,24 @@ export function installedPlugin(root, name = PLUGIN) {
   if (ids.length !== 1) throw new Error(`--without needs one installed ${name} plugin that ${join(root, 'settings.json')} enables, and it enables ${ids.length}: ${ids.join(', ') || 'none'}`);
   const [id] = ids;
   const market = id.slice(name.length + 1);
-  const records = Array.isArray(installs[id]) ? installs[id] : [];
-  const record = records.find((r) => r.scope === 'user') ?? records[0];
+  // A session with --setting-sources user loads only a user-scope install.
+  const record = (Array.isArray(installs[id]) ? installs[id] : []).find((r) => r.scope === 'user');
+  if (!record) throw new Error(`--without needs a user-scope install of ${id}, and installed_plugins.json holds none`);
   const known = readJson(join(root, 'plugins', 'known_marketplaces.json'))?.[market];
   let found = null;
   if (known?.source?.source === 'directory' && known.installLocation) {
-    const entry = readJson(join(known.installLocation, '.claude-plugin', 'marketplace.json'))?.plugins?.find((p) => p.name === name);
-    if (typeof entry?.source === 'string') found = { id, dir: resolve(known.installLocation, entry.source), how: `in place, from the local marketplace ${known.installLocation}` };
+    const catalog = readJson(join(known.installLocation, '.claude-plugin', 'marketplace.json'));
+    const entry = catalog?.plugins?.find((p) => p.name === name);
+    if (typeof entry?.source === 'string') {
+      // A bare name, with no / and not ".", resolves under metadata.pluginRoot
+      // (code.claude.com/docs/en/plugins/marketplace-reference, "Bare names under pluginRoot").
+      const base = catalog?.metadata?.pluginRoot;
+      const bare = entry.source !== '.' && !entry.source.includes('/');
+      const dir = bare && typeof base === 'string' ? resolve(known.installLocation, base, entry.source) : resolve(known.installLocation, entry.source);
+      found = { id, dir, how: `in place, from the local marketplace ${known.installLocation}` };
+    }
   }
-  if (!found && record?.installPath) found = { id, dir: record.installPath, how: 'from the copy that installed_plugins.json names' };
+  if (!found && record.installPath) found = { id, dir: record.installPath, how: 'from the copy that installed_plugins.json names' };
   if (!found || !existsSync(found.dir)) throw new Error(`--without needs the folder of the installed ${name} plugin, and ${found?.dir ?? `no record of ${id}`} does not exist`);
   const manifest = readJson(join(found.dir, '.claude-plugin', 'plugin.json'))?.name;
   if (manifest !== name) throw new Error(`the manifest in ${found.dir} names the plugin ${manifest}, not ${name}, so a copy would not replace it`);
@@ -276,19 +285,29 @@ export function contextProblem(result, armFile, installed, home) {
   return null;
 }
 
-/** The rows of a table of a `/context` result, by its heading, as arrays of cells, or null when it has none. */
-function tableRows(markdown, heading) {
-  const text = String(markdown ?? '');
-  const start = text.indexOf(`### ${heading}`);
+/**
+ * The body rows of a table of a `/context` result, as arrays of cells, or
+ * null when no line is the heading `### <heading>` as a whole. The rows are
+ * those after the separator row, such as |---|---|, up to the next heading.
+ */
+export function tableRows(markdown, heading) {
+  const lines = String(markdown ?? '').split('\n');
+  const start = lines.findIndex((l) => l.trim() === `### ${heading}`);
   if (start < 0) return null;
-  const end = text.indexOf('\n### ', start + 1);
   const rows = [];
-  for (const line of text.slice(start, end < 0 ? undefined : end).split('\n')) {
-    const cells = line.split('|').map((c) => c.trim());
-    if (cells.length < 4 || !cells[1] || /^:?-+:?$/.test(cells[1])) continue;
-    rows.push(cells.slice(1, -1));
+  let body = false;
+  for (const line of lines.slice(start + 1)) {
+    if (line.startsWith('#')) break;
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('|')) continue;
+    const cells = trimmed.replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+    if (!body) {
+      body = cells.every((c) => /^:?-+:?$/.test(c));
+      continue;
+    }
+    rows.push(cells);
   }
-  return rows.slice(1);
+  return rows;
 }
 
 /** The agent types in the Custom Agents table of a `/context` result, or null when it has none. */

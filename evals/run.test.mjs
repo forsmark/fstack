@@ -396,3 +396,26 @@ test('the report names the data folder of the session-only plugin when the run m
   assert.equal(left.length, 1);
   assert.match(r.stdout, /pocket-retention-full-1 \[arm full\]: valid.*(\n  .*)*\n  left behind: .+fstack-inline/);
 });
+
+/** A local marketplace in the scratch folder that holds a copy of this repo's fstack plugin. */
+function copyMarket(name) {
+  const market = join(scratch, name);
+  mkdirSync(join(market, '.claude-plugin'), { recursive: true });
+  writeFileSync(join(market, '.claude-plugin', 'marketplace.json'), JSON.stringify({ name: 'fstack', plugins: [{ name: 'fstack', source: './plugins/fstack' }] }));
+  cpSync(PLUGIN_SOURCE, join(market, 'plugins', 'fstack'), { recursive: true });
+  return market;
+}
+
+test('a change to the installed plugin after the start reaches no copy of the run, so every run loads the same plugin', () => {
+  const market = copyMarket('market-moving');
+  const worker = join(market, 'plugins', 'fstack', 'agents', 'worker.md');
+  const before = readFileSync(worker, 'utf8');
+  // Each call of the fake claude changes the source, as a merge into the owner's checkout would.
+  const r = run(['--scenario', 'verifier-feature', '--without', 'verifier', '--runs', '2'], { FAKE_CLAUDE_TRACE: fixture('verifier-followed'), FAKE_CLAUDE_APPEND: worker }, { rules: GLOBAL, market });
+  assert.equal(r.status, 0, r.stderr);
+  assert.notEqual(readFileSync(worker, 'utf8'), before);
+  assert.equal(r.calls.length, 8);
+  for (const call of r.calls) assert.equal(call.pluginText['agents/worker.md'], before);
+  // The start copy goes with the run.
+  assert.deepEqual(readdirSync(r.work), []);
+});

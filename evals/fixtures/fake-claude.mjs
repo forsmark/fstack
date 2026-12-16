@@ -27,7 +27,9 @@
  * FAKE_CLAUDE_PLUGIN_LOCKED writes the line of a copy that managed settings
  * ignore instead, and FAKE_CLAUDE_PLUGIN_NOT_REPLACED writes neither.
  * FAKE_CLAUDE_PLUGIN_DATA makes the plugin's data folder under
- * $HOME/.claude/plugins/data/, as a plugin that uses it does. The
+ * $HOME/.claude/plugins/data/, as a plugin that uses it does.
+ * FAKE_CLAUDE_APPEND appends a line to the file it names at each call, as a
+ * change to the owner's checkout during a run does. The
  * log records, as pluginText, the text of each agent, SKILL.md and
  * reference of the --plugin-dir folder, by its path in the folder.
  */
@@ -62,6 +64,7 @@ function pluginText(dir) {
   return texts;
 }
 const plugin = pluginDir && existsSync(pluginDir) ? { name: JSON.parse(readFileSync(join(pluginDir, '.claude-plugin', 'plugin.json'), 'utf8')).name, text: pluginText(pluginDir) } : null;
+if (process.env.FAKE_CLAUDE_APPEND) appendFileSync(process.env.FAKE_CLAUDE_APPEND, `\nchanged at call ${process.pid}\n`);
 const log = process.env.FAKE_CLAUDE_LOG;
 if (log) appendFileSync(log, `${JSON.stringify({ args, cwd: process.cwd(), prompt, env: process.env, pid: process.pid, grandchild: grandchild?.pid ?? null, armText, pluginDir, pluginText: plugin?.text ?? null })}\n`);
 if (plugin && process.env.FAKE_CLAUDE_PLUGIN_DATA) mkdirSync(join(process.env.HOME, '.claude', 'plugins', 'data', `${plugin.name}-inline`), { recursive: true });
