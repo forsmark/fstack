@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,17 +16,35 @@ const scratch = mkdtempSync(join(tmpdir(), 'evals-run-test-'));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 const GLOBAL = readFileSync(join(HERE, '..', 'global', 'CLAUDE.md'), 'utf8');
+const REPO = join(HERE, '..');
+const PLUGIN_SOURCE = join(REPO, 'plugins', 'fstack');
+
+/**
+ * Records in a config root the fstack plugin of this repo as installed and
+ * enabled, from a local marketplace, as the owner's setup has it.
+ */
+function installPlugin(root, market = REPO) {
+  mkdirSync(join(root, 'plugins'), { recursive: true });
+  writeFileSync(join(root, 'plugins', 'known_marketplaces.json'), JSON.stringify({ fstack: { source: { source: 'directory', path: market }, installLocation: market } }));
+  writeFileSync(
+    join(root, 'plugins', 'installed_plugins.json'),
+    JSON.stringify({ version: 2, plugins: { 'fstack@fstack': [{ scope: 'user', installPath: join(root, 'plugins', 'cache', 'fstack', 'fstack', '0.1.0'), version: '0.1.0' }] } }),
+  );
+  writeFileSync(join(root, 'settings.json'), JSON.stringify({ enabledPlugins: { 'fstack@fstack': true } }));
+}
 
 let count = 0;
 /**
  * Runs run.mjs with the fake claude, a temp HOME and temp folders. With
- * `rules`, the temp HOME holds it as the installed CLAUDE.md.
+ * `rules`, the temp HOME holds it as the installed CLAUDE.md, and also the
+ * fstack plugin of this repo as installed, unless `plugin` is false.
  */
-function run(args, env = {}, { rules = null } = {}) {
+function run(args, env = {}, { rules = null, plugin = rules !== null, market = REPO } = {}) {
   const dir = join(scratch, `case-${count++}`);
   const home = join(dir, 'home');
   mkdirSync(join(home, '.claude'), { recursive: true });
   if (rules !== null) writeFileSync(join(home, '.claude', 'CLAUDE.md'), rules);
+  if (plugin) installPlugin(join(home, '.claude'), market);
   const log = join(dir, 'claude.log');
   const result = spawnSync('node', [RUN, '--claude', FAKE, '--work', join(dir, 'work'), '--out', join(dir, 'out'), ...args], {
     encoding: 'utf8',
@@ -190,7 +208,15 @@ test('the dry run of a control arm prints the CLAUDE.md of each arm, and starts 
   assert.match(full, /give it to `fstack:verifier` with the criteria/);
   assert.doesNotMatch(without, /give it to `fstack:verifier` with the criteria/);
   assert.match(without, /Set an effort level/);
-  assert.match(r.stdout, /Command of arm without-verifier, in <sandbox>\/repo:\n.*--add-dir '?<sandbox>\/arm/);
+  assert.match(r.stdout, /Command of arm without-verifier, in <sandbox>\/repo:\n.*--plugin-dir '?<sandbox>\/plugin\/fstack'? .*--add-dir '?<sandbox>\/arm/);
+  // Each arm's cuts of the plugin copy.
+  const copy = (arm) => r.stdout.slice(r.stdout.indexOf(`== Arm ${arm}: the session loads <sandbox>/plugin/fstack`)).split('\n== ')[0];
+  assert.match(copy('full'), new RegExp(`a copy of ${PLUGIN_SOURCE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}, with --plugin-dir, in place of the installed fstack plugin`));
+  assert.match(copy('full'), /None: the copy is the plugin as it is\./);
+  assert.match(copy('without-verifier'), /agents\/verifier\.md: " Use after a unit of work and before you report it done\." becomes ""\./);
+  assert.match(copy('without-verifier'), /skills\/orchestrate\/SKILL\.md: the line that starts with "- Before you report work done, give it to `fstack:verifier`" goes\./);
+  assert.match(copy('without-verifier'), /skills\/orchestrate\/SKILL\.md: the line that starts with "- For a larger change, .+`code-review` skill" goes\./);
+  assert.match(r.stdout, /--debug-file <sandbox>\/context-debug\.log, it also needs the debug log to say that the fstack copy replaced the installed plugin, and the Custom Agents table to list the copy's agents: fstack:reader, fstack:researcher, fstack:verifier, fstack:worker\./);
   assert.match(r.stdout, /claudeMdExcludes/);
   assert.match(r.stdout, /CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1/);
   assert.match(r.stdout, /Hidden tests after the session: 7/);
@@ -236,11 +262,23 @@ test('a control run checks each arm with /context, runs both arms in turn, and c
   assert.doesNotMatch(without.armText, /fstack:verifier/);
   // Run 1 starts with full, run 2 with without-verifier.
   assert.deepEqual(sessions.map((c) => c.armText === GLOBAL), [true, false, false, true]);
+  // Each call loads the arm's copy of the fstack plugin: as it is in full, cut in without-verifier.
+  for (const call of r.calls) assert.match(call.pluginDir, /fstack-eval-verifier-feature-[^/]+\/plugin\/fstack$/);
+  const source = (path) => readFileSync(join(PLUGIN_SOURCE, path), 'utf8');
+  assert.equal(full.pluginText['agents/verifier.md'], source('agents/verifier.md'));
+  assert.equal(full.pluginText['skills/orchestrate/SKILL.md'], source('skills/orchestrate/SKILL.md'));
+  assert.doesNotMatch(without.pluginText['agents/verifier.md'], /before you report it done/);
+  assert.doesNotMatch(without.pluginText['skills/orchestrate/SKILL.md'], /Before you report work done|`code-review`|re-check/);
+  assert.equal(without.pluginText['agents/worker.md'], source('agents/worker.md'));
+  // Only the check writes a debug log, and its plugin lines stay with the run.
+  assert.deepEqual(r.calls.map((c) => c.args.includes('--debug-file')), [true, false, true, false, true, false, true, false]);
+  assert.match(readFileSync(join(r.out, 'verifier-feature-full-1', 'context-plugins.log'), 'utf8'), /Plugin "fstack" from --plugin-dir overrides installed version/);
   for (const call of [full, without]) {
     assert.equal(call.env.CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD, '1');
     const settings = JSON.parse(call.args[call.args.indexOf('--settings') + 1]);
     assert.ok(settings.claudeMdExcludes.includes(join(r.home, '.claude', 'CLAUDE.md')));
     assert.ok(settings.permissions.deny.some((d) => /^Edit\(\/\/.+\/arm\/\*\*\)$/.test(d)));
+    assert.ok(settings.permissions.deny.includes(`Write(/${call.pluginDir}/**)`));
   }
   assert.match(r.stdout, /Scenario +Arm +Valid +Cost\/run +Hidden tests passed/);
   assert.match(r.stdout, /\nverifier-feature +full +2\/2 +\$\d+\.\d\d +0\/14 \(0%\)/);
@@ -311,4 +349,50 @@ test('a run whose arms load their own text keeps its sandboxes out of the temp f
   const r = run(['--dry-run', '--without', 'pocket', '--work', join(scratch, `claude-${uid}`, 'w')], {}, { rules: GLOBAL });
   assert.equal(r.status, 2);
   assert.match(r.stderr, /the temp folder of Claude Code/);
+});
+
+test('an arm whose plugin copy does not replace the installed plugin starts no session', () => {
+  for (const [variable, reason] of [
+    ['FAKE_CLAUDE_PLUGIN_NOT_REPLACED', /INVALID \(preflight: \/context: the debug log does not say that the fstack copy replaced the installed fstack plugin/],
+    ['FAKE_CLAUDE_PLUGIN_LOCKED', /INVALID \(preflight: \/context: the fstack copy did not load: managed settings lock the fstack plugin\)/],
+  ]) {
+    const r = run(['--scenario', 'pocket-retention', '--without', 'pocket'], { FAKE_CLAUDE_TRACE: fixture('pocket-followed'), [variable]: '1' }, { rules: GLOBAL });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(r.calls.map((c) => c.prompt.trim()), ['/context', '/context'], variable);
+    assert.match(r.stdout, reason, variable);
+    assert.deepEqual(readdirSync(r.work), []);
+  }
+});
+
+test('--without needs the installed fstack plugin, and stops before any session when a plugin cut no longer matches', () => {
+  const none = run(['--dry-run', '--without', 'verifier'], {}, { rules: GLOBAL, plugin: false });
+  assert.equal(none.status, 2);
+  assert.match(none.stderr, /--without needs one installed fstack plugin that .+settings\.json enables, and it enables 0: none/);
+  // A marketplace whose verifier agent changed its description.
+  const market = join(scratch, 'market-changed');
+  mkdirSync(join(market, '.claude-plugin'), { recursive: true });
+  writeFileSync(join(market, '.claude-plugin', 'marketplace.json'), JSON.stringify({ name: 'fstack', plugins: [{ name: 'fstack', source: './plugins/fstack' }] }));
+  cpSync(PLUGIN_SOURCE, join(market, 'plugins', 'fstack'), { recursive: true });
+  const verifier = join(market, 'plugins', 'fstack', 'agents', 'verifier.md');
+  writeFileSync(verifier, readFileSync(verifier, 'utf8').replace(' Use after a unit of work and before you report it done.', ' Use it at the end.'));
+  for (const args of [['--dry-run'], []]) {
+    const r = run([...args, '--scenario', 'verifier-feature', '--without', 'verifier'], { FAKE_CLAUDE_TRACE: fixture('verifier-followed') }, { rules: GLOBAL, market });
+    assert.equal(r.status, 2, args.join(' '));
+    assert.match(r.stderr, /fstack agents\/verifier\.md holds " Use after a unit of work and before you report it done\." 0 times, not 1\. Update CUTS in evals\/lib\/arms\.mjs\./);
+    assert.deepEqual(r.calls, []);
+  }
+  // The pocket arm cuts no plugin text, so the same plugin runs.
+  const pocket = run(['--dry-run', '--without', 'pocket'], {}, { rules: GLOBAL, market });
+  assert.equal(pocket.status, 0, pocket.stderr);
+});
+
+test('the report names the data folder of the session-only plugin when the run made it, and the cleanup leaves it', () => {
+  const r = run(['--scenario', 'pocket-retention', '--without', 'pocket', '--runs', '2'], { FAKE_CLAUDE_TRACE: fixture('pocket-followed'), FAKE_CLAUDE_PLUGIN_DATA: '1' }, { rules: GLOBAL });
+  assert.equal(r.status, 0, r.stderr);
+  const data = join(r.home, '.claude', 'plugins', 'data', 'fstack-inline');
+  assert.ok(existsSync(data));
+  // Only the first run made it, so only that run names it.
+  const left = r.stdout.split('\n').filter((l) => l.includes(`left behind: ${data}: the data folder of the session-only fstack plugin`));
+  assert.equal(left.length, 1);
+  assert.match(r.stdout, /pocket-retention-full-1 \[arm full\]: valid.*(\n  .*)*\n  left behind: .+fstack-inline/);
 });

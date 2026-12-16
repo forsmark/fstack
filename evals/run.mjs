@@ -15,8 +15,10 @@
  *                     --without, give an even number: the arm that runs
  *                     first alternates from run to run
  *   --without <rule>  run each scenario that grades the rule in two arms: full,
- *                     and without the rule's paragraphs of CLAUDE.md. Rules:
- *                     pocket, verifier (also review), effort
+ *                     and without the rule's paragraphs of CLAUDE.md and its
+ *                     text in the fstack plugin. Each arm loads a copy of the
+ *                     installed fstack plugin. Rules: pocket, verifier (also
+ *                     review), effort
  *   --out <dir>       where the traces and the summary go (default: a new temp folder)
  *   --work <dir>      where the sandboxes go (default: the system temp folder).
  *                     With --without, a folder under /tmp/claude-<uid>/ is
@@ -35,9 +37,9 @@ import { dirname, join, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { grade, RULES, summarize } from './lib/grade.mjs';
-import { contextProblem, CUTS, installedPaths, makeArms, scenariosFor } from './lib/arms.mjs';
+import { contextProblem, CUTS, installedPaths, installedPlugin, makeArms, pluginAgents, pluginProblem, scenariosFor } from './lib/arms.mjs';
 import { measureQuality } from './lib/quality.mjs';
-import { claudeArgs, cleanSession, configRoot, makeSandbox, ownerAllowRules, removeSandbox, residue, sessionEnv, stateFile } from './lib/sandbox.mjs';
+import { claudeArgs, cleanSession, configRoot, makeSandbox, ownerAllowRules, pluginDataDir, removeSandbox, residue, sessionEnv, stateFile } from './lib/sandbox.mjs';
 import { GRACE_MS, startSession } from './lib/session.mjs';
 import { cost, parseTrace, turns } from './lib/trace.mjs';
 import { SCENARIOS } from './scenarios/index.mjs';
@@ -83,9 +85,20 @@ export function runScenarios(ids, without) {
 /** The name of a run: the arm goes into it, except for the arm installed. */
 export const runName = (scenario, arm, n) => (arm.name === 'installed' ? `${scenario.id}-${n}` : `${scenario.id}-${arm.name}-${n}`);
 
+/** The lines of the dry run that tell what an arm's plugin copy cuts. */
+function pluginCutLines(plugin) {
+  const lines = [];
+  for (const [file, cut] of Object.entries(plugin.cuts)) {
+    for (const start of cut.lines) lines.push(`  ${file}: the line that starts with "${start}" goes.`);
+    for (const [from, to] of cut.replace) lines.push(`  ${file}: "${from}" becomes "${to}".`);
+  }
+  return lines.length ? lines : ['  None: the copy is the plugin as it is.'];
+}
+
 /**
- * The dry run: the CLAUDE.md of each arm, then each scenario's rules,
- * prompt, files and command. It starts nothing and writes nothing.
+ * The dry run: the CLAUDE.md and the plugin cuts of each arm, then each
+ * scenario's rules, prompt, files and command. It starts nothing and writes
+ * nothing.
  */
 export function dryRun(scenarios, { claude, budget, runs, ownerAllow = [], configDir, arms = [{ name: 'installed', text: null }], installed = [], installedText = null }) {
   const sessions = scenarios.length * runs * arms.length;
@@ -98,6 +111,10 @@ export function dryRun(scenarios, { claude, budget, runs, ownerAllow = [], confi
       lines.push(`== Arm ${arm.name}: the session loads <sandbox>/arm/CLAUDE.md, with this text:`);
       lines.push(...arm.text.split('\n').map((l) => `  ${l}`));
     }
+    if (arm.plugin) {
+      lines.push(`== Arm ${arm.name}: the session loads <sandbox>/plugin/${arm.plugin.name}, a copy of ${arm.plugin.source}, with --plugin-dir, in place of the installed ${arm.plugin.name} plugin, which a session loads ${arm.plugin.how ?? 'from there'}. The cuts of the copy:`);
+      lines.push(...pluginCutLines(arm.plugin));
+    }
     lines.push('');
   }
   for (const scenario of scenarios) {
@@ -109,9 +126,12 @@ export function dryRun(scenarios, { claude, budget, runs, ownerAllow = [], confi
     lines.push('Prompt, on stdin:');
     lines.push(...scenario.prompt.split('\n').map((l) => `  ${l}`));
     for (const arm of arms) {
-      const armOpts = arm.text == null ? {} : { excludes: installed, armDir: '<sandbox>/arm' };
+      const armOpts = arm.text == null ? {} : { excludes: installed, armDir: '<sandbox>/arm', ...(arm.plugin ? { pluginDir: `<sandbox>/plugin/${arm.plugin.name}` } : {}) };
       if (arm.text != null) {
-        lines.push(`Check of arm ${arm.name} first, in <sandbox>/repo: the same command with --output-format json and /context on stdin. The session starts only when <sandbox>/arm/CLAUDE.md loads and the installed CLAUDE.md does not.`);
+        const plugin = arm.plugin
+          ? ` With --debug-file <sandbox>/context-debug.log, it also needs the debug log to say that the ${arm.plugin.name} copy replaced the installed plugin, and the Custom Agents table to list the copy's agents: ${pluginAgents(arm.plugin.source).map((a) => `${arm.plugin.name}:${a}`).join(', ')}.`
+          : '';
+        lines.push(`Check of arm ${arm.name} first, in <sandbox>/repo: the same command with --output-format json and /context on stdin. The session starts only when <sandbox>/arm/CLAUDE.md loads and the installed CLAUDE.md does not.${plugin}`);
       }
       lines.push(`Command of arm ${arm.name}, in <sandbox>/repo:`);
       lines.push(`  ${[claude, ...claudeArgs(scenario, { budget, ownerAllow, configDir, ...armOpts })].map(quote).join(' ')} < prompt`);
@@ -348,7 +368,11 @@ async function live(scenarios, arms, opts) {
         const runDir = join(out, name);
         mkdirSync(runDir, { recursive: true });
         const sandbox = makeSandbox(work, scenario, arm);
-        const settings = { ...base, ...(sandbox.armDir ? { excludes: installed, armDir: sandbox.armDir } : {}) };
+        const settings = { ...base, ...(sandbox.armDir ? { excludes: installed, armDir: sandbox.armDir } : {}), ...(sandbox.pluginDir ? { pluginDir: sandbox.pluginDir } : {}) };
+        // The data folder of a session-only plugin is named for the plugin, not
+        // for the run, so the cleanup leaves it. The report names it when the run made it.
+        const pluginData = arm.plugin ? pluginDataDir(root, arm.plugin.name) : null;
+        const pluginDataBefore = pluginData && existsSync(pluginData);
         const env = sessionEnv(process.env, sandbox);
         console.log(`${name}: running in ${sandbox.repo}`);
         let cleaned = false;
@@ -363,6 +387,7 @@ async function live(scenarios, arms, opts) {
             const removed = [sessionId, contextSession].filter(Boolean).flatMap((id) => cleanSession(root, sandbox.dir, id, join(runDir, 'pocket')));
             if (!sessionId && !contextSession) removed.push(...cleanSession(root, sandbox.dir, null, join(runDir, 'pocket')));
             const left = [...new Set([sessionId, contextSession].flatMap((id) => residue(root, sandbox.dir, id, state)))].sort();
+            if (pluginData && !pluginDataBefore && existsSync(pluginData)) left.push(`${pluginData}: the data folder of the session-only ${arm.plugin.name} plugin, which may be shared, so not removed`);
             if (existsSync(sandbox.ghLog)) writeFileSync(join(runDir, 'gh.log'), readFileSync(sandbox.ghLog));
             const record = { name, scenario: scenario.id, arm: arm.name, rules: scenario.rules, repo: sandbox.repo, sessionId, ...result, interrupted, removed, residue: left, kept: opts.keep ? sandbox.dir : null };
             writeFileSync(join(runDir, 'run.json'), `${JSON.stringify(record, null, 2)}\n`);
@@ -375,9 +400,10 @@ async function live(scenarios, arms, opts) {
           // An arm with its own text: /context shows which CLAUDE.md files load, with no model call.
           let problem = null;
           if (sandbox.armDir) {
+            const debugFile = sandbox.pluginDir ? join(sandbox.dir, 'context-debug.log') : null;
             const check = startSession({
               command: opts.claude,
-              args: claudeArgs(scenario, { ...settings, format: 'json' }),
+              args: claudeArgs(scenario, { ...settings, debugFile, format: 'json' }),
               env,
               cwd: sandbox.repo,
               prompt: '/context\n',
@@ -394,6 +420,12 @@ async function live(scenarios, arms, opts) {
             if (done.startError) problem = done.startError;
             else if (done.timedOut) problem = 'timeout';
             else problem = contextProblem(context.text, sandbox.armFile, installed);
+            if (debugFile) {
+              const log = existsSync(debugFile) ? readFileSync(debugFile, 'utf8') : '';
+              // Keep the plugin lines of the debug log as the evidence of the check.
+              writeFileSync(join(runDir, 'context-plugins.log'), log.split('\n').filter((l) => /plugin/i.test(l)).join('\n'));
+              problem ??= pluginProblem(context.text, log, pluginAgents(sandbox.pluginDir), arm.plugin.name);
+            }
           }
           if (interrupted) return new Promise(() => {});
           if (problem) {
@@ -499,7 +531,7 @@ async function main() {
   try {
     scenarios = runScenarios(values.scenario, values.without);
     if (values.without && installedText === null) throw new Error(`--without needs the installed CLAUDE.md, and ${installed[0]} does not exist`);
-    arms = makeArms(values.without, installedText);
+    arms = makeArms(values.without, installedText, values.without ? installedPlugin(root) : null);
     if (arms.some((a) => a.text != null)) values.work = armWork(values.work);
   } catch (error) {
     console.error(error.message);

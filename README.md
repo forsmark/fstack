@@ -311,8 +311,8 @@ calls of each session with plain code. The report says, for each rule, how
 many runs followed it, and how many hidden tests the finished work passed.
 Two scenarios cover the verifier rule and the pocket rule. `--without <rule>`
 runs each scenario that grades the rule with the whole CLAUDE.md and without
-that rule, and compares the two arms on the rule, the cost and the hidden
-tests. Each run is a paid session, so start with the dry run:
+that rule, each arm with its own copy of the fstack plugin, and compares the
+two arms on the rule, the cost and the hidden tests. Each run is a paid session, so start with the dry run:
 
 ```bash
 node evals/run.mjs --dry-run

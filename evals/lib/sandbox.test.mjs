@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
-import { claudeArgs, cleanSession, configRoot, makeSandbox, ownerAllowRules, pocketSlug, removeSandbox, residue, sessionEnv, sessionSettings, slug } from './sandbox.mjs';
+import { claudeArgs, cleanSession, configRoot, makeSandbox, ownerAllowRules, pluginDataDir, pocketSlug, removeSandbox, residue, sessionEnv, sessionSettings, slug } from './sandbox.mjs';
 import { preflight } from './session.mjs';
 import { SCENARIOS } from '../scenarios/index.mjs';
 
@@ -223,4 +224,45 @@ test('the session settings deny a push behind a global git option, such as --no-
   const deny = sessionSettings(scenario).permissions.deny;
   assert.ok(deny.includes('Bash(git * push)'));
   assert.ok(deny.includes('Bash(git * push *)'));
+});
+
+const PLUGIN = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'plugins', 'fstack');
+
+test('an arm with a plugin gets a copy of it in the sandbox, with its cut files written over the copy', () => {
+  const source = join(scratch, 'plugin-source');
+  rmSync(source, { recursive: true, force: true });
+  cpSync(PLUGIN, source, { recursive: true });
+  mkdirSync(join(source, 'node_modules', 'x'), { recursive: true });
+  writeFileSync(join(source, 'node_modules', 'x', 'index.js'), '');
+  const files = { 'agents/verifier.md': 'cut\n' };
+  const sandbox = makeSandbox(join(scratch, 'work'), scenario, { name: 'without-verifier', text: 'rules\n', plugin: { name: 'fstack', source, files, cuts: {} } });
+  assert.equal(sandbox.pluginDir, join(sandbox.dir, 'plugin', 'fstack'));
+  assert.equal(readFileSync(join(sandbox.pluginDir, 'agents', 'verifier.md'), 'utf8'), 'cut\n');
+  assert.equal(readFileSync(join(sandbox.pluginDir, 'agents', 'worker.md'), 'utf8'), readFileSync(join(PLUGIN, 'agents', 'worker.md'), 'utf8'));
+  assert.equal(readFileSync(join(sandbox.pluginDir, '.claude-plugin', 'plugin.json'), 'utf8'), readFileSync(join(PLUGIN, '.claude-plugin', 'plugin.json'), 'utf8'));
+  assert.ok(existsSync(join(sandbox.pluginDir, 'hooks', 'hooks.json')));
+  assert.equal(existsSync(join(sandbox.pluginDir, 'node_modules')), false);
+  // The source stays as it was.
+  assert.equal(readFileSync(join(source, 'agents', 'verifier.md'), 'utf8'), readFileSync(join(PLUGIN, 'agents', 'verifier.md'), 'utf8'));
+  removeSandbox(sandbox);
+  assert.equal(makeSandbox(join(scratch, 'work'), scenario, { name: 'full', text: 'rules\n' }).pluginDir, null);
+});
+
+test('the command of an arm with a plugin copy loads it with --plugin-dir and denies writes to it; the check adds a debug file', () => {
+  const opts = { budget: 5, armDir: '/s/arm', pluginDir: '/s/plugin/fstack' };
+  const session = claudeArgs(scenario, opts);
+  assert.equal(session[session.indexOf('--plugin-dir') + 1], '/s/plugin/fstack');
+  assert.ok(!session.includes('--debug-file'));
+  // --plugin-dir comes before the flags that take every argument after them.
+  assert.ok(session.indexOf('--plugin-dir') < session.indexOf('--add-dir'));
+  const deny = JSON.parse(session[session.indexOf('--settings') + 1]).permissions.deny;
+  for (const rule of ['Edit(//s/plugin/fstack/**)', 'Write(//s/plugin/fstack/**)', 'Edit(//s/arm/**)']) assert.ok(deny.includes(rule), rule);
+  const check = claudeArgs(scenario, { ...opts, debugFile: '/s/context-debug.log', format: 'json' });
+  assert.equal(check[check.indexOf('--debug-file') + 1], '/s/context-debug.log');
+  assert.equal(check[check.indexOf('--plugin-dir') + 1], '/s/plugin/fstack');
+  assert.ok(!claudeArgs(scenario, { budget: 5 }).includes('--plugin-dir'));
+});
+
+test('the data folder of a session-only plugin is named for the plugin, not for the run', () => {
+  assert.equal(pluginDataDir('/h/.claude', 'fstack'), '/h/.claude/plugins/data/fstack-inline');
 });
