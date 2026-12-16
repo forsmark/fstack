@@ -1,6 +1,6 @@
 ---
 name: handoff
-description: Write a handoff document that lets a fresh session continue the work. Use when the usage-limits or cache-warmer mod asks for a handoff, or when the user asks for one.
+description: Write a handoff document that lets a fresh session continue the work. Use when the user, a hook of the fstack plugin, or the usage-limits or cache-warmer mod asks for a handoff.
 argument-hint: "[what the next session is for]"
 allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/hooks/handoff.mjs" path *)
 ---

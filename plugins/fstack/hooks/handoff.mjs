@@ -45,6 +45,9 @@ export const CONTEXT_LIMIT = 10_000;
 /** The name of an unread handoff: a UTC time, then the process id. */
 const UNREAD = /^\d{4}-\d\d-\d\dT[\d-]+Z-\d+\.md$/;
 
+/** The name of any handoff: unread, read or old. */
+export const HANDOFF = /^\d{4}-\d\d-\d\dT[\d-]+Z-\d+(?:\.read|\.old)?\.md$/;
+
 const uid = () => process.getuid?.() ?? null;
 
 /** The folder of the handoffs. */
@@ -82,7 +85,7 @@ export function makeDir(dir) {
 const owned = (stat) => uid() === null || stat.uid === uid();
 
 /** Whether a folder is a real folder of this user that no other user can write. */
-function safeDir(dir) {
+export function safeDir(dir) {
   try {
     const stat = lstatSync(dir);
     return stat.isDirectory() && owned(stat) && (uid() === null || (stat.mode & 0o022) === 0);
@@ -92,7 +95,7 @@ function safeDir(dir) {
 }
 
 /** Whether a file is a regular file of this user, not a link. */
-function safeFile(path) {
+export function safeFile(path) {
   try {
     const stat = lstatSync(path);
     return stat.isFile() && owned(stat);

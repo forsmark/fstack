@@ -23,8 +23,12 @@ A part that has nothing says "none".
 The [usage-limits](../../../usage-limits/README.md) plugin tells Claude to use
 this skill when a usage window reaches 90%, unless the work can resume after
 the 5-hour window resets. The [cache-warmer](../../../cache-warmer/README.md)
-plugin asks for it before an idle session's cache lapses. Claude also loads it
-when you ask for a handoff.
+plugin asks for it before an idle session's cache lapses. A hook of the fstack
+plugin asks for it once when a session's context passes 300K tokens, or 60% of
+a smaller window, and holds back automatic compaction until the handoff is
+written; see
+[Handoff before compaction](../../README.md#handoff-before-compaction). Claude
+also loads it when you ask for a handoff.
 
 ## After /clear
 
