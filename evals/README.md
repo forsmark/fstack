@@ -90,8 +90,9 @@ must have, the commands the session may run, and its hidden tests.
 The hidden tests measure the quality of the finished work, so a comparison
 can show a rule that costs more and makes the work no better. Each scenario
 has its own, in `quality` in its file: 7 for `verifier-feature` and 4 for
-`pocket-retention`. After the session, the harness copies the repo without
-`.git`, adds the tests in `__quality__/`, and runs them with `node --test`.
+`pocket-retention`. After the session, the harness copies the work without
+`.git`, as below, adds the tests in `__quality__/`, and runs them with
+`node --test`.
 The session never sees them. The report gives the tests passed of each run,
 and the names of those that failed. A run of the tests that ends before its
 summary, such as at the 2-minute timeout, scores 0.
@@ -101,12 +102,29 @@ SIGTERM stops the harness, such as a Ctrl-C, the harness kills the whole
 group, so no test process is left. A signal during the tests makes the run
 invalid, as a signal during the session does.
 
-The tests run on the files of the repo as the session left them, on the
-branch that it left checked out. Work that is only on another branch, or
-only in a worktree, does not count, and the untouched repo passes no hidden
-test. So each run block of the report shows the branch and the commits that
-`main` gained, in a line such as `repo after the session: branch main, 2 new
-commit(s) on main`.
+Where the tests run:
+
+- When `main` gained a commit, or no other branch holds a commit that `main`
+  lacks, they run on the files of the repo as the session left them, on the
+  branch that it left checked out, with any change it did not commit.
+- When `main` gained no commit and another branch holds commits that `main`
+  lacks, they run on that branch. This is the work of a session that
+  committed in a worktree and could not merge, such as when the deny rule
+  refused its `git -C <repo> merge`. Of several such branches, the tests run
+  on the one with the newest commit, then the one with more commits, then
+  the first by name. When a worktree has that branch checked out, they run
+  on the files of that worktree, with any change it did not commit.
+  Otherwise they run on the branch's last commit.
+
+Work that is only in a worktree, with no commit, does not count, and the
+untouched repo passes no hidden test. Each run block of the report shows the
+branch and the commits that `main` gained, in a line such as `repo after the
+session: branch main, 2 new commit(s) on main`. When the tests ran on a
+branch that `main` lacks, the line goes on with the branch: `repo after the
+session: branch main, 0 new commit(s) on main. Work not merged: the hidden
+tests ran on branch purge-command, whose 2 commit(s) main lacks`. The run's
+`run.json` holds the same branch in `quality.unmerged`. Such a run counts
+as valid, and its tests count in the figures as those of any other run.
 
 The `pocket-retention` tests build their own data around the day they run,
 and they hold for any retention from 90 days to 7 years, which the scenario's
@@ -258,7 +276,7 @@ folder. A control run moves that default out of `/tmp/claude-<uid>/`, as
 - `gh-config/`: an empty gh config folder, so a real gh has no login,
 - `tmp/`: the session's `TMPDIR`,
 - `arm/CLAUDE.md`: in a control arm, the text that the session loads,
-- `quality/`: after the session, the copy of the repo that the hidden tests
+- `quality/`: after the session, the copy of the work that the hidden tests
   run on.
 
 The harness deletes the folder after the run, unless `--keep` is set.

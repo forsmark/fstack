@@ -7,7 +7,12 @@
  *   project under $HOME/.claude, as the pocket plugin does,
  * - FAKE_CLAUDE_GRANDCHILD: start a process that keeps stdout open for 5
  *   minutes, as a Bash tool's background process can, and record its pid,
- * - FAKE_CLAUDE_HANG: never exit.
+ * - FAKE_CLAUDE_HANG: never exit,
+ * - FAKE_CLAUDE_WORK: copy the files of this folder into a new worktree
+ *   .worktrees/work on a new branch work, and commit them there, as a
+ *   session that works in a worktree does,
+ * - FAKE_CLAUDE_MERGE: then merge the branch work into main with
+ *   `git merge --no-ff`, from its own folder.
  *
  * With `/context` as the prompt it prints a JSON result whose Memory Files
  * table lists $HOME/.claude/CLAUDE.md, unless the --settings exclude it, and
@@ -16,8 +21,8 @@
  * file even when it is excluded. The log records the text of the --add-dir
  * CLAUDE.md as armText.
  */
-import { spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const prompt = readFileSync(0, 'utf8');
@@ -47,6 +52,15 @@ if (process.env.FAKE_CLAUDE_POCKET) {
   const dir = join(process.env.HOME, '.claude', 'pocket', process.cwd().replace(/[^A-Za-z0-9]+/g, '-'));
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'Q1.json'), JSON.stringify({ id: 'Q1', question: 'How long?' }));
+}
+if (process.env.FAKE_CLAUDE_WORK) {
+  const git = (cwd, ...a) => execFileSync('git', a, { cwd, stdio: 'ignore' });
+  const tree = join(process.cwd(), '.worktrees', 'work');
+  git(process.cwd(), 'worktree', 'add', '-q', '-b', 'work', tree);
+  cpSync(process.env.FAKE_CLAUDE_WORK, tree, { recursive: true });
+  git(tree, 'add', '-A');
+  git(tree, 'commit', '-q', '-m', 'Work');
+  if (process.env.FAKE_CLAUDE_MERGE) git(process.cwd(), 'merge', '-q', '--no-ff', '-m', 'Merge work', 'work');
 }
 if (process.env.FAKE_CLAUDE_HANG) setInterval(() => {}, 1000);
 process.stdout.write(readFileSync(process.env.FAKE_CLAUDE_TRACE, 'utf8'));

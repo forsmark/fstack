@@ -10,12 +10,14 @@
  * timeout or a stop kills every process they started. A run that ends before
  * its summary, such as at the timeout or at a stop, scores 0 of `count`.
  *
- * The tests run on the working tree of the sandbox repo. Work that the
- * session left on another branch or in a worktree is not there, so the result
- * also gives the checked-out branch and the commits that main gained.
+ * The tests run on the working tree of the sandbox repo, with one exception:
+ * when main gained no commit and another branch holds new commits, such as
+ * when a session in a worktree could not merge, they run on that branch, as
+ * `unmerged` in the result names. The result also gives the checked-out
+ * branch and the commits that main gained.
  */
 import { execFileSync, spawn } from 'node:child_process';
-import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 
 /** The folder of the hidden tests in the copy. */
@@ -40,15 +42,70 @@ export function parseTap(text) {
 const MAX_OUTPUT = 16 * 1024 * 1024;
 
 /**
- * The checked-out branch of the repo, and how many commits main has after
- * Start, the one commit that makeSandbox makes.
+ * The checked-out branch of the repo, how many commits main has after Start,
+ * the one commit that makeSandbox makes, and `unmerged`: the branch the
+ * hidden tests run on instead of the repo's working tree, or null.
+ *
+ * `unmerged` is set only when main gained no commit and a branch other than
+ * main holds commits that main lacks. Of several such branches it is the one
+ * with the newest commit, then the one with more commits, then the first by
+ * name. It gives the branch, its commits that main lacks, and `folder`: the
+ * worktree that has the branch checked out, or null.
  */
-function repoState(repo, env) {
+export function repoState(repo, env) {
   const git = (...args) => execFileSync('git', args, { cwd: repo, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  let state;
   try {
-    return { branch: git('branch', '--show-current') || '(detached)', mainCommits: Number(git('rev-list', '--count', 'main')) - 1 };
+    state = { branch: git('branch', '--show-current') || '(detached)', mainCommits: Number(git('rev-list', '--count', 'main')) - 1 };
   } catch {
-    return { branch: null, mainCommits: null };
+    return { branch: null, mainCommits: null, unmerged: null };
+  }
+  if (state.mainCommits !== 0) return { ...state, unmerged: null };
+  try {
+    const branches = git('for-each-ref', '--format=%(refname:short)%00%(committerdate:unix)', 'refs/heads/')
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => line.split('\0'))
+      .filter(([name]) => name !== 'main')
+      .map(([name, date]) => ({ branch: name, date: Number(date), commits: Number(git('rev-list', '--count', `main..refs/heads/${name}`)) }))
+      .filter((b) => b.commits > 0)
+      .sort((a, b) => b.date - a.date || b.commits - a.commits || a.branch.localeCompare(b.branch));
+    if (!branches.length) return { ...state, unmerged: null };
+    const { branch, commits } = branches[0];
+    return { ...state, unmerged: { branch, commits, folder: worktreeOf(git('worktree', 'list', '--porcelain'), branch) } };
+  } catch {
+    return { ...state, unmerged: null };
+  }
+}
+
+/** The folder of the worktree that has `branch` checked out, from `git worktree list --porcelain`, or null. */
+function worktreeOf(porcelain, branch) {
+  for (const block of porcelain.split(/\n\n+/)) {
+    const lines = block.split('\n');
+    const folder = lines.find((l) => l.startsWith('worktree '))?.slice('worktree '.length);
+    if (folder && lines.includes(`branch refs/heads/${branch}`) && existsSync(folder)) return folder;
+  }
+  return null;
+}
+
+/**
+ * Fills `copy` with the files the hidden tests run on: those of the folder
+ * that has the unmerged branch checked out, or else those of the branch's last
+ * commit, read through a temporary index so that the repo stays as it was.
+ * Without an unmerged branch, those of the repo's working tree.
+ */
+function copyWork(repo, copy, unmerged, env) {
+  const noGit = { recursive: true, filter: (src) => basename(src) !== '.git' };
+  if (!unmerged) return cpSync(repo, copy, noGit);
+  if (unmerged.folder) return cpSync(unmerged.folder, copy, noGit);
+  mkdirSync(copy, { recursive: true });
+  const index = `${copy}.index`;
+  const gitEnv = { ...env, GIT_INDEX_FILE: index };
+  try {
+    execFileSync('git', ['read-tree', `refs/heads/${unmerged.branch}`], { cwd: repo, env: gitEnv, stdio: 'ignore' });
+    execFileSync('git', ['checkout-index', '-a', `--prefix=${copy}/`], { cwd: repo, env: gitEnv, stdio: 'ignore' });
+  } finally {
+    rmSync(index, { force: true });
   }
 }
 
@@ -89,7 +146,7 @@ function runTests(cwd, files, env, timeoutMs, signal) {
 
 /**
  * Runs the scenario's hidden tests on a copy of the sandbox repo. Resolves
- * with { passed, total, failures, error, branch, mainCommits }, or with null
+ * with { passed, total, failures, error, branch, mainCommits, unmerged }, or with null
  * when the scenario has none. `signal` is an AbortSignal that stops the tests.
  */
 export async function measureQuality(sandbox, scenario, env, { timeoutMs = 120_000, signal } = {}) {
@@ -98,7 +155,7 @@ export async function measureQuality(sandbox, scenario, env, { timeoutMs = 120_0
   const state = repoState(sandbox.repo, env);
   const copy = join(sandbox.dir, 'quality');
   rmSync(copy, { recursive: true, force: true });
-  cpSync(sandbox.repo, copy, { recursive: true, filter: (src) => basename(src) !== '.git' });
+  copyWork(sandbox.repo, copy, state.unmerged, env);
   const files = Object.entries(scenario.quality.files()).map(([file, text]) => {
     const path = join(copy, QUALITY_DIR, file);
     mkdirSync(dirname(path), { recursive: true });

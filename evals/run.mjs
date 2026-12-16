@@ -215,6 +215,9 @@ function comparison(arms) {
   return lines;
 }
 
+/** The end of the repo line when the hidden tests ran on a branch that main lacks. */
+const unmergedNote = (u) => (u ? `. Work not merged: the hidden tests ran on branch ${u.branch}, whose ${u.commits} commit(s) main lacks` : '');
+
 /**
  * The report. With one arm: one line for each rule. With two: a comparison
  * of the arms. Then one block for each run, which names its arm.
@@ -242,7 +245,7 @@ export function report(graded) {
     const q = g.quality ? `, hidden tests ${g.quality.passed}/${g.quality.total}${g.quality.error ? ` (${g.quality.error})` : ''}` : '';
     lines.push(`${g.name} [arm ${armOf(g)}]: ${g.grade.invalid ? `INVALID (${g.grade.invalid})` : 'valid'}, ${money(g.cost)}, ${g.turns ?? '?'} turns${q}`);
     for (const f of g.quality?.failures ?? []) lines.push(`  hidden test failed: ${f}`);
-    if (g.quality?.branch) lines.push(`  repo after the session: branch ${g.quality.branch}, ${g.quality.mainCommits} new commit(s) on main`);
+    if (g.quality?.branch) lines.push(`  repo after the session: branch ${g.quality.branch}, ${g.quality.mainCommits} new commit(s) on main${unmergedNote(g.quality.unmerged)}`);
     for (const [rule, check] of Object.entries(g.grade.checks)) lines.push(`  ${rule}: ${check.outcome}. ${check.evidence}`);
     for (const d of g.denials ?? []) lines.push(`  denied: ${d}`);
     for (const r of g.residue ?? []) lines.push(`  left behind: ${r}`);
