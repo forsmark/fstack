@@ -83,6 +83,8 @@ It reads the branch's last commit, with the main checkout's copy of the code and
 
 A full or an affected verify fails when the base does not resolve or has no common commit with HEAD, because it cannot compare. In CI, fetch the whole history, such as with `fetch-depth: 0`.
 
+A git command that the check needs and that fails, such as on a broken object or a diff larger than the buffer, fails verify and makes the command exit 2. Both name the command. Only a file that a commit lacks counts as missing: a merge base without the list still adopts the check, and a new protected file still waits for the owner. The check runs the merge base's copy of `verify/protected-configs.mjs`, so the rule holds once the merge base holds a copy that has it.
+
 ### Approve a change
 
 The owner approves one file at one content. The approval is a line that the branch adds to `scripts/verify/config-approvals.txt`:

@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, describe, it } from 'node:test';
@@ -66,11 +66,23 @@ after(() => rmSync(scratch, { recursive: true, force: true }));
 let count = 0;
 
 /**
+ * The real verify.mjs and the modules it runs, by their path in a scratch
+ * repository, for the scenarios that run verify.
+ */
+const VERIFY_FILES = {
+  'scripts/verify.mjs': join(import.meta.dirname, '..', 'verify.mjs'),
+  'scripts/heavy-lock.mjs': join(import.meta.dirname, '..', 'heavy-lock.mjs'),
+  'scripts/verify/affected.mjs': join(import.meta.dirname, 'affected.mjs'),
+  'scripts/verify/record.mjs': join(import.meta.dirname, 'record.mjs'),
+};
+
+/**
  * A repository whose `main` holds `files`, the guard's files with the
  * template's list unless `withList` is false, and an empty approvals file. The
- * checkout is on the branch `work`, made from `main`.
+ * checkout is on the branch `work`, made from `main`. With `verify`, the guard's
+ * verify.mjs and the modules it runs are the real ones.
  */
-function repo(files, { withList = true, list = LIST, module = '// the check\n' } = {}) {
+function repo(files, { withList = true, list = LIST, module = '// the check\n', verify = false } = {}) {
   const root = join(scratch, `repo-${++count}`);
   mkdirSync(root);
   const git = (...args) => {
@@ -86,6 +98,7 @@ function repo(files, { withList = true, list = LIST, module = '// the check\n' }
   write('scripts/verify.mjs', '// verify\n');
   write('scripts/heavy-lock.mjs', '// the heavy lock\n');
   write('scripts/verify/record.mjs', '// the record\n');
+  if (verify) for (const [path, from] of Object.entries(VERIFY_FILES)) write(path, readFileSync(from, 'utf8'));
   if (withList) {
     write(PATHS.list, list);
     write(PATHS.approvals, '# approvals\n');
@@ -101,7 +114,16 @@ function repo(files, { withList = true, list = LIST, module = '// the check\n' }
   const hash = (path) => git('hash-object', '--', path);
   /** The command, run in this repository. */
   const command = (...args) => {
-    const result = spawnSync('node', ['scripts/verify/protected-configs.mjs', ...args], { cwd: root, encoding: 'utf8', env: gitEnv });
+    const env = typeof args.at(-1) === 'object' ? args.pop() : {};
+    const result = spawnSync('node', ['scripts/verify/protected-configs.mjs', ...args], { cwd: root, encoding: 'utf8', env: { ...gitEnv, ...env } });
+    return { status: result.status, out: result.stdout + result.stderr };
+  };
+  /** The affected list of verify against main, which checks the protected configs as a run does. */
+  const verifyList = (env = {}) => {
+    const outside = { ...gitEnv, ...env };
+    // Without the runner's context, a command that verify starts reports as a run of its own.
+    delete outside.NODE_TEST_CONTEXT;
+    const result = spawnSync('node', ['scripts/verify.mjs', '--affected', '--list', '--base', 'main'], { cwd: root, encoding: 'utf8', env: outside });
     return { status: result.status, out: result.stdout + result.stderr };
   };
   const approve = (path, hashOf = hash(path)) =>
@@ -113,7 +135,7 @@ function repo(files, { withList = true, list = LIST, module = '// the check\n' }
     git('add', '-A');
     git('commit', '-q', '-m', message);
   };
-  return { root, git, write, check, hash, approve, commit, command };
+  return { root, git, write, check, hash, approve, commit, command, verifyList };
 }
 
 const CONFIGS = {
@@ -570,6 +592,138 @@ describe('the command', () => {
     const r = repo(CONFIGS, { module: real() });
     assert.equal(r.command().status, 2);
     assert.equal(r.command('--branch', 'nowhere').status, 2);
+  });
+});
+
+/**
+ * A `git` first on PATH that fails each command whose arguments hold
+ * FAIL_GIT, as a diff larger than the buffer or another failure of git would,
+ * and runs the real git for every other command.
+ */
+function failingGit() {
+  const bin = join(scratch, 'failing-git');
+  if (!existsSync(bin)) {
+    const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+    mkdirSync(bin);
+    writeFileSync(
+      join(bin, 'git'),
+      '#!/bin/sh\n' +
+        'case " $* " in *" $FAIL_GIT "*) echo "fatal: the test breaks this command" >&2; exit 128;; esac\n' +
+        `exec '${real}' "$@"\n`,
+    );
+    chmodSync(join(bin, 'git'), 0o755);
+  }
+  return (args) => ({ PATH: `${bin}:${process.env.PATH}`, FAIL_GIT: args });
+}
+
+/** Deletes a loose object of a repository, so git fails to read it, as on a broken object. */
+const breakObject = (r, object) => rmSync(join(r.root, '.git', 'objects', object.slice(0, 2), object.slice(2)));
+
+describe('a git command that fails', () => {
+  const real = () => readFileSync(MODULE, 'utf8');
+  const loose = '{ "compilerOptions": { "strict": false } }\n';
+
+  it('fails verify and the command on a list that git cannot read, and names the command', () => {
+    const r = repo(CONFIGS, { module: real(), verify: true });
+    r.write('tsconfig.json', loose);
+    r.commit('Loosen');
+    const list = r.git('rev-parse', `main:${PATHS.list}`);
+    breakObject(r, list);
+    const named = new RegExp(`git cat-file blob ${list} failed: \\S`);
+    assert.throws(() => r.check(), (error) => error.name === 'GitFailed' && named.test(error.message));
+    const verified = r.verifyList();
+    assert.equal(verified.status, 1, verified.out);
+    assert.match(verified.out, new RegExp(`^verify: protected configs: ${named.source}.*so the run fails\\.$`, 'm'));
+    assert.doesNotMatch(verified.out, /adopts the check/);
+    r.git('switch', '-q', 'main');
+    const { status, out } = r.command('--branch', 'work');
+    assert.equal(status, 2, out);
+    assert.match(out, new RegExp(`^protected-configs: ${named.source}.*so it cannot check the branch\\.$`, 'm'));
+    assert.doesNotMatch(out, /adopts the check/);
+  });
+
+  it('fails verify and the command on a diff that git cannot give, and names the command', () => {
+    const r = repo(CONFIGS, { module: real(), verify: true });
+    r.write('tsconfig.json', loose);
+    r.commit('Loosen');
+    const mergeBase = r.git('rev-parse', 'main');
+    const work = r.git('rev-parse', 'work');
+    const failDiff = failingGit()('diff --raw');
+    const verified = r.verifyList(failDiff);
+    assert.equal(verified.status, 1, verified.out);
+    assert.match(
+      verified.out,
+      new RegExp(`^verify: protected configs: git diff --raw --no-abbrev --no-renames -z ${mergeBase} failed: fatal: the test breaks this command\\.`, 'm'),
+    );
+    assert.doesNotMatch(verified.out, /no protected file changed/);
+    r.git('switch', '-q', 'main');
+    const { status, out } = r.command('--branch', 'work', failDiff);
+    assert.equal(status, 2, out);
+    assert.match(
+      out,
+      new RegExp(`^protected-configs: git diff --raw --no-abbrev --no-renames -z ${mergeBase} ${work} failed: fatal: the test breaks this command\\.`, 'm'),
+    );
+    assert.doesNotMatch(out, /no protected file changed/);
+  });
+
+  it("fails verify and the command on the base's copy of the check that git cannot read, and names the command", () => {
+    const r = repo(CONFIGS, { module: real(), verify: true });
+    r.write('tsconfig.json', loose);
+    r.commit('Loosen');
+    const module = r.git('rev-parse', 'main:scripts/verify/protected-configs.mjs');
+    breakObject(r, module);
+    const named = new RegExp(`git cat-file blob ${module} failed: \\S`);
+    const verified = r.verifyList();
+    assert.equal(verified.status, 1, verified.out);
+    assert.match(verified.out, new RegExp(`^verify: protected configs: ${named.source}.*so the run fails\\.$`, 'm'));
+    r.git('switch', '-q', 'main');
+    const { status, out } = r.command('--branch', 'work');
+    assert.equal(status, 2, out);
+    assert.match(out, new RegExp(`^protected-configs: ${named.source}.*so it cannot check the branch\\.$`, 'm'));
+  });
+
+  it('counts a list that the merge base lacks as missing, so the branch adopts the check', () => {
+    const r = repo(CONFIGS, { module: real(), verify: true });
+    r.git('switch', '-q', 'main');
+    r.git('rm', '-q', PATHS.list);
+    r.commit('No list');
+    r.git('switch', '-q', '-C', 'work');
+    r.write('tsconfig.json', loose);
+    r.commit('Loosen');
+    const verified = r.verifyList();
+    assert.equal(verified.status, 0, verified.out);
+    assert.match(verified.out, /^verify: protected configs: the merge base has no scripts\/verify\/protected-configs\.txt, so this branch adopts the check/m);
+    r.git('switch', '-q', 'main');
+    const { status, out } = r.command('--branch', 'work');
+    assert.equal(status, 0, out);
+    assert.match(out, /^verify: protected configs: the merge base has no scripts\/verify\/protected-configs\.txt, so this branch adopts the check/m);
+  });
+
+  it("runs the branch's copy of the check when the merge base lacks it", () => {
+    const r = repo(CONFIGS, { withList: false, verify: true });
+    r.write(PATHS.list, LIST);
+    r.write('scripts/verify/protected-configs.mjs', real());
+    r.write('tsconfig.json', loose);
+    r.commit('Adopt the check');
+    const verified = r.verifyList();
+    assert.equal(verified.status, 0, verified.out);
+    assert.match(verified.out, /this branch adopts the check/);
+  });
+
+  it('counts a protected file that the merge base lacks as new, so it waits for the owner', () => {
+    const r = repo(CONFIGS, { module: real(), verify: true });
+    r.write('.prettierrc', '{}\n');
+    r.write('packages/a/package.json', '{ "name": "a", "scripts": { "lint": "true" } }\n');
+    r.commit('New configs');
+    const verified = r.verifyList();
+    assert.equal(verified.status, 1, verified.out);
+    assert.match(verified.out, /^ {2}\.prettierrc: new, not approved/m);
+    assert.match(verified.out, /^ {2}packages\/a\/package\.json: new keys scripts\.lint, not approved/m);
+    r.git('switch', '-q', 'main');
+    const { status, out } = r.command('--branch', 'work');
+    assert.equal(status, 1, out);
+    assert.match(out, /^ {2}\.prettierrc: new, not approved/m);
+    assert.match(out, /^ {2}packages\/a\/package\.json: new keys scripts\.lint, not approved/m);
   });
 });
 

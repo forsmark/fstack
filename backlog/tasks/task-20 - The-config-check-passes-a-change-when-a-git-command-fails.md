@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@worker-20'
 created_date: '2026-12-16T10:14:27Z'
-updated_date: '2026-12-16T10:27:24Z'
+updated_date: '2026-12-16T10:29:52Z'
 labels:
   - practice
 dependencies: []
@@ -26,6 +26,16 @@ In protected-configs.mjs, git() (line 82) returns null on any non-zero exit. A n
 - [ ] #2 A path that is missing at a commit still counts as missing, so the adopting branch and a new protected file keep their verdicts
 - [ ] #3 Tests cover a failed git read of the list, of the diff, and of the base's copy of the check
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. protected-configs.mjs: git() throws GitFailed, which names the command and git's reason. A file at a commit is read with ls-tree, then cat-file: an empty ls-tree means the commit lacks the path, so a missing path stays null and only a real failure throws.
+2. main() of the command: rev-parse --verify --quiet and merge-base keep exit status 1 as not found; any other failure, and a GitFailed from the check, exits 2 and names the command.
+3. verify.mjs: loadGuard reads the base's copy with ls-tree and cat-file, and fails the run when either fails. A thrown error of the check fails the run with its message. Update the fstack template line.
+4. Tests in protected-configs.test.mjs: a broken object of the list, a diff that git refuses (a git shim on PATH), and a broken object of the base's copy of the check, each in the command and in verify. A path missing at the merge base keeps its verdicts in both.
+5. SKILL.md: say that a failed git command fails verify and the command.
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 

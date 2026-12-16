@@ -33,14 +33,15 @@
  * file runs before any check, without the owner's approval. The list prints what changed and each approval. It runs
  * the merge base's copy of verify/protected-configs.mjs, so a branch that
  * changes the check does not change its own run. This file is the branch's
- * own, so the session that merges also runs that check from the base. See
- * verify/protected-configs.mjs.
+ * own, so the session that merges also runs that check from the base. A git
+ * command that the check needs and that fails fails the run, and the run names
+ * it. See verify/protected-configs.mjs.
  *
  * A project edits CONFIG. Keep the rest, and keep the next line: the fstack
  * audit reads it to tell this copy from an older one. The line is a hash of
  * the template's code, without its comments. When you merge in a newer
  * template, take its line too.
- * fstack template ab7d5112bffb
+ * fstack template f34cb774e79b
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -142,18 +143,40 @@ function mergeBaseOf() {
 }
 
 /**
+ * A git command that the check of the protected configs needs. When it fails,
+ * the run fails and names it: a failed read is no missing file.
+ */
+function guardGit(args) {
+  const result = spawnSync('git', args, { cwd: TOP, encoding: 'utf8', maxBuffer: 1 << 28 });
+  if (result.status === 0) return result.stdout;
+  const why =
+    result.error?.message ??
+    (result.stderr ?? '').trim().split('\n').filter(Boolean).pop() ??
+    `exit status ${result.status ?? result.signal}`;
+  console.error(
+    `verify: protected configs: git ${args.join(' ')} failed: ${why}. The check needs that command, so the run fails.`,
+  );
+  process.exit(1);
+}
+
+/**
  * The check of the protected configs, as the merge base holds it, loaded from
  * a temporary copy. The branch's own copy runs only when the base has none, on
- * the branch that adopts the check.
+ * the branch that adopts the check. `ls-tree` lists nothing for a path that the
+ * merge base lacks, and fails only when git cannot read it.
  */
 async function loadGuard(mergeBase) {
   const folder = join(import.meta.dirname, 'verify');
   const own = relative(TOP, join(folder, 'protected-configs.mjs')).split('\\').join('/');
-  const shown = spawnSync('git', ['show', `${mergeBase}:${own}`], { cwd: TOP, encoding: 'utf8' });
-  if (shown.status !== 0) return { folder, module: await import('./verify/protected-configs.mjs') };
+  const entry = guardGit(['ls-tree', '-z', '--full-tree', mergeBase, '--', own])
+    .split('\0')
+    .find((line) => line.slice(line.indexOf('\t') + 1) === own);
+  const [, type, blob] = entry ? entry.slice(0, entry.indexOf('\t')).split(' ') : [];
+  if (type !== 'blob') return { folder, module: await import('./verify/protected-configs.mjs') };
+  const text = guardGit(['cat-file', 'blob', blob]);
   const copy = mkdtempSync(join(tmpdir(), 'verify-guard-'));
   try {
-    writeFileSync(join(copy, 'protected-configs.mjs'), shown.stdout);
+    writeFileSync(join(copy, 'protected-configs.mjs'), text);
     return { folder, module: await import(pathToFileURL(join(copy, 'protected-configs.mjs')).href) };
   } finally {
     rmSync(copy, { recursive: true, force: true });
@@ -284,7 +307,14 @@ if (scope.scripts) commands.push(CONFIG.testScripts);
 const protectedBase = affected ? mergeBase : mergeBaseOf();
 const { folder: guardFolder, module: protectedConfigs } = await loadGuard(protectedBase);
 const guard = protectedConfigs.guardPaths(TOP, guardFolder);
-const configs = protectedConfigs.checkProtectedConfigs({ root: TOP, mergeBase: protectedBase, paths: guard });
+// A check that throws, such as on a git command that failed, fails the run with its message.
+let configs;
+try {
+  configs = protectedConfigs.checkProtectedConfigs({ root: TOP, mergeBase: protectedBase, paths: guard });
+} catch (error) {
+  console.error(`verify: protected configs: ${error.message}. The check could not finish, so the run fails.`);
+  process.exit(1);
+}
 
 // The list. An agent reads it before the run, and puts it in its report.
 const list = [];
