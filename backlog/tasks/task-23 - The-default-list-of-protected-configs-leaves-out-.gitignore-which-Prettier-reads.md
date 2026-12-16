@@ -7,7 +7,7 @@ status: Done
 assignee:
   - '@worker-23'
 created_date: '2026-12-16T10:14:27Z'
-updated_date: '2026-12-16T10:30:13Z'
+updated_date: '2026-12-16T10:45:09Z'
 labels:
   - practice
 dependencies: []
@@ -34,6 +34,8 @@ Prettier 3 skips each file that .gitignore lists, also a tracked file. protected
 2. Add a gitignore-protected line to the update-project audit, modeled on verify-protected, with tests for a list that holds .gitignore and one that leaves it open.
 3. Add a test that the template guard, with the template list, refuses a branch that changes .gitignore until the owner approves it.
 4. Describe the new entry in affected-tests, new-project and update-project, with the adoption step for an existing repo.
+
+5. Second round: merge main (TASK-20) and make the guard count .gitignore as no config, so a new project's first configs still pass.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -48,10 +50,14 @@ AC #2: audit.mjs:771 gitignoreProtectedCheck adds the gitignore-protected line. 
 Checks on a80863b: node --test plugins/fstack/skills/update-project/scripts/audit.test.mjs 64 of 64 pass; node scripts/check-repo.mjs every rule passes; template tests in a scratch repo, node --test "scripts/**/*.test.mjs", 186 of 186 pass. Prettier 3 ignores .gitignore'd files by default (Prettier 3.0 release notes, checked with Context7). The templates make no linter read .gitignore.
 
 Side effect, not fixed here: new-project commits .gitignore in its first commit, and the guard counts a protected .gitignore at the merge base as a config. So the first stack change's configs no longer pass as first configs: in a scratch repo, eslint.config.mjs on a branch was refused, and without .gitignore in the list it passed. The fix belongs in templates/verify/protected-configs.mjs, which counts .gitignore with the guard's files as no config. That file was out of scope for this task.
+
+Second round, side effect fixed: main (1481c26) merged into task-23 without conflicts (cce3492). protected-configs.mjs:314 isGitignore and :341 skip .gitignore at any depth when the guard decides whether the merge base holds a config. Tests in protected-configs.test.mjs: 'passes a new protected file while the merge base holds only .gitignore besides the guard' (:365) fails on main's guard code (ok false) and passes with the change; 'refuses an edit of .gitignore while the merge base holds no other config, and passes it with an approval' (:376) passes. Scratch repo with the template scripts and the new-project .gitignore at the base: eslint.config.mjs added on a branch passes as a first config (exit 0), and a line added to .gitignore on a branch is refused (exit 1). The guard's header, affected-tests, new-project and update-project name .gitignore among the files that count as no config. No template line changed: protected-configs.mjs carries none, and verify.mjs is unchanged.
+
+Checks on fd959f5: node --test plugins/fstack/skills/update-project/scripts/audit.test.mjs 64 of 64 pass; node scripts/check-repo.mjs every rule passes; template tests in a scratch repo, node --test "scripts/**/*.test.mjs", 198 of 198 pass.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-The template list of protected configs now holds .gitignore, because Prettier 3 skips each file that .gitignore lists, so a branch could turn the format check off for a file. Each .gitignore change on a branch now waits for the owner. The update-project audit reports a list that leaves .gitignore open with a gitignore-protected line, and its skill says how an existing repo adds the line, with the owner's approval of the list. affected-tests and new-project describe the entry. Tests: audit 64 of 64, template tests 186 of 186, check-repo passes. Risk: until protected-configs.mjs counts .gitignore as no config, a new project's first lint, format and compiler configs wait for the owner, against what new-project and affected-tests say.
+The template list of protected configs now holds .gitignore, because Prettier 3 skips each file that .gitignore lists, so a branch could turn the format check off for a file. Each .gitignore change on a branch now waits for the owner. The guard counts .gitignore as no config when it decides whether the merge base holds one, so a new project, which holds .gitignore from its first commit, still adds its first lint, format and compiler configs without approval. The update-project audit reports a list that leaves .gitignore open with a gitignore-protected line, and its skill says how an existing repo adds the line and takes the new guard, with the owner's approval of both files. affected-tests and new-project describe both changes. Tests: audit 64 of 64, template tests 198 of 198, check-repo passes.
 <!-- SECTION:FINAL_SUMMARY:END -->
