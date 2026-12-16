@@ -3,9 +3,11 @@ id: TASK-19
 title: >-
   The config check from the base passes a branch that forked before the list
   existed
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@worker-19'
 created_date: '2026-12-16T10:14:26Z'
+updated_date: '2026-12-16T12:21:41Z'
 labels:
   - practice
 dependencies: []
