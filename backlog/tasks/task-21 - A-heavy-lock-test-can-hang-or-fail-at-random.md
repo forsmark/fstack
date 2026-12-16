@@ -1,11 +1,11 @@
 ---
 id: TASK-21
 title: A heavy-lock test can hang or fail at random
-status: In Progress
+status: Done
 assignee:
   - '@worker-21'
 created_date: '2026-12-16T10:14:27Z'
-updated_date: '2026-12-16T10:28:15Z'
+updated_date: '2026-12-16T10:30:36Z'
 labels:
   - practice
 dependencies: []
@@ -21,8 +21,8 @@ The test 'holds the lock until the job ends, also when the command is stopped fi
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The test fails with a message, and never hangs, when the command exits before it takes the lock
-- [ ] #2 The test passes 20 runs in a row while another heavy job keeps the machine busy
+- [x] #1 The test fails with a message, and never hangs, when the command exits before it takes the lock
+- [x] #2 The test passes 20 runs in a row while another heavy job keeps the machine busy
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -40,4 +40,14 @@ The test 'holds the lock until the job ends, also when the command is stopped fi
 
 <!-- SECTION:NOTES:BEGIN -->
 Owner decision on 2026-12-16 (pocket Q48): file the findings of the code review of sieve's fstack update as tasks. Not chosen: fix them at once, or leave them.
+
+AC1 evidence: plugins/fstack/skills/affected-tests/templates/heavy-lock.test.mjs:362-372 waits for the job's start file with a 10 s deadline and fails at once when the command ended first. A scratch copy of heavy-lock.mjs that calls process.exit(3) before it takes the lock: node --test --test-name-pattern='holds the lock until the job ends' fails in 0.13 s with 'the command ended with status 3 before the job started. Its stderr: heavy-lock: broken on purpose for TASK-21'. The test before this change, on the same broken copy, ran until timeout 20 killed it (exit 124, 20.0 s).
+
+AC2 evidence: plugins/fstack/skills/affected-tests/templates/heavy-lock.test.mjs:356-357 and :381-385: the job ends only when the test writes the go file, after it asserted the marker absent and the lock held, so no timing decides the result. With 16 'node -e for(;;){}' processes, one per core of 16, started by pid and killed by pid after: 20 of 20 runs of the test passed in a row (each 133-228 ms; loadavg 5.35 at the end, it lags). Checks: template tests in a scratch repo 186/186 pass; node scripts/check-repo.mjs: every rule passes; audit.test.mjs 62/62.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+The heavy-lock test 'holds the lock until the job ends, also when the command is stopped first' no longer polls flock without a deadline. It waits up to 10 s for a start file that the job writes under the lock, and fails at once with the command's exit status and stderr when the command ends first. The job no longer ends after a 1 s sleep: it waits for a go file that the test writes after it asserted the marker absent and the lock held, with a 30 s cap, and a finally block writes the go file and kills a command that still runs. Only heavy-lock.test.mjs changed; heavy-lock.mjs is unchanged. Verified: a broken command fails the test in 0.13 s with a message (the old test hung until timeout); 20 of 20 runs pass with 16 CPU-bound node processes; template tests 186/186; check-repo passes. Follow-up: none needed for this task; TASK-22 changes heavy-lock.mjs so a job that cannot start prints why.
+<!-- SECTION:FINAL_SUMMARY:END -->
