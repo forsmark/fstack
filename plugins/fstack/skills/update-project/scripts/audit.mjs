@@ -679,6 +679,8 @@ function affectedTestsPart(repo) {
   if (vendored) checks.push(vendored);
   const runs = verifyProtectedCheck(repo);
   if (runs) checks.push(runs);
+  const ignores = gitignoreProtectedCheck(repo);
+  if (ignores) checks.push(ignores);
   checks.push(askRuleCheck(repo));
   const base = /^\s*base:\s*['"]([^'"]+)['"]/m.exec(verify);
   checks.push(baseCheck('scripts/verify.mjs', base ? base[1] : null, mergeStyle(agentText(repo))));
@@ -758,6 +760,27 @@ function verifyProtectedCheck(repo) {
   return open.length === 0
     ? check('verify-protected', 'ok', 'scripts/verify/protected-configs.txt protects verify, the guard and the modules that verify runs')
     : check('verify-protected', 'missing', `scripts/verify/protected-configs.txt does not protect ${open.join(', ')}, so a branch can make verify exit 0 with no check run`);
+}
+
+/** A root and a nested .gitignore: the list must protect both as whole files. */
+export const GITIGNORES = ['.gitignore', 'packages/a/.gitignore'];
+
+/**
+ * Whether the repo's list of protected configs protects .gitignore as a whole
+ * file. Prettier 3 skips each file that .gitignore lists, a tracked file too,
+ * so a branch could turn the format check off for a file with one line there.
+ * A package's format script runs Prettier from the package's folder, where it
+ * reads the package's own .gitignore, so the list must protect a nested one
+ * too. Null when the repo has no list.
+ */
+function gitignoreProtectedCheck(repo) {
+  const text = read(join(repo, 'scripts', 'verify', 'protected-configs.txt'));
+  if (text == null) return null;
+  const list = parseList(text);
+  const open = GITIGNORES.filter((path) => protectionOf(list, path)?.keys.length !== 0);
+  return open.length === 0
+    ? check('gitignore-protected', 'ok', 'scripts/verify/protected-configs.txt protects .gitignore at any depth, which Prettier reads')
+    : check('gitignore-protected', 'missing', `scripts/verify/protected-configs.txt does not protect ${open.join(', ')}, so a branch can turn the format check off for a file by listing it there, as Prettier skips each file that .gitignore lists`);
 }
 
 /** Whether the project's .claude/settings.json asks the owner before an edit of the approvals. */
