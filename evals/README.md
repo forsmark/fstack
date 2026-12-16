@@ -472,8 +472,9 @@ session id in its init event. Remove `~/.claude/session-env/<session id>` and
   run without `--without`.
 - One control run has run, on 2026-12-16: `--without verifier --runs 2`,
   8 sessions, $10.15. Sessions without the rule in CLAUDE.md still called
-  the verifier, and the hidden tests ran on a branch that a session left
-  unmerged. TASK-26 and TASK-27 came out of it. The figures under
+  the verifier, and one session that the deny rules kept from merging
+  scored 0 hidden tests, because they ran on `main`. TASK-26 and TASK-27
+  came out of it. The figures under
   [Results so far](#results-so-far) come from runs without a control arm.
 - The hidden tests check only what the prompt names. Other faults, such as a
   test that the session wrote and that checks nothing, do not lower the
