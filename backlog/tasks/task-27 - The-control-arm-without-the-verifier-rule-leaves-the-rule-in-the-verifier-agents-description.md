@@ -3,11 +3,11 @@ id: TASK-27
 title: >-
   The control arm without the verifier rule leaves the rule in the verifier
   agent's description
-status: In Progress
+status: Done
 assignee:
   - '@worker-27'
 created_date: '2026-12-16T13:01:44Z'
-updated_date: '2026-12-16T13:32:14Z'
+updated_date: '2026-12-16T13:32:33Z'
 labels:
   - global-claude-md
 dependencies: []
@@ -55,4 +55,19 @@ AC3: pluginFiles (evals/lib/arms.mjs:131) throws 'fstack <file> holds ... not 1.
 AC4: node evals/run.mjs --dry-run --without verifier prints '== Arm <arm>: the session loads <sandbox>/plugin/fstack, a copy of /home/forsmark/dev/fstack/plugins/fstack ...' with 'None: the copy is the plugin as it is.' for full and the five cuts for without-verifier (evals/run.mjs:116), and --plugin-dir in each command. Test: evals/run.test.mjs:202.
 
 AC5: the fake claude reports the --plugin-dir agents in /context, writes the debug lines, and logs the copy's texts (evals/fixtures/fake-claude.mjs). Tests cover the arguments (evals/lib/sandbox.test.mjs:251), the copy (evals/lib/sandbox.test.mjs:231, evals/run.test.mjs:253), the cuts (evals/lib/arms.test.mjs:153-197), the source (evals/lib/arms.test.mjs:218) and the residue (evals/run.test.mjs:389). evals/README.md:225 'The plugin copy' describes them, with the source choice, the check (evals/README.md:290) and the data folder in 'What a run leaves behind' (evals/README.md:431).
+
+Checks on the clean tree at bce3e84: node --test "evals/**/*.test.mjs": 112 pass, 0 fail (99 on main). node evals/run.mjs --dry-run --without verifier: exit 0.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Each arm of node evals/run.mjs --without <rule> now loads its own copy of the installed fstack plugin with --plugin-dir, so the verifier arm removes the rule from what the session loads, not only from CLAUDE.md.
+
+- Source: the folder a session loads the plugin from today. fstack's marketplace is a local folder, so the plugin loads in place from /home/forsmark/dev/fstack/plugins/fstack; the cache copy in installed_plugins.json (0.10.0) is stale. Other marketplaces fall back to installPath.
+- Cuts: CUTS[rule].plugin, by file: lines by their first words and sentences with their replacement, each found exactly once or the run stops. The verifier arm cuts the verifier agent's 'Use after a unit of work and before you report it done.', the three step-7 bullets of the orchestrate skill and step 6's pointer to the re-check limit. It keeps the verifier agent, its table row and brief template, and the diagnose skill's 'When a verifier checks the fix'.
+- Check: the /context preflight adds --debug-file and needs the documented 'Plugin "fstack" from --plugin-dir overrides installed version' line, no managed-settings 'ignored' line, and the copy's agents in Custom Agents. Real checks cost 0 and showed fstack:verifier at 142 tokens in the cut copy, 157 in the full copy.
+- Dry run prints each arm's plugin source and cuts. The report names plugins/data/fstack-inline if a run makes it; it is left, since its name is not the run's.
+
+Follow-up: the backlog practice skill and the spec-checks apply reference also name the verifier and stay as installed; the effort arm cuts no plugin text yet, though the orchestrate skill and agent descriptions state effort levels.
+<!-- SECTION:FINAL_SUMMARY:END -->
