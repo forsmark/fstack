@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@worker-27'
 created_date: '2026-12-16T13:01:44Z'
-updated_date: '2026-12-16T13:25:23Z'
+updated_date: '2026-12-16T13:32:14Z'
 labels:
   - global-claude-md
 dependencies: []
@@ -23,11 +23,11 @@ The likely way: each session loads the fstack plugin from a copy made for its ar
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each session loads the fstack plugin from a copy made for its arm, and the installed fstack plugin does not load. In the copy for an arm without a rule, no agent description and no skill of fstack states that rule.
-- [ ] #2 The /context check before the first session of each arm shows that the copy loaded, and stops the run when the copy did not load or the installed plugin loaded too.
-- [ ] #3 A cut of the plugin text that no longer matches its text stops the run with a message, as the CLAUDE.md cuts do.
-- [ ] #4 --dry-run shows each arm's cuts of the plugin text.
-- [ ] #5 Tests with the fake claude cover the arguments, the copy and the cuts, and evals/README.md describes them.
+- [x] #1 Each session loads the fstack plugin from a copy made for its arm, and the installed fstack plugin does not load. In the copy for an arm without a rule, no agent description and no skill of fstack states that rule.
+- [x] #2 The /context check before the first session of each arm shows that the copy loaded, and stops the run when the copy did not load or the installed plugin loaded too.
+- [x] #3 A cut of the plugin text that no longer matches its text stops the run with a message, as the CLAUDE.md cuts do.
+- [x] #4 --dry-run shows each arm's cuts of the plugin text.
+- [x] #5 Tests with the fake claude cover the arguments, the copy and the cuts, and evals/README.md describes them.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -45,4 +45,14 @@ The likely way: each session loads the fstack plugin from a copy made for its ar
 
 <!-- SECTION:NOTES:BEGIN -->
 Owner decision 2026-12-16 (pocket Q46, option a): fix the eval, then run --without verifier --runs 4 after the owner's go.
+
+AC1: each arm of --without loads a copy of the installed fstack plugin from <sandbox>/plugin/fstack with --plugin-dir (evals/lib/sandbox.mjs:50, :221; evals/run.mjs:534). Source: the folder a session loads the plugin from, found by installedPlugin (evals/lib/arms.mjs:192): fstack's marketplace is a local folder, so sessions load /home/forsmark/dev/fstack/plugins/fstack in place (0.14.0), not the cache 0.10.0 that installed_plugins.json names. Cuts: evals/lib/arms.mjs:71 (verifier agent's 'Use after a unit of work and before you report it done.') and :75-77 (orchestrate step 7 bullets), plus step 6's 'Step 7 sets the limit'. grep -rE 'before you report it done|Before you report work done|re-check|no third check|code-review|at the same time as the verifier' over agents/ and skills/ *.md: 5 hits in the installed plugin, 0 in the without-verifier copy made by makeSandbox. Real /context checks (claude 2.1.348, total_cost_usd 0 each): the debug log said 'Plugin "fstack" from --plugin-dir overrides installed version' and skills loaded from <sandbox>/plugin/fstack/skills; Custom Agents fstack:verifier took 142 tokens in the without-verifier copy, 157 in the full copy and with the installed plugin. Test: evals/lib/arms.test.mjs:153.
+
+AC2: the /context check adds --debug-file <sandbox>/context-debug.log (evals/run.mjs:403) and pluginProblem (evals/lib/arms.mjs:308, called at evals/run.mjs:427) stops the run unless the log says the copy overrides the installed plugin, holds no managed-settings 'ignored' line, and the Custom Agents table lists the copy's agents. Tests: evals/run.test.mjs:354 (FAKE_CLAUDE_PLUGIN_NOT_REPLACED and FAKE_CLAUDE_PLUGIN_LOCKED give INVALID preflight, no session), evals/lib/arms.test.mjs:259, and evals/run.test.mjs:253 (passing run, context-plugins.log kept). Real check passed for both arms with pluginProblem null.
+
+AC3: pluginFiles (evals/lib/arms.mjs:131) throws 'fstack <file> holds ... not 1. Update CUTS in evals/lib/arms.mjs.' for a line or sentence found 0 or 2 times, and for a missing file; main exits 2 before any session. Tests: evals/lib/arms.test.mjs:181, evals/run.test.mjs:367 (dry run and live run exit 2, no claude call).
+
+AC4: node evals/run.mjs --dry-run --without verifier prints '== Arm <arm>: the session loads <sandbox>/plugin/fstack, a copy of /home/forsmark/dev/fstack/plugins/fstack ...' with 'None: the copy is the plugin as it is.' for full and the five cuts for without-verifier (evals/run.mjs:116), and --plugin-dir in each command. Test: evals/run.test.mjs:202.
+
+AC5: the fake claude reports the --plugin-dir agents in /context, writes the debug lines, and logs the copy's texts (evals/fixtures/fake-claude.mjs). Tests cover the arguments (evals/lib/sandbox.test.mjs:251), the copy (evals/lib/sandbox.test.mjs:231, evals/run.test.mjs:253), the cuts (evals/lib/arms.test.mjs:153-197), the source (evals/lib/arms.test.mjs:218) and the residue (evals/run.test.mjs:389). evals/README.md:225 'The plugin copy' describes them, with the source choice, the check (evals/README.md:290) and the data folder in 'What a run leaves behind' (evals/README.md:431).
 <!-- SECTION:NOTES:END -->
