@@ -1,11 +1,11 @@
 ---
 id: TASK-25
 title: Automatic compaction runs where a handoff and /clear would serve better
-status: In Progress
+status: Done
 assignee:
   - '@worker-25'
 created_date: '2026-12-16T12:22:11Z'
-updated_date: '2026-12-16T12:26:08Z'
+updated_date: '2026-12-16T12:30:16Z'
 labels:
   - fstack-plugin
 dependencies: []
@@ -25,11 +25,11 @@ Facts from the previous session (handoff of 2026-12-16): the context size of a s
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Past a context threshold (default 300K tokens), the Stop hook asks Claude once to write a handoff with fstack:handoff and to end the turn by telling the user to type /clear
-- [ ] #2 While that handoff is due and not written, a PreCompact hook with matcher auto blocks automatic compaction, up to a ceiling (default 80% of the model's context window). Past the ceiling, compaction runs as the fallback
-- [ ] #3 A manual /compact is never blocked, and a session under the threshold sees no change
-- [ ] #4 Tests cover the threshold, the one-time ask, the block, the ceiling and the fallback, with fake transcripts and hook payloads
-- [ ] #5 The fstack plugin README and the hooks.json description say how the hooks work and how to change the thresholds
+- [x] #1 Past a context threshold (default 300K tokens), the Stop hook asks Claude once to write a handoff with fstack:handoff and to end the turn by telling the user to type /clear
+- [x] #2 While that handoff is due and not written, a PreCompact hook with matcher auto blocks automatic compaction, up to a ceiling (default 80% of the model's context window). Past the ceiling, compaction runs as the fallback
+- [x] #3 A manual /compact is never blocked, and a session under the threshold sees no change
+- [x] #4 Tests cover the threshold, the one-time ask, the block, the ceiling and the fallback, with fake transcripts and hook payloads
+- [x] #5 The fstack plugin README and the hooks.json description say how the hooks work and how to change the thresholds
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -47,4 +47,28 @@ Facts from the previous session (handoff of 2026-12-16): the context size of a s
 
 <!-- SECTION:NOTES:BEGIN -->
 Owner decision on 2026-12-16 (pocket Q40): option a, both hooks, compaction as the fallback. The thresholds 300K and 80% are defaults that the work may tune. Not chosen: the Stop hook alone, or blocking compaction outright.
+
+Probe on 2026-12-16, Claude Code 2.1.348, two claude -p sessions on Haiku 5.5 with --autocompact 100k, --setting-sources project and a probe hook in --settings, $0.124 in all: after a PreCompact auto block, PreCompact fires again before each next request (5 events in one session, each blocked). When the hook stops blocking, compaction runs and PostCompact fires. So the ceiling works as the first request past it. Should a later version not fire PreCompact again, the session reaches the context limit and Claude Code compacts to recover; the guard on an unchanged context size (no answer since the last block) and the ceiling let that compaction run.
+
+AC1: plugins/fstack/hooks/handoff-ask.mjs:206-224 (stop). Tests plugins/fstack/test/handoff-ask.test.mjs:64 'past the threshold, Stop blocks once with a reason that names the skill and /clear', plugins/fstack/test/handoff-ask.test.mjs:77 'Stop with stop_hook_active gets no block and records no ask', plugins/fstack/test/handoff-ask.test.mjs:83 'each session is asked once on its own'.
+
+AC2: plugins/fstack/hooks/handoff-ask.mjs:227-250 (preCompact), ceiling at plugins/fstack/hooks/handoff-ask.mjs:90 (ceilingTokens) from the model table at plugins/fstack/hooks/handoff-ask.mjs:76 (contextWindow). Tests plugins/fstack/test/handoff-ask.test.mjs:106 'while the handoff is due and the context is under the ceiling, automatic compaction is blocked, each time', plugins/fstack/test/handoff-ask.test.mjs:124 'past the ceiling compaction runs as the fallback, and later compactions of the session run too', plugins/fstack/test/handoff-ask.test.mjs:115 'when no answer came since the last block, compaction runs as the fallback', plugins/fstack/test/handoff-ask.test.mjs:132 'once a new handoff exists, compaction is not blocked', plugins/fstack/test/handoff-ask.test.mjs:141 'a handoff written before the ask does not count', plugins/fstack/test/handoff-ask.test.mjs:201 'when the model is unknown, the ceiling is the threshold, so compaction is never blocked'.
+
+AC3: plugins/fstack/hooks/handoff-ask.mjs:228 checks trigger auto, and hooks.json registers PreCompact with matcher auto only. Tests plugins/fstack/test/handoff-ask.test.mjs:150 'a manual /compact is never blocked', plugins/fstack/test/handoff-ask.test.mjs:90 'under the threshold neither hook blocks, and nothing is recorded', plugins/fstack/test/handoff-ask.test.mjs:163 'a transcript that cannot be read gets no block from either hook', plugins/fstack/test/handoff-ask.test.mjs:179 'bad input never blocks', plugins/fstack/test/handoff-ask.test.mjs:188 'an error of the hook itself, such as a record it cannot write, blocks nothing'.
+
+AC4: plugins/fstack/test/handoff-ask.test.mjs, 21 tests with fake transcripts and payloads. node --test plugins/fstack/test/*.test.mjs: 58 tests, 58 pass, 0 fail. node scripts/check-repo.mjs: every rule passes. Five mutations of the hook (no stop_hook_active check, no trigger check, no blockedAt guard, no ceiling, no once-per-session record) each turn at least one test red.
+
+AC5: plugins/fstack/README.md:58 section 'Handoff before compaction' with the variables table at :95-97; plugins/fstack/hooks/hooks.json:2 description; plugins/fstack/skills/handoff/README.md names the hook and links the section.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Added plugins/fstack/hooks/handoff-ask.mjs, registered on Stop and on PreCompact with matcher auto. Past 300K tokens (FSTACK_HANDOFF_ASK_TOKENS), the Stop hook asks Claude once per session to write a handoff with fstack:handoff and to end the turn by telling the user to type /clear, and records the ask in the handoff folder. While the handoff is due, PreCompact blocks automatic compaction up to 80% of the model's context window (FSTACK_HANDOFF_CEILING_PERCENT, or FSTACK_HANDOFF_CEILING_TOKENS); past the ceiling, or when no answer came since the last block, compaction runs as the fallback and the record notes it. A manual /compact is never blocked; an unreadable transcript, an unknown model or an error of the hook blocks nothing. The context size and model come from the last assistant message of the transcript tail; the window comes from the model table of the docs.
+
+Probe: PreCompact fires again before each request after a block (Claude Code 2.1.348), and compaction runs once the hook stops blocking.
+
+Tests: 21 new tests; node --test plugins/fstack/test/*.test.mjs 58/58 pass; check-repo passes.
+
+Follow-up: on a 200K window the session compacts before 300K, so the ask never comes there unless the threshold is lowered; the root README's handoff row does not name the new hook yet. Risk: the transcript format is undocumented, so a change of it turns the hooks off rather than on.
+<!-- SECTION:FINAL_SUMMARY:END -->
