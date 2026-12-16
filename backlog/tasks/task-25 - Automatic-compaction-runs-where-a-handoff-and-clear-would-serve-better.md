@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@worker-25'
 created_date: '2026-12-16T12:22:11Z'
-updated_date: '2026-12-16T12:30:16Z'
+updated_date: '2026-12-16T12:38:47Z'
 labels:
   - fstack-plugin
 dependencies: []
@@ -59,6 +59,14 @@ AC3: plugins/fstack/hooks/handoff-ask.mjs:228 checks trigger auto, and hooks.jso
 AC4: plugins/fstack/test/handoff-ask.test.mjs, 21 tests with fake transcripts and payloads. node --test plugins/fstack/test/*.test.mjs: 58 tests, 58 pass, 0 fail. node scripts/check-repo.mjs: every rule passes. Five mutations of the hook (no stop_hook_active check, no trigger check, no blockedAt guard, no ceiling, no once-per-session record) each turn at least one test red.
 
 AC5: plugins/fstack/README.md:58 section 'Handoff before compaction' with the variables table at :95-97; plugins/fstack/hooks/hooks.json:2 description; plugins/fstack/skills/handoff/README.md names the hook and links the section.
+
+Fix round after verifier and review (commit 8dd3992, after merging main in 72ab154). Owner decision Q44: default ceiling 50% of the window (plugins/fstack/hooks/handoff-ask.mjs:54). Orchestrator decision: default threshold is the smaller of 300K and 60% of a known window (plugins/fstack/hooks/handoff-ask.mjs:82), so 120K on 200K; FSTACK_HANDOFF_ASK_TOKENS still wins.
+
+Review 1: an unchanged size since the last block lets that one compaction run without saving fallbackAt (plugins/fstack/hooks/handoff-ask.mjs:281). Test plugins/fstack/test/handoff-ask.test.mjs:115 'when no answer came since the last block, that one compaction runs, and the hold goes on at a new size'. Review 2: PreCompact with no record, past the threshold and under the ceiling, writes a held record and blocks; Stop asks when the record has no askedAt (plugins/fstack/hooks/handoff-ask.mjs:286, plugins/fstack/hooks/handoff-ask.mjs:239-260). Tests plugins/fstack/test/handoff-ask.test.mjs:125 'a session that passes the threshold within one turn is held first and asked at the next Stop, once' and plugins/fstack/test/handoff-ask.test.mjs:136 'a session asked first is not asked again after PreCompact holds it'. Before the fix, the tests at :115 and :125 failed on the old code: 'pass 21, fail 2', with AssertionError 'Expected values to be strictly equal' at :115 and 'PreCompact holds compaction before any Stop' at :125.
+
+Review 3, 7 and verifier D, E: plugins/fstack/README.md:105 cites the default auto-compact thresholds for 400K, :111 documents the records, :117 lists the limits (headless sessions included, with FSTACK_HANDOFF_ASK_TOKENS=0 to turn them off, since no hook field or documented env var tells them apart; any handoff of the project folder ends the hold; a handoff saved in the system temp folder is not seen). hooks.json description names the records. Review 4: makeDir(handoffDir) before .asked (plugins/fstack/hooks/handoff-ask.mjs:197), safeDir(handoffDir) in readRecord (plugins/fstack/hooks/handoff-ask.mjs:184), test plugins/fstack/test/handoff-ask.test.mjs:194. Review 5: no hold when the ceiling is at or under the threshold, and the Stop reason leaves the hold out (plugins/fstack/hooks/handoff-ask.mjs:252), test plugins/fstack/test/handoff-ask.test.mjs:183. Review 6: output_tokens counted (plugins/fstack/hooks/handoff-ask.mjs:136), test plugins/fstack/test/handoff-ask.test.mjs:317. Review 8: CEILING_PERCENT 0 holds nothing, a bad value counts as 50 (plugins/fstack/hooks/handoff-ask.mjs:118), test plugins/fstack/test/handoff-ask.test.mjs:251. Root README.md handoff row names the hook.
+
+Checks on the clean tree at 8dd3992: node --test plugins/fstack/test/*.test.mjs 62 tests, 62 pass, 0 fail. node scripts/check-repo.mjs: every rule passes.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
