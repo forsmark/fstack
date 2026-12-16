@@ -22,14 +22,17 @@
  * it is at the merge base, so a branch that shortens the list changes nothing
  * for its own run. The list names itself, so a change to it waits for the
  * owner too. A merge base without the list checks nothing: that branch adopts
- * the check, but only while the base lacks the list too. A branch that forked
- * before the base adopted the check has a merge base without the list, and
- * the check cannot see what it changes. Then verify fails and the command
- * exits 2, and both say to merge the base into the branch first, which moves
- * the merge base onto a commit that holds the list. Only a list that the
- * merge base lacks counts as missing: when git fails to read the list, the
- * diff or another file, the check throws GitFailed, and verify and the
- * command fail.
+ * the check, but only while the base lacks the list too, and, for the
+ * command, the HEAD of the checkout that runs it. A branch that forked before
+ * the repo adopted the check has a merge base without the list, and the check
+ * cannot see what it changes. Then the command exits 2 and says to merge the
+ * base into the branch first, which moves the merge base onto a commit that
+ * holds the list. The branch's own verify fails the same way only once the
+ * branch carries a verify.mjs that checks the protected configs: an older one
+ * checks nothing, and the command before the merge is the only stop. Only a
+ * list that the merge base lacks counts as missing: when git fails to read
+ * the list, the diff or another file, the check throws GitFailed, and verify
+ * and the command fail.
  *
  * The check refuses every edit, delete, rename or mode change of a protected
  * file that exists at the merge base, a tightening too. A new protected file
@@ -322,25 +325,40 @@ const isGitignore = (path) => path === '.gitignore' || path.endsWith('/.gitignor
 /**
  * Checks the changes since `mergeBase` against the list and the approvals.
  * The branch is the working tree of `root`, or `commit` when given. `base` is
- * the ref that the branch merges into, such as `main`. Returns
+ * the commit or ref that the branch merges into, and `baseName` names it in
+ * the lines, `base` itself by default. `adoptedAt` lists other commits, each
+ * `{ commit, name }`, whose list also shows that the repo adopted the check,
+ * such as the HEAD of the checkout that runs the command. Returns
  * `{ adopting, ok, changes }`. `adopting` is true when the merge base has no
- * list and `base` has none either: the branch adopts the check. When `base`
- * holds the list and the merge base lacks it, the branch forked before the
- * base adopted the check. Then the result is `{ behind: true, base, ok: false }`
- * with no changes, as the check cannot see them until the branch merges the
- * base in. Without `base`, a merge base without the list counts as adopting.
+ * list, and neither `base` nor a commit of `adoptedAt` has one: the branch
+ * adopts the check. When one of them holds the list and the merge base lacks
+ * it, the branch forked before the repo adopted the check. Then the result is
+ * `{ behind: true, base, holder, ok: false }` with no changes, as the check
+ * cannot see them until the branch merges a base that holds the list. `base`
+ * is then the base's name, and `holder` the name of the first commit that
+ * holds the list. Without `base` and `adoptedAt`, a merge base without the
+ * list counts as adopting.
  * Each change has `path`, `kind` (`changed`, `deleted`, `new` or
  * `mode`), `keys` for a file protected by key, `hash`, and `verdict`:
  * `approved` with its `approval`, `first` for a first config, or `refused`.
  * A git command that fails throws GitFailed.
  */
-export function checkProtectedConfigs({ root, mergeBase, paths = guardPaths(root), commit = null, base = null }) {
+export function checkProtectedConfigs({
+  root,
+  mergeBase,
+  paths = guardPaths(root),
+  commit = null,
+  base = null,
+  baseName = base,
+  adoptedAt = [],
+}) {
   const listText = textAt(root, mergeBase, paths.list);
   if (listText === null) {
-    // Only a base without the list lets the branch adopt the check. A failed read throws.
-    if (base !== null && blobAt(root, base, paths.list) !== null) {
-      return { adopting: false, behind: true, base, ok: false, changes: [] };
-    }
+    // Only a repo whose base and other named commits all lack the list lets the branch adopt the
+    // check. Each reads the committed tree, so an untracked list counts for nothing. A failed read throws.
+    const holders = [...(base === null ? [] : [{ commit: base, name: baseName }]), ...adoptedAt];
+    const holder = holders.find((at) => blobAt(root, at.commit, paths.list) !== null);
+    if (holder) return { adopting: false, behind: true, base: baseName, holder: holder.name, ok: false, changes: [] };
     return { adopting: true, ok: true, changes: [] };
   }
   const list = parseList(listText);
@@ -406,18 +424,28 @@ export function checkProtectedConfigs({ root, mergeBase, paths = guardPaths(root
 /**
  * The lines that verify and the command print for a result. `branch` names
  * the branch that the command checks. Without it, the lines speak of the
- * branch that verify runs on.
+ * branch that verify runs on. `again` says how verify runs again after a
+ * merge, such as the affected list first.
  */
-export function describeProtected(result, paths, { branch = null } = {}) {
+export function describeProtected(result, paths, { branch = null, again = 'run verify again' } = {}) {
   if (result.behind) {
+    const { base, holder } = result;
     const which = branch ?? 'this branch';
-    const then = branch
-      ? `in the checkout of ${branch}, run \`git merge ${result.base}\`, then run this command again`
-      : `run \`git merge ${result.base}\`, then run verify again`;
-    return [
-      `verify: protected configs: ${result.base} holds ${paths.list}, but the merge base of ${which} with ${result.base} does not: ${which} forked before ${result.base} adopted the check, so the check cannot see what ${which} changes, and it fails.`,
-      `verify: merge ${result.base} into ${which} first: ${then}. The merge base then holds the list, and the check reads what ${which} changes.`,
+    const where = branch ? `in the checkout of ${branch}, ` : '';
+    const rerun = branch ? 'run this command again' : again;
+    const lines = [
+      `verify: protected configs: ${holder} holds ${paths.list}, but the merge base of ${which} with ${base} does not: ${which} forked before the repo adopted the check, so the check cannot see what ${which} changes, and it fails.`,
     ];
+    if (holder === base) {
+      lines.push(
+        `verify: merge ${base} into ${which} first: ${where}run \`git merge ${base}\`, then ${rerun}. The merge base then holds the list, and the check reads what ${which} changes.`,
+      );
+    } else {
+      lines.push(
+        `verify: ${base} lacks the list too. Bring ${base} up to ${holder} first, such as by pushing ${holder}, or check against --base ${holder}. Then ${where}run \`git merge ${base}\`, and ${rerun}.`,
+      );
+    }
+    return lines;
   }
   if (result.adopting) {
     return [
@@ -501,10 +529,12 @@ function checkBranch(args) {
   const mergeBase = gitOrNone(root, ['merge-base', baseCommit, commit])?.trim();
   if (!mergeBase) return fail(`${branchRef} has no common commit with ${baseRef}.`);
   const paths = guardPaths(realpathSync(root), dirname(realpathSync(fileURLToPath(import.meta.url))));
-  // The base by a name that a merge can take: the checked-out branch for HEAD, or the commit when HEAD is detached.
-  const baseName =
-    baseRef === 'HEAD' ? (gitOrNone(root, ['symbolic-ref', '--short', '--quiet', 'HEAD'])?.trim() || baseCommit) : baseRef;
-  const result = checkProtectedConfigs({ root, mergeBase, paths, commit, base: baseName });
+  // HEAD by a name that a merge can take: the checked-out branch, or the short commit when HEAD is detached.
+  const headName = head ? gitOrNone(root, ['symbolic-ref', '--short', '--quiet', 'HEAD'])?.trim() || head.slice(0, 12) : null;
+  const baseName = baseRef === 'HEAD' ? headName : baseRef;
+  // The checkout's HEAD counts too: a base such as origin/main can lag behind the main checkout that adopted the check.
+  const adoptedAt = head ? [{ commit: head, name: headName }] : [];
+  const result = checkProtectedConfigs({ root, mergeBase, paths, commit, base: baseCommit, baseName, adoptedAt });
   console.log(`protected-configs: ${branchRef} against ${baseRef}, from the merge base ${mergeBase.slice(0, 12)}:`);
   for (const line of describeProtected(result, paths, { branch: branchRef })) console.log(line);
   // A branch that forked before the base adopted the check cannot be checked until it merges the base in.
