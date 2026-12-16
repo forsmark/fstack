@@ -3,10 +3,11 @@ id: TASK-27
 title: >-
   The control arm without the verifier rule leaves the rule in the verifier
   agent's description
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@worker-27'
 created_date: '2026-12-16T13:01:44Z'
-updated_date: '2026-12-16T13:06:22Z'
+updated_date: '2026-12-16T13:21:51Z'
 labels:
   - global-claude-md
 dependencies: []
