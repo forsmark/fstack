@@ -1,11 +1,11 @@
 ---
 id: TASK-24
 title: A test can change after its red step
-status: In Progress
+status: Done
 assignee:
   - '@worker-24'
 created_date: '2026-12-16T10:03:05Z'
-updated_date: '2026-12-17T08:38:09Z'
+updated_date: '2026-12-17T08:38:18Z'
 labels:
   - practice
 dependencies: []
@@ -43,10 +43,10 @@ Design, decided before the build:
 Not chosen: freezing whole files (blocks a later red step that changes an older test); freezing test blocks by title (needs a parser for each runner, and leaves helpers and top-level values open); a PreToolUse hook (the owner chose verify).
 
 Build:
-- [ ] apply.md: commit the red step with its trailers; the verifier runs each break-list test at its red commit
-- [ ] templates/verify/frozen-tests.mjs and its test; verify.mjs runs it; record.test.mjs end-to-end tests; protected-configs.txt and guardPaths protect it
-- [ ] affected-tests SKILL.md and README.md
-- [ ] new-project SKILL.md and templates/AGENTS.md; update-project SKILL.md, audit.mjs and audit.test.mjs; fstack template lines
+- [x] apply.md: commit the red step with its trailers; the verifier runs each break-list test at its red commit
+- [x] templates/verify/frozen-tests.mjs and its test; verify.mjs runs it; record.test.mjs end-to-end tests; protected-configs.txt and guardPaths protect it
+- [x] affected-tests SKILL.md and README.md
+- [x] new-project SKILL.md and templates/AGENTS.md; update-project SKILL.md, audit.mjs and audit.test.mjs; fstack template lines
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -62,3 +62,13 @@ AC3: apply.md:89 puts on the break list each test with the commit that froze it 
 
 AC4: new-project copies the templates, so verify runs the check; templates/verify/protected-configs.txt:65 and guardPaths protect scripts/verify/frozen-tests.mjs; new-project/templates/AGENTS.md:28 has the section 'Frozen tests'; new-project/SKILL.md:155 says so. audit.mjs:681 adds the 'frozen-tests' check, :48 the rule 'rule-frozen-tests', :732 adds the file to VERIFY_RUNS, and templateCheck reports the missing files. audit.test.mjs 'a repo without the frozen-test check misses it' and 'a verify.mjs that names the frozen-test check only in a comment does not run it' fail on main's audit.mjs and pass now; the audit suite has 68 pass.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+The red step of the apply practice now commits the test with its stub code and a `Red-step: <test file>` trailer, and that commit freezes the lines it added or changed. The affected verify (and the full one) runs templates/verify/frozen-tests.mjs before any command: it fails when a later commit or the working tree changes or removes a frozen line, or a trailer names a file its commit does not change, unless the owner approved the file with a `<hash> <path> <date> <reason>` line in config-approvals.txt. The list names each frozen test with its red commit, and each changed line. Adding tests to a frozen file needs no approval. The verifier runs each break-list test at the commit that froze it. The check lives in verify only, as the owner decided; frozen-tests.mjs is a protected config and a guard file, so the merge hook refuses a branch that changes it. new-project sets it up (templates, protected list, AGENTS.md section), and the update-project audit reports a repo without it (frozen-tests, file-verify/frozen-tests.*, verify-protected, rule-frozen-tests).
+
+Checks on the clean tree: the template suite in a scratch repo, 271 pass; audit.test.mjs, 68 pass; plugins/spec-checks/test, 304 pass with the main checkout's node_modules (the worktree has none, and 16 TypeScript tests fail there for that reason only); scripts/*.test.mjs, 67 pass; check-repo passes; the eval dry run prints every cut, and none cuts apply.md.
+
+Follow-up: plugins/fstack/agents/verifier.md still says to break the code only; it could name the run at the commit that froze each test. The freeze does not see added lines that change a test, such as an early return, nor a helper outside the red step's lines; only the review sees them.
+<!-- SECTION:FINAL_SUMMARY:END -->
