@@ -526,8 +526,10 @@ function checkBranch(args) {
   // This file must be the base's copy, so the code that checks is code the branch did not change.
   // `--as` names the path of the base's copy for a copy outside the checkout, such as the one that
   // the merge hook takes from HEAD: its text must equal that copy's, and the list beside that copy counts.
+  // merge-hook.sh finds the next call in HEAD's copy to tell a copy that takes --as from an older one.
   const as = valueOf('--as');
-  if (as !== undefined && (!as || as.startsWith('--'))) return fail('--as needs the path of the check, such as --as scripts/verify/protected-configs.mjs.');
+  const asGiven = args.some((arg) => arg === '--as' || arg.startsWith('--as='));
+  if (asGiven && (!as || as.startsWith('--'))) return fail('--as needs the path of the check, such as --as scripts/verify/protected-configs.mjs.');
   const self = as ?? relative(realpathSync(root), realpathSync(fileURLToPath(import.meta.url))).split('\\').join('/');
   const atBase = self.startsWith('../') ? null : textAt(root, baseCommit, self);
   if (atBase === null) {

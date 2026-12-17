@@ -83,17 +83,23 @@ It reads the branch's last commit, with the main checkout's copy of the code and
 
 ### The merge hook
 
-The merge hook runs that command by itself, so a merge does not rest on a session that remembers it. `scripts/verify/merge-hook.sh` is its source. Each clone installs it once, in the main checkout, as the `prepare-commit-msg` hook of the repo:
+The merge hook runs the check by itself, so a merge does not rest on a session that remembers it. `scripts/verify/merge-hook.sh` is its source. Each clone installs it once, from the root of the main checkout, as the `prepare-commit-msg` hook in the repo's own hooks folder. The command refuses when `core.hooksPath` is set:
 
 ```sh
-hook="$(git rev-parse --git-path hooks)/prepare-commit-msg"
-cp scripts/verify/merge-hook.sh "$hook" && chmod +x "$hook"
+if [ -n "$(git config core.hooksPath)" ]; then
+  echo "core.hooksPath is set, so git reads no hook from the repo's own hooks folder. Ask the owner." >&2; false
+else
+  hooks="$(git rev-parse --git-common-dir)/hooks" && mkdir -p "$hooks" &&
+    cp scripts/verify/merge-hook.sh "$hooks/prepare-commit-msg" && chmod +x "$hooks/prepare-commit-msg"
+fi
 ```
 
-Then each `git merge --no-ff <branch>` in the main checkout runs the check on the branch before git makes the merge commit. When the check exits 1 or 2, git commits no merge, and the output names each refused file. Run `git merge --abort`, then fix the branch or ask the owner. When the check says that the branch forked before the base adopted the check, merge the base into the branch in its worktree, and merge again.
+Then each `git merge --no-ff <branch>` in the main checkout runs the check before git makes the merge commit. When the check exits 1 or 2, git commits no merge, and the output names the branch and each refused file. Run `git merge --abort`, then fix the branch or ask the owner.
 
 - git runs `prepare-commit-msg` before the merge commit of `git merge`, and before the `git commit` that ends a merge after a conflict or after `--no-commit`. `--no-verify` skips `pre-merge-commit` and `pre-commit`, but not this hook.
-- When the hook runs, the working tree already holds the merged files, and the branch can change them. So the hook runs HEAD's committed copy of `verify/protected-configs.mjs`, from a temporary folder, with `--as`.
+- The hook checks what the merge commits: a temporary commit of the index, on HEAD and each merged commit. So an edit made while resolving a conflict, or after `--no-commit`, counts too. The check reads that commit against HEAD: HEAD's list, the approval lines that the merge adds, and each protected file whose content the merge changes. So a branch that forked before the base adopted the check is checked in full. When both sides changed one protected file, the merged content differs from what the branch's approval names, and it waits for the owner: merge the base into the branch, and have the owner approve the result there.
+
+- When the hook runs, the working tree already holds the merged files, and the branch can change them. So the hook runs HEAD's committed copy of `verify/protected-configs.mjs`, from a temporary folder, with `--as`. A copy of the check from before `--as` cannot run from there, so the hook says so and checks nothing. That is the case on the merge that brings the new check in, as in an update of an older project.
 - The hook lives in the repo's own hooks folder, which no branch changes. A versioned folder that `core.hooksPath` names would not do: git looks the hook up after the merge wrote the branch's files, so it runs the branch's copy of the hook.
 - A merge in a linked worktree runs no check, such as the merge that brings the base into a task branch. A HEAD without the check, as before the repo adopted it, runs none either.
 

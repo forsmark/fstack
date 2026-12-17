@@ -635,7 +635,11 @@ describe('the command', () => {
     const bare = run(real());
     assert.equal(bare.status, 2, bare.out);
     assert.match(bare.out, /is not at HEAD/);
-    assert.equal(run(real(), '--as').status, 2);
+    for (const flag of [['--as'], ['--as='], ['--as', '--base', 'HEAD']]) {
+      const none = run(real(), ...flag);
+      assert.equal(none.status, 2, none.out);
+      assert.match(none.out, /--as needs the path of the check/);
+    }
   });
 
   it('refuses without a branch it can find', () => {

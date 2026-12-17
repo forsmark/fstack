@@ -140,11 +140,15 @@ cp ${CLAUDE_SKILL_DIR}/templates/settings.json .claude/settings.json
 Then install the merge hook, so each merge into `main` runs the protected-config check of `main` by itself:
 
 ```bash
-hook="$(git rev-parse --git-path hooks)/prepare-commit-msg"
-cp scripts/verify/merge-hook.sh "$hook" && chmod +x "$hook"
+if [ -n "$(git config core.hooksPath)" ]; then
+  echo "core.hooksPath is set, so git reads no hook from the repo's own hooks folder. Ask the owner." >&2; false
+else
+  hooks="$(git rev-parse --git-common-dir)/hooks" && mkdir -p "$hooks" &&
+    cp scripts/verify/merge-hook.sh "$hooks/prepare-commit-msg" && chmod +x "$hooks/prepare-commit-msg"
+fi
 ```
 
-git keeps hooks out of a clone, so a fresh clone installs the hook again with the same two lines. `AGENTS.md` says so.
+A new repo has no `core.hooksPath`, so the command installs the hook. git keeps hooks out of a clone, so a fresh clone installs the hook again with the same command, from the header of `scripts/verify/merge-hook.sh`. `AGENTS.md` says so.
 
 verify now checks the protected configs: it fails when a branch changes a lint, format or compiler config, `.gitignore`, which Prettier reads, the vendored spec-checks CLI, the `checks`, `extra` and `baseRefs` keys of `openspec/checks.json`, or the guard itself with `scripts/heavy-lock.mjs` and `scripts/verify/record.mjs`, without the owner's approval. The CLI, `openspec/checks.json`, `.gitignore` and the guard's files count as no config, so they leave the first configs open. An edit of `.gitignore` still waits for the owner. Leave `scripts/verify/protected-configs.txt` as it is. The repo has no config yet, so the first stack change adds its configs as first configs. The `AGENTS.md` template already holds the rule on approvals, and the rule on the merge hook, which runs `node scripts/verify/protected-configs.mjs --branch <branch>` with the code of `main` before each merge commit.
 
@@ -159,7 +163,7 @@ node tools/spec-checks/bin/spec-checks verify
 node --test "scripts/**/*.test.mjs"
 openspec validate --specs --strict
 backlog doctor
-cmp scripts/verify/merge-hook.sh "$(git rev-parse --git-path hooks)/prepare-commit-msg"
+cmp scripts/verify/merge-hook.sh "$(git rev-parse --git-common-dir)/hooks/prepare-commit-msg"
 ```
 
 The spec checks say "no base" until `main` has a commit. Step 10 makes the first one, so that is expected.

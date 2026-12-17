@@ -43,7 +43,8 @@ const AGENT_RULES = [
   { id: 'rule-worktrees', what: 'worktrees go in .claude/worktrees/', test: /\.claude\/worktrees/ },
   // rule-merges is read with namesMerges in agentFilesPart.
   { id: 'rule-config-approvals', what: 'only the session that talks with the owner approves a protected config change', test: /config-approvals/ },
-  { id: 'rule-config-merge', what: 'each merge runs the protected-config check of the base through the merge hook', test: /merge-hook\.sh/ },
+  // The merge hook, or, in a repo whose hooks cannot hold it, the session that merges runs the check by hand.
+  { id: 'rule-config-merge', what: 'each merge runs the protected-config check of the base, through the merge hook or by hand', test: /merge-hook\.sh|protected-configs\.mjs --branch/ },
   { id: 'rule-word-checks', what: 'a word that conflicts with the glossary, or is vague, goes to the owner', test: /propose one exact term/ },
   { id: 'rule-glossary-content', what: 'the glossary holds only domain words, each defined in one or two sentences', test: /general programming terms/ },
   { id: 'rule-characters', what: 'invisible characters are written as braced escapes', test: /braced escape|\\u\{/ },
@@ -707,10 +708,10 @@ export const VENDORED_CLI = 'tools/spec-checks/bin/spec-checks';
 export const SPEC_CHECKS_KEYS = ['checks', 'extra', 'baseRefs'];
 
 /**
- * The files that verify runs before any check, and the guard. An early exit in
- * one of them passes verify with no check run, so the list protects each as a
- * whole file. verify/affected.mjs stays open, because agents add EXTRA_TESTS
- * entries there.
+ * The files that verify runs before any check, and the guard with the source
+ * of the merge hook. An early exit in one of them passes verify or the merge
+ * hook with no check run, so the list protects each as a whole file.
+ * verify/affected.mjs stays open, because agents add EXTRA_TESTS entries there.
  */
 export const VERIFY_RUNS = [
   'scripts/verify.mjs',
@@ -718,6 +719,7 @@ export const VERIFY_RUNS = [
   'scripts/verify/record.mjs',
   'scripts/verify/protected-configs.mjs',
   'scripts/verify/protected-configs.txt',
+  'scripts/verify/merge-hook.sh',
 ];
 
 /**
@@ -760,7 +762,7 @@ function verifyProtectedCheck(repo) {
   const open = VERIFY_RUNS.filter((path) => protectionOf(list, path)?.keys.length !== 0);
   return open.length === 0
     ? check('verify-protected', 'ok', 'scripts/verify/protected-configs.txt protects verify, the guard and the modules that verify runs')
-    : check('verify-protected', 'missing', `scripts/verify/protected-configs.txt does not protect ${open.join(', ')}, so a branch can make verify exit 0 with no check run`);
+    : check('verify-protected', 'missing', `scripts/verify/protected-configs.txt does not protect ${open.join(', ')}, so a branch can make verify or the merge hook that a clone installs exit 0 with no check run`);
 }
 
 /** A root and a nested .gitignore: the list must protect both as whole files. */

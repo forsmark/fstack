@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, describe, it } from 'node:test';
@@ -16,7 +16,7 @@ const CHECK = join(import.meta.dirname, 'protected-configs.mjs');
 /** The install command from the hook's header. */
 const INSTALL = readFileSync(HOOK, 'utf8')
   .split('\n')
-  .filter((line) => /^# {3}\S/.test(line))
+  .filter((line) => /^# {3}/.test(line))
   .map((line) => line.slice('#   '.length))
   .join('\n');
 
@@ -39,9 +39,10 @@ let count = 0;
 /**
  * A repository whose `main` holds the real check, its list, a tsconfig.json
  * and the hook, installed. The checkout is on the branch `work`, made from
- * `main`. With `check: false`, `main` holds no check.
+ * `main`. With `check: false`, `main` holds no check. `check` as a string is
+ * the text of `main`'s check.
  */
-function repo({ check = true } = {}) {
+function repo({ check = true, install = true } = {}) {
   const root = join(scratch, `repo-${++count}`);
   mkdirSync(root);
   const run = (cmd, args, cwd = root) => {
@@ -64,14 +65,16 @@ function repo({ check = true } = {}) {
   write('tsconfig.json', '{ "compilerOptions": { "strict": true } }\n');
   write('scripts/verify/merge-hook.sh', readFileSync(HOOK, 'utf8'));
   if (check) {
-    write('scripts/verify/protected-configs.mjs', readFileSync(CHECK, 'utf8'));
+    write('scripts/verify/protected-configs.mjs', typeof check === 'string' ? check : readFileSync(CHECK, 'utf8'));
     write('scripts/verify/protected-configs.txt', LIST);
     write('scripts/verify/config-approvals.txt', '# approvals\n');
   }
   git('init', '-q', '-b', 'main');
   commit('Start');
-  const installed = run('sh', ['-c', INSTALL]);
-  assert.equal(installed.status, 0, installed.out);
+  if (install) {
+    const installed = run('sh', ['-c', INSTALL]);
+    assert.equal(installed.status, 0, installed.out);
+  }
   git('switch', '-q', '-c', 'work');
   /** Back on main, with a commit of its own, so a merge cannot fast-forward. */
   const toMain = () => {
@@ -92,6 +95,24 @@ describe('the merge hook', () => {
     assert.equal(readFileSync(join(r.root, hook), 'utf8'), readFileSync(HOOK, 'utf8'));
   });
 
+  it('refuses to install while core.hooksPath names a folder, and writes no hook', () => {
+    const r = repo({ install: false });
+    r.git('config', 'core.hooksPath', '.githooks');
+    const { status, out } = r.run('sh', ['-c', INSTALL]);
+    assert.notEqual(status, 0, out);
+    assert.match(out, /core\.hooksPath/);
+    assert.equal(existsSync(join(r.root, '.githooks', 'prepare-commit-msg')), false);
+    assert.equal(existsSync(join(r.root, '.git', 'hooks', 'prepare-commit-msg')), false);
+  });
+
+  it('installs into a hooks folder that does not exist yet', () => {
+    const r = repo({ install: false });
+    rmSync(join(r.root, '.git', 'hooks'), { recursive: true, force: true });
+    const { status, out } = r.run('sh', ['-c', INSTALL]);
+    assert.equal(status, 0, out);
+    assert.equal(readFileSync(join(r.root, '.git', 'hooks', 'prepare-commit-msg'), 'utf8'), readFileSync(HOOK, 'utf8'));
+  });
+
   it('stops the merge commit of a branch that the check refuses, and names the refused file', () => {
     const r = repo();
     r.write('tsconfig.json', LOOSE);
@@ -100,7 +121,7 @@ describe('the merge hook', () => {
     const before = r.head();
     const { status, out } = r.run('git', ['merge', '--no-ff', '-m', 'Merge work', 'work']);
     assert.notEqual(status, 0, out);
-    assert.match(out, /^merge hook: checks the protected configs of work with the check of HEAD\.$/m);
+    assert.match(out, /^merge hook: checks the merge of work with the check of HEAD\.$/m);
     assert.match(out, /^ {2}tsconfig\.json: changed, not approved/m);
     assert.match(out, /git commits no merge\. Run `git merge --abort`/);
     assert.equal(r.head(), before, 'the merge made no commit');
@@ -119,6 +140,18 @@ describe('the merge hook', () => {
     assert.match(out, /protected configs: no protected file changed/);
     assert.equal(r.git('rev-parse', 'HEAD^1'), before);
     assert.equal(r.git('rev-parse', 'HEAD^2'), r.git('rev-parse', 'work'));
+  });
+
+  it('passes a config change with the approval that the branch adds', () => {
+    const r = repo();
+    r.write('tsconfig.json', LOOSE);
+    const hash = r.git('hash-object', 'tsconfig.json');
+    r.write('scripts/verify/config-approvals.txt', `# approvals\n${hash} tsconfig.json 2026-12-17 the owner said yes\n`);
+    r.commit();
+    r.toMain();
+    const { status, out } = r.run('git', ['merge', '--no-ff', '-m', 'Merge work', 'work']);
+    assert.equal(status, 0, out);
+    assert.match(out, /tsconfig\.json: changed, approved on this branch on 2026-12-17: the owner said yes/);
   });
 
   it("runs HEAD's copy of the check, so a branch that changes the check to pass everything still stops", () => {
@@ -169,6 +202,37 @@ describe('the merge hook', () => {
     assert.notEqual(ended.status, 0, ended.out);
     assert.match(ended.out, /tsconfig\.json: changed, not approved/);
     assert.equal(r.head(), before);
+  });
+
+  it('checks what the merge commits, so a config edited after --no-commit stops it too', () => {
+    const r = repo();
+    r.write('src/a.js', 'export const a = 1;\n');
+    r.commit();
+    r.toMain();
+    const before = r.head();
+    const merged = r.run('git', ['merge', '--no-commit', '--no-ff', 'work']);
+    assert.equal(merged.status, 0, merged.out);
+    r.write('tsconfig.json', LOOSE);
+    r.git('add', 'tsconfig.json');
+    const ended = r.run('git', ['commit', '-m', 'Merge work']);
+    assert.notEqual(ended.status, 0, ended.out);
+    assert.match(ended.out, /^ {2}tsconfig\.json: changed, not approved/m);
+    assert.match(ended.out, /the merge of work/);
+    assert.equal(r.head(), before);
+  });
+
+  it('skips, and says why, while HEAD holds a check older than --as, as on the merge that brings the new check in', () => {
+    const check = readFileSync(CHECK, 'utf8');
+    const old = check.replace("valueOf('--as')", 'undefined');
+    assert.notEqual(old, check, 'the anchor of --as is in the check');
+    const r = repo({ check: old });
+    r.write('src/a.js', 'export const a = 1;\n');
+    r.commit();
+    r.toMain();
+    const { status, out } = r.run('git', ['merge', '--no-ff', '-m', 'Merge work', 'work']);
+    assert.equal(status, 0, out);
+    assert.match(out, /older than the merge hook, so the hook checks nothing on this merge/);
+    assert.equal(r.git('rev-parse', 'HEAD^2'), r.git('rev-parse', 'work'));
   });
 
   it('checks nothing in a linked worktree, where the base comes into a task branch', () => {
