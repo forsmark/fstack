@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@worker-37'
 created_date: '2026-12-16T10:14:30Z'
-updated_date: '2026-12-17T08:05:43Z'
+updated_date: '2026-12-17T08:06:17Z'
 labels:
   - practice
 dependencies:
@@ -36,4 +36,6 @@ AC1: heavy-lock.mjs:87-92 sets the default lock to ${homedir()}/.cache/fstack-he
 AC2: LOCK_FILE = process.env.HEAVY_LOCK_FILE ?? MACHINE_LOCK_FILE (heavy-lock.mjs:92); openLock opens that path as before. heavy-lock.test.mjs:629 runs with HEAVY_LOCK_FILE and a temp HOME: the lock at that path is held while the job runs, and no ~/.cache/fstack-heavy-lock is made. The older suites that set HEAVY_LOCK_FILE (the heavy-lock command, a job that cannot start, a job that a signal ends) still pass.
 
 AC3: heavy-lock.test.mjs:578 'makes a job of a second project wait for the job of the first' copies heavy-lock.mjs into two git repos, project-a and project-b, with HOME at a temp folder, and shows that the second job waits ('another heavy job holds <temp HOME>/.cache/fstack-heavy-lock/heavy.lock') and runs only after the first ended. On the code of main it fails: 'the second job did not wait for the first: it ended with 1. Its stderr: (none)'. On the new code it passes.
+
+AC4, not checked: the task's scope leaves both docs to the TASK-16 worker. They match the code at new-project templates/AGENTS.md:14 ('Heavy jobs wait for one machine-wide lock'), affected-tests SKILL.md:19 ('Only one heavy job runs at a time on a machine', for one user: the lock lives under each user's own ~/.cache), SKILL.md:193 ('The machine-wide lock.') and SKILL.md:213 (the AGENTS.md line). SKILL.md:233 does not match: 'The lock and the records live under `~/.cache/<name>/`, where `<name>` is the folder name of the main checkout.' The lock now lives at ~/.cache/fstack-heavy-lock/heavy.lock; only the records stay under ~/.cache/<name>/. AC4 is met when that line changes.
 <!-- SECTION:NOTES:END -->
