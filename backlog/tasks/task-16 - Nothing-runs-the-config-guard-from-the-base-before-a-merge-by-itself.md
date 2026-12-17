@@ -1,11 +1,11 @@
 ---
 id: TASK-16
 title: Nothing runs the config guard from the base before a merge by itself
-status: In Progress
+status: Done
 assignee:
   - '@worker-16'
 created_date: '2026-12-07T12:48:42Z'
-updated_date: '2026-12-17T08:07:29Z'
+updated_date: '2026-12-17T08:08:05Z'
 labels:
   - practice
 dependencies: []
@@ -56,3 +56,17 @@ AC3: plugins/fstack/skills/new-project/SKILL.md:140 installs the hook and :162 c
 
 AC4: plugins/fstack/skills/new-project/templates/AGENTS.md:23-24 and the Branches and merges line name the merge hook; plugins/backlog/skills/practice/SKILL.md:121 (After the merge) names it, with git merge --abort and --no-ff. audit rule-config-merge now reads merge-hook.sh.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Each merge of a branch into the base in the main checkout now runs the base's protected-config check by itself, through a git hook. verify/merge-hook.sh is installed as the clone's prepare-commit-msg hook in the repo's own hooks folder. It runs HEAD's committed copy of protected-configs.mjs, from a temporary folder with the new --as option, on each commit that MERGE_HEAD names. When the check exits 1 or 2, git commits no merge, and the output names each refused file.
+
+Choice: a hook, with no merge script. Tried on git 2.53: prepare-commit-msg runs on the merge commit of git merge --no-ff, on the git commit that ends a conflicted or --no-commit merge, and with --no-verify, and MERGE_HEAD is there each time. pre-merge-commit has none of these. A versioned core.hooksPath folder fails, because git runs the merged branch's copy of the hook. A merge script would be one more command for the session to remember, which is the gap this task closes.
+
+Changes: merge-hook.sh and its test (8 tests), --as in protected-configs.mjs with a test, merge-hook.sh in the default list and guardPaths. The affected-tests SKILL.md has a section on the merge hook, a set-up step and its gaps, and the exit-2 wording now includes a throw. new-project installs and checks the hook. The audit has a merge-hook line (missing, old, differs for a foreign hook or core.hooksPath, missing when it is not executable), and rule-config-merge reads merge-hook.sh. update-project SKILL.md adopts it. The AGENTS.md template and the backlog practice's After the merge name the hook. The affected-tests, new-project and update-project READMEs follow.
+
+Checks on a clean tree: template suite in a scratch repo 223 pass; audit.test.mjs 65 pass; backlog tests 44 pass; scripts/*.test.mjs 67 pass; check-repo every rule passes; evals dry run --without verifier exits 0.
+
+Follow-up: (1) The hook runs no check on a fast-forward, in a fresh clone until it is installed, with core.hooksPath set, in a linked worktree, or on a squash, rebase or cherry-pick. SKILL.md lists these gaps. verify.mjs could install the hook in a fresh clone. (2) The audit's verify-protected line does not ask that the list protect scripts/verify/merge-hook.sh, so an older list leaves it open. (3) A project with a prepare-commit-msg hook of its own, such as from husky, needs a way to chain the two hooks.
+<!-- SECTION:FINAL_SUMMARY:END -->
