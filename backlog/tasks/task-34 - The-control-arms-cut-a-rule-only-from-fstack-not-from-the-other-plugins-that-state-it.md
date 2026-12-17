@@ -3,10 +3,11 @@ id: TASK-34
 title: >-
   The control arms cut a rule only from fstack, not from the other plugins that
   state it
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@worker-34'
 created_date: '2026-12-16T13:37:25Z'
-updated_date: '2026-12-17T07:50:28Z'
+updated_date: '2026-12-17T08:58:20Z'
 labels:
   - global-claude-md
 dependencies:
