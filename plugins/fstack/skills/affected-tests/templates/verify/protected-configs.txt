@@ -55,6 +55,10 @@ scripts/verify.mjs
 scripts/verify/protected-configs.mjs
 scripts/verify/protected-configs.txt
 scripts/verify/merge-hook.sh
+# husky's prepare-commit-msg, which calls the merge hook while core.hooksPath
+# sends git to husky. git runs the merged branch's copy of it. With another
+# folder in core.hooksPath, add a line for the hook there that calls it.
+.husky/prepare-commit-msg
 
 # The modules that verify.mjs imports and runs before any check: an early exit
 # in one of them passes verify with no check run. frozen-tests.mjs is the check
