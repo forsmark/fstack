@@ -1,10 +1,11 @@
 ---
 id: TASK-29
 title: A change under backlog/ runs every test in an affected verify
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@worker-29'
 created_date: '2026-12-16T10:14:30Z'
-updated_date: '2026-12-17T07:50:27Z'
+updated_date: '2026-12-17T07:51:37Z'
 labels:
   - practice
 dependencies: []
