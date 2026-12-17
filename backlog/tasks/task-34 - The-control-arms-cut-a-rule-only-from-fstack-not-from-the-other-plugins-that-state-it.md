@@ -7,7 +7,7 @@ status: Done
 assignee:
   - '@worker-34'
 created_date: '2026-12-16T13:37:25Z'
-updated_date: '2026-12-17T09:11:17Z'
+updated_date: '2026-12-17T09:47:14Z'
 labels:
   - global-claude-md
 dependencies:
@@ -40,6 +40,15 @@ AC2: pluginProblem (arms.mjs:427), called at run.mjs:437, checks each copy: the 
 AC3: pluginFiles (arms.mjs:187) throws "<plugin> <file> holds N lines that start with ..., not 1" or "holds \"...\" N times, not 1. Update CUTS in evals/lib/arms.mjs." for every plugin; run.test.mjs:518 shows a changed pocket, backlog and spec-checks copy stop both --dry-run and a live run with exit 2 and no claude call; arms.test.mjs:258 the same at the function. node evals/run.mjs --dry-run --without verifier prints the cuts of fstack, backlog and spec-checks and "None" for pocket; --without pocket prints the four register.tsx line cuts and the sentence cut; both exit 0.
 
 AC4: the fake claude (evals/fixtures/fake-claude.mjs) takes one --plugin-dir per copy and fakes each copy's debug lines, agents, skills, module and tools, with FAKE_CLAUDE_PLUGIN_* variables that name one plugin. Tests: arms.test.mjs:176-298, :323, :397-435; sandbox.test.mjs:268-320; run.test.mjs:480-549. evals/README.md "The plugin copies" (:273) says how each copy loads and what each arm cuts; the Limits bullet that named pocket, backlog and spec-checks is gone, and only the effort arm stays there (:707, TASK-35). Checks on the clean tree at b0a03e8: node --test "evals/**/*.test.mjs" 165 pass 0 fail; node scripts/check-repo.mjs "every rule passes"; both dry runs exit 0.
+
+Fix round 2026-12-17 (121979b, after merging main at d07d8b8). Five review nits:
+1. The pocket arm also cuts "your default" from the Rules bullet on meanwhile, the meanwhile field description and the deny message for a missing meanwhile (CUTS pocket, evals/lib/arms.mjs). POCKET_RULE in arms.test.mjs now holds /your default/.
+2. pluginFiles judges each line cut on the source file; a run of cut lines between blank lines takes the blank line after it. New tests: written-out text of the cut apply.md section and the pocket ASK_DESCRIPTION, no "\n\n\n" in a cut file whose source has none, and both orders of two overlapping line cuts. Finding: a random search of 20000 cases with every order found no case where the old cascade changed the text with the order, and 50000 cases found no output difference from the new rule; the order did change whether the arm stops: prefixes "When to use it:" then "When" passed silently, "When" then "When to use it:" threw.
+3. The skills check takes a Skills listing that Claude Code cut short by its character budget, and refuses a listed skill under the copy name that the copy lacks. README names the budget next to the debug line.
+4. startCopy removes its folder when a copy fails, and run.mjs stops with "could not copy the installed plugins: ..." and exit 2.
+5. The hooks module check runs for each copy whose hooks/hooks.json names modules (pluginModule); tools only drive the MCP Tools check.
+Red on the code before the fix (tests written first, run at d07d8b8 with the new tests): 8 failing, among them "the pocket copy without the pocket rule ..." (expected /your default/ absent), "a line cut is judged on the source ..." (Missing expected exception: When to use it: then When), "a start copy that fails removes its folder before it throws" (actual [fstack-eval-plugin-sdxTqc], expected []), "a start copy that fails stops the run ..." (exit 1 with ENOENT, expected 2), "pluginProblem checks the module of any copy whose hooks.json names one ..." and the pluginParts test (module field).
+Checks on the clean tree at 121979b: node --test "evals/**/*.test.mjs" 170 pass 0 fail; node scripts/check-repo.mjs every rule passes; --dry-run --without verifier exit 0; --dry-run --without pocket exit 0 and prints the three new meanwhile cuts. No real claude call.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
