@@ -1,11 +1,11 @@
 ---
 id: TASK-40
 title: The merge hook leaves some merges unchecked
-status: In Progress
+status: Done
 assignee:
   - '@worker-40'
 created_date: '2026-12-17T08:58:38Z'
-updated_date: '2026-12-17T09:08:15Z'
+updated_date: '2026-12-17T09:16:30Z'
 labels:
   - practice
 dependencies: []
@@ -19,10 +19,10 @@ TASK-16 added a prepare-commit-msg hook (plugins/fstack/skills/affected-tests/te
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A clone without the merge hook, or with an older copy, gets the current hook, or its verify says so and names the install command
-- [ ] #2 A fast-forward merge of a task branch into the base runs the protected-config check, or the practice prevents the fast-forward
-- [ ] #3 A project with its own prepare-commit-msg hook, such as one from husky, runs both its hook and the merge hook
-- [ ] #4 new-project, update-project and the affected-tests skill match what the code does
+- [x] #1 A clone without the merge hook, or with an older copy, gets the current hook, or its verify says so and names the install command
+- [x] #2 A fast-forward merge of a task branch into the base runs the protected-config check, or the practice prevents the fast-forward
+- [x] #3 A project with its own prepare-commit-msg hook, such as one from husky, runs both its hook and the merge hook
+- [x] #4 new-project, update-project and the affected-tests skill match what the code does
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -42,3 +42,37 @@ Steps:
 4. affected-tests SKILL.md and README; new-project SKILL.md and AGENTS.md template; update-project SKILL.md; backlog practice After the merge.
 5. Checks: template suite in a scratch repo (TMPDIR empty after), audit test, backlog tests, scripts tests, check-repo, evals dry run.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+AC1: verify.mjs:389 placeMergeHook runs the base's committed copy of verify/merge-hook.sh with --install on each run, from a temp folder. merge-hook.test.mjs:490 (a fresh clone gets the hook from a task's worktree, and merge.ff=false), :503 (an older copy is replaced), :513 (the base's copy, not the branch's), :521 (core.hooksPath with no caller: verify says so and names `sh scripts/verify/merge-hook.sh --install`, and the run goes on), :531 (the gate still passes after a list that installed the hook). Red on main's code: the same file against main's templates fails :490, :503, :513, :521, :531 (27 of 30 fail, as main has no --install); by hand, main's verify --affected --list printed no merge-hook line and left no hook.
+
+AC2: the install sets merge.ff=false (and pull.ff=only when the project set neither pull.ff nor pull.rebase). merge-hook.test.mjs:301 a plain git merge of a branch that could fast-forward makes a merge commit and the check refuses it; :327 git pull still fast-forwards; :342 a merge.ff, pull.ff or pull.rebase of the project is kept. audit.test.mjs:365 merge-ff line. Red on main's code: with main's hook installed by its header command, `git merge -m m work` printed 'Fast-forward (no commit created; -m option ignored)' and main took the loose tsconfig.json unchecked; :301 fails there.
+
+AC3: merge-hook.sh:152 runs each executable file of prepare-commit-msg.d after the check; the install moves another tool's hook to prepare-commit-msg.d/project. merge-hook.test.mjs:373 (own hook runs on a plain commit and on a merge commit after the check), :385 (a refused merge stops first; a failing own hook stops the commit), :403 (refuses when .d/project is taken). husky: :434 with husky 9's layout (core.hooksPath .husky/_, runner h) and the line that the install names in .husky/prepare-commit-msg, both hooks run and a refused merge stops; :459 without the line the install exits 1 and names it. audit.test.mjs:346. Red on main's code: main's header install overwrote the repo's own hook (the commit after it lost 'own hook ran'), and refused with core.hooksPath set (exit 1).
+
+AC4: affected-tests SKILL.md:85-110 (The merge hook: --install, what it does, the husky line, verify's install), :142 How far this holds, :293 AGENTS lines, :298 set-up step 9; README.md; new-project SKILL.md:143 install and the merge.ff check, templates/AGENTS.md:24; update-project SKILL.md:73-75 (differs for merge-hook and merge-ff), :148-156 items; audit.mjs:827 mergeHookCheck and :864 mergeFfCheck read the template's call line. The backlog practice's merge step still holds (git merge --no-ff), so it is unchanged. check-repo: every rule passes.
+<!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+A clone now gets the merge hook by itself, a merge that could fast-forward runs the check, and a project's own prepare-commit-msg hook runs beside it.
+
+Design:
+- `sh scripts/verify/merge-hook.sh --install` is the one install. It writes the hook into the repo's own hooks folder through a temp file and mv, and replaces an older copy. It moves another tool's prepare-commit-msg to prepare-commit-msg.d/project, which the hook runs after its check on every commit. It sets merge.ff=false, and pull.ff=only when the project set neither pull.ff nor pull.rebase. It prints only what it changed. It exits 1, naming the line to add, while core.hooksPath sends git to a folder whose prepare-commit-msg does not call the merge hook.
+- verify installs rather than fails. It runs on each task, in linked worktrees too, and the hooks folder is shared. It installs the base's committed copy, never the branch's. A failed install prints a note with the install command and fails no run, because the branch's code is not wrong and CI never merges. The note stays out of the affected list, so the gate is unchanged.
+- Fast-forward: merge.ff=false, set by the same install, so verify sets it in a fresh clone too. A post-merge hook was not chosen: it runs after the fast-forward, cannot stop it, and fires on each git pull. pull.ff=only keeps pulls fast-forward.
+- husky: the project's .husky/prepare-commit-msg calls the installed hook with one line, which skips a clone without the hook. git runs the merged branch's copy of that file, so the default list now protects .husky/prepare-commit-msg. SKILL.md lists the gap.
+- The audit gets a merge-ff line. The merge-hook line now reports another tool's hook as missing (the install chains it), a core.hooksPath hook without the call as differs, and a calling file in the repo that the list leaves open as missing.
+- verify.mjs carries the new line fstack template 18b4409a21c9.
+- The TASK-16 decisions stand: prepare-commit-msg, the repo's own hooks folder, and no merge script.
+
+Checks on a clean tree (bc97389 and the docs commit): template suite in a scratch repo 301 pass (284 before), and merge-hook.test.mjs alone leaves TMPDIR empty; audit.test.mjs 70 pass; backlog tests 44 pass; scripts/*.test.mjs 67 pass; check-repo every rule passes; evals dry run --without verifier exits 0 (the backlog practice is unchanged).
+
+Follow-up:
+(1) record.test.mjs leaves four verify-records-* folders in TMPDIR (TASK-38's scope).
+(2) A husky branch that drops the call line merges unchecked. Only its own verify, through the protected list, and the review see it.
+(3) An explicit --ff/--ff-only, a merge before the clone's first verify, a merge in a linked worktree, and squash, rebase or cherry-pick stay unchecked, as SKILL.md says.
+<!-- SECTION:FINAL_SUMMARY:END -->
