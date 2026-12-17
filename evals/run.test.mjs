@@ -214,6 +214,31 @@ function running(pid) {
   return r.status === 0 && r.stdout.trim() !== '' && !r.stdout.trim().startsWith('Z');
 }
 
+/** The pids of every descendant of a process, from `ps -A`, which Linux and macOS both take. */
+function descendants(root) {
+  const r = spawnSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' });
+  const children = new Map();
+  for (const line of r.stdout.split('\n')) {
+    const [pid, ppid] = line.trim().split(/\s+/).map(Number);
+    if (pid && ppid) children.set(ppid, [...(children.get(ppid) ?? []), pid]);
+  }
+  const found = [];
+  for (let queue = [root]; queue.length; ) for (const pid of children.get(queue.shift()) ?? []) found.push(pid), queue.push(pid);
+  return found;
+}
+
+/** Sends a signal to one process, by its pid. A process that is gone is no error. */
+function signalPid(pid, signal) {
+  try {
+    process.kill(pid, signal);
+  } catch {
+    // It ended before the signal.
+  }
+}
+
+/** Resolves with `value` after `ms`, on an unref'd timer, so the wait keeps no test open. */
+const later = (ms, value) => new Promise((r) => setTimeout(r, ms, value).unref());
+
 /** Waits until `check` returns a truthy value, and returns it. Throws after `ms`. */
 async function until(check, ms, what) {
   for (const end = Date.now() + ms; Date.now() < end; await sleep(50)) {
@@ -253,8 +278,7 @@ async function stopDuringHiddenTests(signal, code) {
     assert.equal(parentOf(runner), child.pid, 'the runner of the hidden tests is a child of run.mjs');
     for (const pid of [hidden.pid, hidden.ppid, runner]) assert.ok(running(pid), `pid ${pid} runs before the signal`);
     child.kill(signal);
-    // An unref'd timer, so the wait keeps no test open after the exit.
-    const status = await Promise.race([exited, new Promise((r) => setTimeout(r, 20_000, 'still running').unref())]);
+    const status = await Promise.race([exited, later(20_000, 'still running')]);
     assert.equal(status, code, stderr);
     for (const pid of [hidden.pid, hidden.ppid, runner]) {
       await until(() => !running(pid), 2000, `hidden-test process ${pid} to end`).catch(() => {});
@@ -269,15 +293,15 @@ async function stopDuringHiddenTests(signal, code) {
     assert.deepEqual(readdirSync(join(dir, 'work')), []);
     assert.equal(existsSync(join(dir, 'out', 'pocket-retention-2')), false);
   } finally {
-    for (const pid of pids) {
-      if (pid && running(pid)) {
-        try {
-          process.kill(pid, 'SIGKILL');
-        } catch {
-          // It ended between the check and the kill.
-        }
-      }
+    // The descendants of run.mjs, seen before any kill, so that a run.mjs that
+    // does not respond still leaves none of them behind.
+    const all = [...pids, ...(running(child.pid) ? descendants(child.pid) : [])].filter(Boolean);
+    if (running(child.pid)) {
+      // SIGTERM first, so run.mjs stops the hidden tests, whose group is detached. SIGKILL only after the bound.
+      signalPid(child.pid, 'SIGTERM');
+      await Promise.race([exited, later(10_000)]);
     }
+    for (const pid of new Set(all)) if (running(pid)) signalPid(pid, 'SIGKILL');
   }
 }
 
