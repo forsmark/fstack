@@ -1,10 +1,11 @@
 ---
 id: TASK-37
 title: The practice calls the heavy lock machine-wide, but each project has its own
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@worker-37'
 created_date: '2026-12-16T10:14:30Z'
-updated_date: '2026-12-17T07:52:16Z'
+updated_date: '2026-12-17T08:02:35Z'
 labels:
   - practice
 dependencies:
