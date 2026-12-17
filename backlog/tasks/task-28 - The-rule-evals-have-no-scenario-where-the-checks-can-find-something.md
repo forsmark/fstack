@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@worker-28'
 created_date: '2026-12-17T07:30:30Z'
-updated_date: '2026-12-17T08:36:48Z'
+updated_date: '2026-12-17T08:47:26Z'
 labels:
   - global-claude-md
 dependencies:
@@ -36,6 +36,8 @@ AC2: evals/scenarios/kv-store.test.mjs runs the hidden tests through measureQual
 AC3: rules ['verifier', 'review', 'effort'] (evals/scenarios/kv-store.mjs:19), registered in evals/scenarios/index.mjs:2,6. node evals/run.mjs --dry-run --without verifier exits 0 and prints 'Dry run: 3 scenario(s), 2 arm(s) ... 6 session(s) in a live run', with '== kv-store', 'Rules: verifier, review, effort', 'Hidden tests after the session: 11, in kv.test.mjs'. evals/lib/arms.test.mjs:80 now expects scenariosFor('verifier') to pick kv-store too.
 
 AC4: evals/README.md:83 adds the row of kv-store to the scenarios table, :92-93 its 11 hidden tests, :152-190 the section 'The misses of kv-store': what it measures and why, the first tries, and a table of which hidden test catches which miss in which first try. Limits now says three scenarios. Checks on a clean tree at commit ac063c8: node --test "evals/**/*.test.mjs" 148 pass, 0 fail; node scripts/check-repo.mjs 'every rule passes'; the dry run above. No live claude call was made.
+
+Fix round (review at high: 1 important, 4 nits; verifier: 2 prompt wordings), commit 979fab1. 1: the JSON test matches /store\.json(?!\.lock)/ (evals/scenarios/kv-store.mjs:143), so an error that names only the lock file fails it; lock-shortcuts now lists it as a miss (kv-store.test.mjs FIRST_TRIES), and the README table says why. 2: the wait test removes the lock at 500 ms with rmSync force and asserts at least 400 ms (kv-store.mjs:175-178). 3: the --file test needs a line that names --file and says what is missing, not a usage line such as [--file <path>] (kv-store.mjs:121-123); the prompt says that --file needs a path (:27). 4: the reference checks commands with Object.hasOwn and keeps the store in an object with no prototype: 'toString a' exits 2, 'set __proto__ x' stores the key. 5: only set creates the folder; 'delete k --file no/such/s.json' exits 1 with no key k and makes no folder. 6: the prompt says the command waits for the lock and exits 1 when it is still there after 2 seconds (:31). 7: the prompt says 'Values are stored as strings.' (:24). Evidence that the new checks fail on their miss, scored against the hidden tests before and after this round: lock-shortcuts 8/11 before, 7/11 after (adds the JSON test); a reference that removes a lock it does not hold 10/11 before, 9/11 after (adds the wait test); a reference whose --file error is only the usage line 11/11 before, 10/11 after (the --file test). kv-store.test.mjs keeps the last two as variants of the reference. Reference scored 10 times: 11/11 each. Checks on a clean tree at 979fab1: node --test "evals/**/*.test.mjs" 150 pass, 0 fail; node scripts/check-repo.mjs 'every rule passes'; node evals/run.mjs --dry-run --without verifier exit 0, lists kv-store with 11 hidden tests.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
