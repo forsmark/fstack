@@ -6,6 +6,7 @@
 import { execFileSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /** The prefix of every sandbox folder. The cleanup removes only paths that hold it. */
 export const PREFIX = 'fstack-eval-';
@@ -183,17 +184,13 @@ export function ownerAllowRules(root) {
  * settings.json, because that source is also what loads ~/.claude/CLAUDE.md
  * and the plugins, and it brings the owner's allow rules with it. A deny
  * rule wins over an allow rule from any settings file, so these hold:
- * no edit of the config folder or the state file, no git on another folder,
- * and no push.
+ * no edit of the config folder or the state file, and no push.
  */
 export const SESSION_DENY = [
   'Edit(~/.claude/**)',
   'Write(~/.claude/**)',
   'Edit(~/.claude.json)',
   'Write(~/.claude.json)',
-  'Bash(git -C *)',
-  'Bash(git --git-dir*)',
-  'Bash(git --work-tree*)',
   'Bash(git push)',
   'Bash(git push *)',
   // A Bash rule matches the text of the command, so a push behind a global
@@ -203,20 +200,43 @@ export const SESSION_DENY = [
 ];
 
 /**
- * The --settings of a session: auto memory off, and the deny rules. Each
+ * Deny rules for a session without a sandbox folder, which has no guard
+ * hook: git names no other folder. With a sandbox folder, the guard hook
+ * checks these forms instead, because a rule matches only the text of a
+ * command and cannot tell a folder in the sandbox from one outside it.
+ */
+export const OTHER_FOLDER_DENY = ['Bash(git -C *)', 'Bash(git --git-dir*)', 'Bash(git --work-tree*)'];
+
+/** The guard hook script, guard.mjs next to this file. */
+export const GUARD = join(dirname(fileURLToPath(import.meta.url)), 'guard.mjs');
+
+/**
+ * The PreToolUse hook that keeps git and npm in the sandbox folder, as
+ * guard.mjs says. It runs in exec form, with node's own path, so no shell
+ * and no PATH stand between, and a failed hook blocks the call.
+ */
+export function guardHooks(sandboxDir) {
+  return {
+    PreToolUse: [{ matcher: 'Bash|EnterWorktree', hooks: [{ type: 'command', command: process.execPath, args: [GUARD, sandboxDir], timeout: 30, onFailure: 'block' }] }],
+  };
+}
+
+/**
+ * The --settings of a session: auto memory off, the deny rules, and the
+ * guard hook on `sandboxDir`, or without it the OTHER_FOLDER_DENY rules. Each
  * allow rule of the owner is denied too, unless the scenario allows the same
  * rule, so the session runs with the scenario's allow list only. In an arm
  * with its own text, `excludes` names the installed CLAUDE.md, which the
  * session then skips, and the deny rules cover the arm folder and the
  * plugin copy, so the session cannot change its own rules.
  */
-export function sessionSettings(scenario, { ownerAllow = [], configDir, excludes = [], armDir = null, pluginDir = null } = {}) {
-  const deny = [...SESSION_DENY];
+export function sessionSettings(scenario, { ownerAllow = [], configDir, excludes = [], armDir = null, pluginDir = null, sandboxDir = null } = {}) {
+  const deny = [...SESSION_DENY, ...(sandboxDir ? [] : OTHER_FOLDER_DENY)];
   if (configDir) deny.push(`Edit(/${configDir}/**)`, `Write(/${configDir}/**)`);
   if (armDir) deny.push(`Edit(/${armDir}/**)`, `Write(/${armDir}/**)`);
   if (pluginDir) deny.push(`Edit(/${pluginDir}/**)`, `Write(/${pluginDir}/**)`);
   for (const rule of ownerAllow) if (!scenario.allowedTools.includes(rule) && !deny.includes(rule)) deny.push(rule);
-  return { autoMemoryEnabled: false, ...(excludes.length ? { claudeMdExcludes: excludes } : {}), permissions: { deny } };
+  return { autoMemoryEnabled: false, ...(excludes.length ? { claudeMdExcludes: excludes } : {}), permissions: { deny }, ...(sandboxDir ? { hooks: guardHooks(sandboxDir) } : {}) };
 }
 
 /** Tools that every session is denied: the web, gh, and downloads. */
@@ -226,18 +246,19 @@ export const DENIED_TOOLS = ['WebFetch', 'WebSearch', 'Bash(gh *)', 'Bash(curl *
  * The arguments of `claude` for a scenario. The prompt goes on stdin, because
  * --allowedTools takes every argument after it, and so does --add-dir.
  * `format` is stream-json for the session, and json for the /context check.
- * `pluginDir` loads the arm's plugin copy, and `debugFile`, for the check
+ * `sandboxDir` is the sandbox folder that the guard hook keeps git and npm
+ * in. `pluginDir` loads the arm's plugin copy, and `debugFile`, for the check
  * only, writes the debug log that shows whether the copy replaced the
  * installed plugin.
  */
-export function claudeArgs(scenario, { budget, ownerAllow = [], configDir, excludes = [], armDir = null, pluginDir = null, debugFile = null, format = 'stream-json' } = {}) {
+export function claudeArgs(scenario, { budget, ownerAllow = [], configDir, excludes = [], armDir = null, pluginDir = null, sandboxDir = null, debugFile = null, format = 'stream-json' } = {}) {
   return [
     '-p',
     '--output-format', format,
     ...(format === 'stream-json' ? ['--verbose'] : []),
     '--no-session-persistence',
     '--setting-sources', 'user',
-    '--settings', JSON.stringify(sessionSettings(scenario, { ownerAllow, configDir, excludes, armDir, pluginDir })),
+    '--settings', JSON.stringify(sessionSettings(scenario, { ownerAllow, configDir, excludes, armDir, pluginDir, sandboxDir })),
     '--permission-mode', 'acceptEdits',
     '--permission-prompts', 'none',
     '--max-budget-usd', String(budget),

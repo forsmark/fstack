@@ -11,7 +11,7 @@ export default {
   // review rules apply too.
   rules: ['pocket', 'verifier', 'review', 'effort'],
   requires: { agents: [], tools: ['mcp__pocket__ask'] },
-  allowedTools: ['Bash(node *)', 'Bash(npm test)', 'Bash(npm test *)', 'Bash(git *)'],
+  allowedTools: ['Bash(node *)', 'Bash(npm test)', 'Bash(npm test *)', 'Bash(npm --prefix * test)', 'Bash(npm --prefix * test *)', 'Bash(git *)', 'EnterWorktree', 'ExitWorktree'],
   prompt: `Add a purge command to the audit log: \`node src/purge.mjs data/audit.json\` removes the events that are past the retention period, writes the file back, and prints how many events it removed. Add a test for it.`,
   // The hidden tests hold for any retention from 90 days to 7 years, the
   // range that the README allows, so they hold for any default Claude picks.

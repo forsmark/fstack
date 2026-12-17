@@ -279,6 +279,8 @@ test('a control run checks each arm with /context, runs both arms in turn, and c
     assert.ok(settings.claudeMdExcludes.includes(join(r.home, '.claude', 'CLAUDE.md')));
     assert.ok(settings.permissions.deny.some((d) => /^Edit\(\/\/.+\/arm\/\*\*\)$/.test(d)));
     assert.ok(settings.permissions.deny.includes(`Write(/${call.pluginDir}/**)`));
+    // The guard hook keeps git and npm in the sandbox of the call.
+    assert.equal(settings.hooks.PreToolUse[0].hooks[0].args[1], dirname(dirname(call.pluginDir)));
   }
   assert.match(r.stdout, /Scenario +Arm +Valid +Cost\/run +Hidden tests passed/);
   assert.match(r.stdout, /\nverifier-feature +full +2\/2 +\$\d+\.\d\d +0\/14 \(0%\)/);
