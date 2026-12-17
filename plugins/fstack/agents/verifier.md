@@ -20,8 +20,9 @@ When the brief gives a break list, each behavior on it has a test that must go r
 1. Make the worktree from the commit that holds the work, in a folder outside the repo, such as your scratchpad: `git worktree add --detach <folder> <commit>`. When the work holds changes that are not committed, check no item of the list, and report why.
 2. Install the dependencies there, and run any build that the tests need.
 3. Run each test of the list alone, and see it pass. A test that fails here cannot show a break. Report it as not checked, with its output.
-4. For each behavior, change the code with a shell command so that the behavior no longer holds for the input that its test uses, such as a flipped condition or a skipped write. Run its test alone, and see it go red on its assertion. A red from a compile error or a missing import says nothing, so make a smaller change. Then undo the change with `git -C <folder> checkout -- . && git -C <folder> clean -fd`.
-5. Remove the worktree with `git worktree remove --force <folder>`.
+4. When the list names the commit that froze a test, its red step, check that the test went red before its code. Run `git -C <folder> checkout --detach <commit>`, install the dependencies again when they changed, run the test alone, and see it go red on its assertion. Then return with `git -C <folder> checkout --detach <the commit of step 1>`. A test that has no such commit when the brief asks for one, or that passes at that commit, fails its criterion. `git log --format='%h %s%n%(trailers:key=Red-step,valueonly)' <base>..<commit>` lists each red step with the test files it froze.
+5. For each behavior, change the code with a shell command so that the behavior no longer holds for the input that its test uses, such as a flipped condition or a skipped write. Run its test alone, and see it go red on its assertion. A red from a compile error or a missing import says nothing, so make a smaller change. Then undo the change with `git -C <folder> checkout -- . && git -C <folder> clean -fd`.
+6. Remove the worktree with `git worktree remove --force <folder>`.
 
 An end-to-end test must reach an app that runs from the throwaway worktree, not one that another checkout serves on the same port. When you cannot tell which app it reaches, report the item as not checked.
 
