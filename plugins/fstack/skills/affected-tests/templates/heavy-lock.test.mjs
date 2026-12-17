@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -13,7 +15,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { after, describe, it } from 'node:test';
+import { after, before, describe, it } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import {
@@ -27,6 +29,42 @@ import {
 } from './heavy-lock.mjs';
 
 const MODULE = join(dirname(fileURLToPath(import.meta.url)), 'heavy-lock.mjs');
+
+/**
+ * The path of a temp folder for one suite. Its before() makes the folder and its
+ * after() removes it, so a suite that --test-name-pattern skips leaves no folder.
+ * mkdirSync fails on a path that exists, so a name taken by another run is no
+ * folder of this suite.
+ */
+function suiteFolder(prefix) {
+  const dir = join(tmpdir(), `${prefix}${randomUUID().slice(0, 8)}`);
+  before(() => mkdirSync(dir, { mode: 0o700 }));
+  after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+/** Another job that holds `lock`, in a process group of its own, so the test can stop all of it. */
+async function holdLock(lock) {
+  const holder = spawn('flock', [lock, 'sleep', '30'], { stdio: 'ignore', detached: true });
+  const deadline = Date.now() + 5000;
+  while (spawnSync('flock', ['--nonblock', lock, 'true']).status === 0) {
+    if (Date.now() > deadline) {
+      release(holder);
+      throw new Error('the holder did not take the lock within 5 s');
+    }
+    await new Promise((done) => setTimeout(done, 20));
+  }
+  return () => release(holder);
+}
+
+/** Stops the holder's group. A holder that already ended is no error, so a failed assertion shows. */
+function release(holder) {
+  try {
+    process.kill(-holder.pid);
+  } catch {
+    // It ended already.
+  }
+}
 
 describe('deviceNumber', () => {
   it('encodes a small major and minor as stat does', () => {
@@ -76,7 +114,8 @@ describe('lockHolders', () => {
     const dir = mkdtempSync(join(tmpdir(), 'heavy-lock-holders-'));
     const lock = join(dir, 'heavy.lock');
     writeFileSync(lock, '');
-    const holder = spawn('flock', [lock, 'sleep', '30'], { stdio: 'ignore' });
+    // In a process group of its own, so release() stops the sleep too.
+    const holder = spawn('flock', [lock, 'sleep', '30'], { stdio: 'ignore', detached: true });
     try {
       const { dev, ino } = statSync(lock, { bigint: true });
       const deadline = Date.now() + 5000;
@@ -87,7 +126,7 @@ describe('lockHolders', () => {
       }
       assert.deepEqual(holders, [holder.pid]);
     } finally {
-      holder.kill();
+      release(holder);
       rmSync(dir, { recursive: true, force: true });
     }
   });
@@ -262,8 +301,7 @@ describe('parentPid', () => {
 });
 
 describe('projectName', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'heavy-lock-name-'));
-  after(() => rmSync(dir, { recursive: true, force: true }));
+  const dir = suiteFolder('heavy-lock-name-');
   const env = {
     ...process.env,
     GIT_CONFIG_GLOBAL: '/dev/null',
@@ -296,10 +334,9 @@ describe('projectName', () => {
 });
 
 describe('heldAbove', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'heavy-lock-'));
+  const dir = suiteFolder('heavy-lock-');
   const lock = join(dir, 'heavy.lock');
-  writeFileSync(lock, '');
-  after(() => rmSync(dir, { recursive: true, force: true }));
+  before(() => writeFileSync(lock, ''));
 
   const probe = `import { heldAbove } from ${JSON.stringify(MODULE)};
     process.stdout.write(String(heldAbove({}, ${JSON.stringify(lock)})));`;
@@ -321,9 +358,8 @@ describe('heldAbove', () => {
 });
 
 describe('the heavy-lock command', { skip: spawnSync('flock', ['--version']).error && 'flock was not found' }, () => {
-  const dir = mkdtempSync(join(tmpdir(), 'heavy-lock-cli-'));
+  const dir = suiteFolder('heavy-lock-cli-');
   const lock = join(dir, 'heavy.lock');
-  after(() => rmSync(dir, { recursive: true, force: true }));
   // No HELD from a verify that runs these tests, so the command takes its own lock.
   const env = { ...process.env, [HELD]: '', HEAVY_LOCK_FILE: lock };
   const heavyLock = (args, extra = {}) =>
@@ -415,31 +451,8 @@ describe('the heavy-lock command', { skip: spawnSync('flock', ['--version']).err
     assert.equal(result.status, 0, result.stderr);
   });
 
-  /** Another job that holds the lock, in a process group of its own, so the test can stop all of it. */
-  async function holdLock() {
-    const holder = spawn('flock', [lock, 'sleep', '30'], { stdio: 'ignore', detached: true });
-    const deadline = Date.now() + 5000;
-    while (spawnSync('flock', ['--nonblock', lock, 'true']).status === 0) {
-      if (Date.now() > deadline) {
-        release(holder);
-        throw new Error('the holder did not take the lock within 5 s');
-      }
-      await new Promise((done) => setTimeout(done, 20));
-    }
-    return () => release(holder);
-  }
-
-  /** Stops the holder's group. A holder that already ended is no error, so a failed assertion shows. */
-  function release(holder) {
-    try {
-      process.kill(-holder.pid);
-    } catch {
-      // It ended already.
-    }
-  }
-
   it('sees no holder above a process that only has the lock file open', async () => {
-    const stop = await holdLock();
+    const stop = await holdLock(lock);
     try {
       const probe = `import { heldAbove } from ${JSON.stringify(MODULE)};
         process.stdout.write(String(heldAbove({}, ${JSON.stringify(lock)})));`;
@@ -457,7 +470,7 @@ describe('the heavy-lock command', { skip: spawnSync('flock', ['--version']).err
     ['0', '0 seconds'],
   ]) {
     it(`gives up after a wait of ${words} when another job holds the lock, and runs nothing`, async () => {
-      const release = await holdLock();
+      const release = await holdLock(lock);
       try {
         const marker = join(dir, 'ran');
         const result = heavyLock(['sh', '-c', `touch ${marker}`], { HEAVY_LOCK_WAIT_SECONDS: wait });
@@ -472,17 +485,18 @@ describe('the heavy-lock command', { skip: spawnSync('flock', ['--version']).err
 });
 
 describe('a job that cannot start', { skip: spawnSync('flock', ['--version']).error && 'flock was not found' }, () => {
-  const dir = mkdtempSync(join(tmpdir(), 'heavy-lock-start-'));
+  const dir = suiteFolder('heavy-lock-start-');
   const lock = join(dir, 'heavy.lock');
-  after(() => rmSync(dir, { recursive: true, force: true }));
   const missing = join(dir, 'no-such-job');
   /** A folder for PATH that holds only flock, so sh is not found. */
   const onlyFlock = join(dir, 'only-flock');
-  mkdirSync(onlyFlock);
-  const flockPath = spawnSync('sh', ['-c', 'command -v flock'], { encoding: 'utf8' }).stdout.trim();
-  symlinkSync(flockPath, join(onlyFlock, 'flock'));
   const empty = join(dir, 'empty');
-  mkdirSync(empty);
+  before(() => {
+    mkdirSync(onlyFlock);
+    const flockPath = spawnSync('sh', ['-c', 'command -v flock'], { encoding: 'utf8' }).stdout.trim();
+    symlinkSync(flockPath, join(onlyFlock, 'flock'));
+    mkdirSync(empty);
+  });
   const env = { ...process.env, [HELD]: '', HEAVY_LOCK_FILE: lock };
   /** Runs the command with an absolute node, so PATH can leave out everything else. */
   const heavyLock = (args, extra = {}) =>
@@ -536,5 +550,98 @@ describe('a job that cannot start', { skip: spawnSync('flock', ['--version']).er
     const ok = heavyLock(['true']);
     assert.equal(ok.status, 0, ok.stderr);
     assert.equal(ok.stderr, '');
+  });
+});
+
+describe('a job that a signal ends', { skip: spawnSync('flock', ['--version']).error && 'flock was not found' }, () => {
+  const dir = suiteFolder('heavy-lock-signal-');
+  const lock = join(dir, 'heavy.lock');
+  const empty = join(dir, 'empty');
+  before(() => mkdirSync(empty));
+  const env = { ...process.env, [HELD]: '', HEAVY_LOCK_FILE: lock };
+  const heavyLock = (args, extra = {}) =>
+    spawnSync(process.execPath, [MODULE, ...args], { env: { ...env, ...extra }, encoding: 'utf8' });
+  /** A job that ends itself with `signal`, so no test waits for a kill from outside. */
+  const killsItself = (signal, sh = 'sh') => [sh, '-c', `kill -s ${signal} $$`];
+  const ended = (job, signal, status) => `heavy-lock: ${job} was ended by ${signal}, so heavy-lock exits ${status}.`;
+
+  for (const [path, extra, sh, locked] of [
+    ['under the lock', {}, 'sh', true],
+    ['when a job above holds the lock', { [HELD]: lock }, 'sh', false],
+    ['when flock is not on PATH', { PATH: empty }, '/bin/sh', false],
+  ]) {
+    it(`names the signal and exits 128 plus its number ${path}`, () => {
+      for (const [signal, status] of [['TERM', 143], ['KILL', 137], ['INT', 130]]) {
+        const result = heavyLock(killsItself(signal, sh), extra);
+        assert.equal(result.status, status, result.stderr);
+        assert.ok(result.stderr.includes(ended(`the job \`${sh} -c kill -s ${signal} $$\``, `SIG${signal}`, status)), result.stderr);
+      }
+    });
+
+    it(`says nothing of a signal for a job that exits 3 by itself ${path}`, () => {
+      const result = heavyLock([sh, '-c', 'exit 3'], extra);
+      assert.equal(result.status, 3, result.stderr);
+      assert.doesNotMatch(result.stderr, /ended by/);
+    });
+
+    if (locked) {
+      it(`reads a job that exits 130 by itself as ended by SIGINT ${path}, as the header says, because sh gives both the same status`, () => {
+        const result = heavyLock([sh, '-c', 'exit 130'], extra);
+        assert.equal(result.status, 130, result.stderr);
+        assert.ok(result.stderr.includes(ended(`the job \`${sh} -c exit 130\``, 'SIGINT', 130)), result.stderr);
+      });
+    } else {
+      it(`says nothing of a signal for a job that exits 130 by itself ${path}`, () => {
+        const result = heavyLock([sh, '-c', 'exit 130'], extra);
+        assert.equal(result.status, 130, result.stderr);
+        assert.doesNotMatch(result.stderr, /ended by/);
+      });
+    }
+  }
+
+  it('names the signal when it ends the sh that holds the lock for the job', () => {
+    // The job's parent is that sh. The job ends at once, with status 0.
+    const result = heavyLock(['sh', '-c', 'kill -s TERM $PPID']);
+    assert.equal(result.status, 143, result.stderr);
+    assert.ok(result.stderr.includes(ended('the sh that ran the job `sh -c kill -s TERM $PPID`', 'SIGTERM', 143)), result.stderr);
+  });
+
+  it('names the signal when it ends flock while flock waits for the lock, and runs nothing', async () => {
+    const stop = await holdLock(lock);
+    const marker = join(dir, 'ran');
+    const command = spawn(process.execPath, [MODULE, 'sh', '-c', `touch ${marker}`], {
+      env: { ...env, HEAVY_LOCK_WAIT_SECONDS: '30' },
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
+    let stderr = '';
+    command.stderr.on('data', (chunk) => (stderr += chunk));
+    const exited = new Promise((resolve) => command.once('close', (code, signal) => resolve(signal ?? code)));
+    try {
+      // The flock that waits is a child of the command, and the only one.
+      const waiting = () =>
+        readdirSync('/proc')
+          .filter((name) => /^\d+$/.test(name))
+          .find((pid) => {
+            try {
+              const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+              return parentPid(stat) === command.pid && stat.includes('(flock)');
+            } catch {
+              return false;
+            }
+          });
+      const deadline = Date.now() + 10_000;
+      let flock;
+      while (!(flock = waiting()) || !stderr.includes('Waiting for it')) {
+        if (Date.now() > deadline) assert.fail(`flock did not wait within 10 s. The command's stderr: ${stderr.trim() || '(none)'}`);
+        await sleep(20);
+      }
+      process.kill(Number(flock), 'SIGTERM');
+      assert.equal(await exited, 143, stderr);
+      assert.ok(stderr.includes(ended(`flock, which waited for the lock for the job \`sh -c touch ${marker}\`,`, 'SIGTERM', 143) + ' Nothing ran.'), stderr);
+      assert.equal(existsSync(marker), false);
+    } finally {
+      stop();
+      if (command.exitCode === null && command.signalCode === null) command.kill('SIGKILL');
+    }
   });
 });
