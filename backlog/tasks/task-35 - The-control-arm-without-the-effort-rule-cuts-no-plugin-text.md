@@ -1,10 +1,11 @@
 ---
 id: TASK-35
 title: The control arm without the effort rule cuts no plugin text
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@worker-35'
 created_date: '2026-12-16T13:37:25Z'
-updated_date: '2026-12-17T07:50:28Z'
+updated_date: '2026-12-17T09:51:47Z'
 labels:
   - global-claude-md
 dependencies:
