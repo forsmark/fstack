@@ -8,7 +8,7 @@
  * differ, keep each test, and keep the next line: the fstack audit reads it to
  * tell this copy from an older one. The line is a hash of the template's code,
  * without its comments. When you merge in a newer template, take its line too.
- * fstack template 8aa3ce73c943
+ * fstack template 16e02ab9adb3
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -26,7 +26,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
-import { after, before, beforeEach, describe, it } from 'node:test';
+import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 import { HELD } from '../heavy-lock.mjs';
 import { SCRIPTS_DIR } from './affected.mjs';
 import { findRecord, prune, recordOf, snapshot, writeRecord } from './record.mjs';
@@ -87,10 +87,11 @@ describe('recordOf', () => {
 
 describe('writeRecord, findRecord and prune', () => {
   let dir;
+  // Each test gets a folder of its own, and afterEach removes it.
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'verify-records-'));
   });
-  after(() => rmSync(dir, { recursive: true, force: true }));
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
   const record = (extra = {}) => ({
     head: 'h1',
