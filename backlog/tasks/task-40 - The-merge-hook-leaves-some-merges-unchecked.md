@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@worker-40'
 created_date: '2026-12-17T08:58:38Z'
-updated_date: '2026-12-17T09:16:30Z'
+updated_date: '2026-12-17T09:52:11Z'
 labels:
   - practice
 dependencies: []
@@ -53,6 +53,15 @@ AC2: the install sets merge.ff=false (and pull.ff=only when the project set neit
 AC3: merge-hook.sh:152 runs each executable file of prepare-commit-msg.d after the check; the install moves another tool's hook to prepare-commit-msg.d/project. merge-hook.test.mjs:373 (own hook runs on a plain commit and on a merge commit after the check), :385 (a refused merge stops first; a failing own hook stops the commit), :403 (refuses when .d/project is taken). husky: :434 with husky 9's layout (core.hooksPath .husky/_, runner h) and the line that the install names in .husky/prepare-commit-msg, both hooks run and a refused merge stops; :459 without the line the install exits 1 and names it. audit.test.mjs:346. Red on main's code: main's header install overwrote the repo's own hook (the commit after it lost 'own hook ran'), and refused with core.hooksPath set (exit 1).
 
 AC4: affected-tests SKILL.md:85-110 (The merge hook: --install, what it does, the husky line, verify's install), :142 How far this holds, :293 AGENTS lines, :298 set-up step 9; README.md; new-project SKILL.md:143 install and the merge.ff check, templates/AGENTS.md:24; update-project SKILL.md:73-75 (differs for merge-hook and merge-ff), :148-156 items; audit.mjs:827 mergeHookCheck and :864 mergeFfCheck read the template's call line. The backlog practice's merge step still holds (git merge --no-ff), so it is unchanged. check-repo: every rule passes.
+
+Fix round after the verifier and the review (2026-12-17). Owner's decision: verify installs the hook by itself, CI included. Merged main first, for TASK-38's record.test.mjs.
+1. Concurrent installs: merge-hook.sh:81 takes the lock folder prepare-commit-msg.lock (100 tries of 0.1 s), :110 writes through a mktemp file in the hooks folder, :128 decides failure by the end state. verify.mjs calls placeMergeHook in one process only (:533, :553, :557, and :566 after holdHeavyLock). Tests: merge-hook.test.mjs:485 (8 rounds of two installs at once in a clone with a project hook: both exit 0, the project hook is kept, no temp or lock file is left), :667 (under the heavy lock, the note prints once). Red before the fix: :485 failed with 'b=1 ... mv: cannot stat .git/hooks/prepare-commit-msg', and :667 printed the note twice. By hand: 20 rounds of two verify --affected --list at once, from two worktrees of a clone with a project hook, had 0 bad rounds.
+2. git pull: with no pull.ff set, the install sets pull.ff=only when pull.rebase is unset, sets pull.ff=true when pull.rebase is false in any spelling (git config --type=bool), and sets nothing for a rebase (merge-hook.sh:122). It reads every scope. Tests: merge-hook.test.mjs:355 (false/no/off/0/FALSE, then true/merges/interactive), :372 (the global config), :382 (a pull with pull.rebase=false fast-forwards). Red before: all three failed.
+3. Another tool's hook moves to the sibling prepare-commit-msg.project (merge-hook.sh:196 runs it). The install refuses a symbolic link, a hook that uses $0, ${0 or basename, and a taken .project; then it exits 1 and asks the owner. The audit reports these as differs. Tests: merge-hook.test.mjs:456 (a hook that sources husky.sh beside it by $0 stays and still runs), :472 (a symlinked hook stays), plus audit.test.mjs 'a clone without the merge hook...'. Red before: both failed.
+4. verify.mjs:393 installs only when the run's base is CONFIG.base. Test: merge-hook.test.mjs:652 (--base stack installs nothing; the next run with main does install). Red before: it installed stack's hook.
+Nits: 5. the install's output (on install, and in the exit-1 message) and the audit detail name the husky limit and say to put the call line first; tests :550, :560. 6. core.hooksPath is read with --type=path in the install and the audit; tests :567 and audit.test.mjs. 7. The audit reads merge.ff with --type=bool, and handles only apart; audit.test.mjs. 8. verify says when the base's hook is older than --install, and names the command; test :678. 9. affected-tests SKILL.md (The merge hook, set-up step 9), new-project SKILL.md and update-project SKILL.md name every exit-1 case.
+verify.mjs fstack template line: 57d0bfed18b6.
+Checks on a clean tree: template suite in a scratch repo 312 pass, and TMPDIR stays empty; audit.test.mjs 70 pass; backlog tests 44 pass; scripts/*.test.mjs 67 pass; check-repo: every rule passes. No hook and no git config were set in the fstack repo.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
