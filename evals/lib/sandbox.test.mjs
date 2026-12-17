@@ -193,7 +193,7 @@ test('with a sandbox folder, the guard hook checks git on another folder in plac
   const settings = sessionSettings(scenario, { sandboxDir: '/s' });
   for (const rule of OTHER_FOLDER_DENY) assert.ok(!settings.permissions.deny.includes(rule), rule);
   assert.deepEqual(settings.hooks, {
-    PreToolUse: [{ matcher: 'Bash|EnterWorktree', hooks: [{ type: 'command', command: process.execPath, args: [GUARD, '/s'], timeout: 30, onFailure: 'block' }] }],
+    PreToolUse: [{ matcher: 'Bash|Monitor|EnterWorktree', hooks: [{ type: 'command', command: process.execPath, args: [GUARD, '/s'], timeout: 30, onFailure: 'block' }] }],
   });
   const bare = sessionSettings(scenario);
   for (const rule of OTHER_FOLDER_DENY) assert.ok(bare.permissions.deny.includes(rule), rule);

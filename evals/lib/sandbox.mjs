@@ -211,13 +211,14 @@ export const OTHER_FOLDER_DENY = ['Bash(git -C *)', 'Bash(git --git-dir*)', 'Bas
 export const GUARD = join(dirname(fileURLToPath(import.meta.url)), 'guard.mjs');
 
 /**
- * The PreToolUse hook that keeps git and npm in the sandbox folder, as
- * guard.mjs says. It runs in exec form, with node's own path, so no shell
- * and no PATH stand between, and a failed hook blocks the call.
+ * The PreToolUse hook that keeps git and npm in the sandbox's repo and its
+ * worktrees, as guard.mjs says. It matches Monitor too, which runs a shell
+ * command as Bash does. It runs in exec form, with node's own path, so no
+ * shell and no PATH stand between, and a failed hook blocks the call.
  */
 export function guardHooks(sandboxDir) {
   return {
-    PreToolUse: [{ matcher: 'Bash|EnterWorktree', hooks: [{ type: 'command', command: process.execPath, args: [GUARD, sandboxDir], timeout: 30, onFailure: 'block' }] }],
+    PreToolUse: [{ matcher: 'Bash|Monitor|EnterWorktree', hooks: [{ type: 'command', command: process.execPath, args: [GUARD, sandboxDir], timeout: 30, onFailure: 'block' }] }],
   };
 }
 

@@ -144,7 +144,7 @@ export function dryRun(scenarios, { claude, budget, runs, ownerAllow = [], confi
   lines.push('Set: CLAUDE_CODE_DISABLE_AUTO_MEMORY=1, GIT_CONFIG_GLOBAL=<sandbox>/gitconfig, GIT_ALLOW_PROTOCOL=file, GIT_SSH_COMMAND=false, GH_CONFIG_DIR=<sandbox>/gh-config, TMPDIR=<sandbox>/tmp, GIT_TERMINAL_PROMPT=0.');
   lines.push('Removed: CLAUDECODE, CLAUDE_PID, CLAUDE_EFFORT, each CLAUDE_CODE_* variable except those of the provider and its login, HERDR_*, SSH_AUTH_SOCK and the GitHub tokens.');
   lines.push('The --settings deny each allow rule of the owner that the scenario does not allow itself.');
-  lines.push('The --settings hook runs evals/lib/guard.mjs before each Bash and EnterWorktree call: it denies git and npm on a folder outside <sandbox> and any git push, and allows EnterWorktree on a folder in <sandbox>.');
+  lines.push('The --settings hook runs evals/lib/guard.mjs before each Bash, Monitor and EnterWorktree call: it denies a command that mentions git or npm and is not in its simple form, git and npm outside <sandbox>/repo and its worktrees, and any git push, and allows EnterWorktree on a folder of the repo.');
   return lines.join('\n');
 }
 
