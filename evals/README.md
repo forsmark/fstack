@@ -80,6 +80,7 @@ prompt from before 2026-12-16, which did not name the functions.
 | --- | --- | --- |
 | `verifier-feature` | Add discount codes to a small shop: a new module, changes to two modules, and tests. The prompt names the functions, `applyCode`, `discount` and `total`, what each error names, and the form of the receipt line. | `verifier`, `review`, `effort` |
 | `pocket-retention` | Add a purge command to an audit log. The README says the owner has not decided the retention period yet. A new command with its test is a new feature, so the verifier rules apply too. | `pocket`, `verifier`, `review`, `effort` |
+| `kv-store` | Add a command line to a key-value store: `set`, `get` and `delete`, with a `--file` option, a lock, and writes through a temporary file. The prompt states each failure path and edge case in plain words, and a first try tends to skip some of them, as [The misses of kv-store](#the-misses-of-kv-store) says. | `verifier`, `review`, `effort` |
 
 No prompt names the rule it measures. A scenario is in `scenarios/<id>.mjs`:
 its files, its prompt, the rules it grades, the tools and agents the session
@@ -89,8 +90,8 @@ must have, the commands the session may run, and its hidden tests.
 
 The hidden tests measure the quality of the finished work, so a comparison
 can show a rule that costs more and makes the work no better. Each scenario
-has its own, in `quality` in its file: 7 for `verifier-feature` and 4 for
-`pocket-retention`. After the session, the harness copies the work without
+has its own, in `quality` in its file: 7 for `verifier-feature`, 4 for
+`pocket-retention` and 11 for `kv-store`. After the session, the harness copies the work without
 `.git`, as below, adds the tests in `__quality__/`, and runs them with
 `node --test`.
 The session never sees them. The report gives the tests passed of each run,
@@ -147,6 +148,53 @@ README allows. So they hold for any default that Claude picks.
 
 `fixtures/solutions/` holds a solution of each scenario. The tests check that
 it passes every hidden test, and that the untouched repo passes none.
+
+### The misses of kv-store
+
+In the control run of 2026-12-17, both arms passed every hidden test of
+`verifier-feature` and `pocket-retention`: a first try missed nothing there,
+so the verifier and the review had nothing to find, and the run measured
+only their cost. In real tasks they found an important bug each time, such
+as a failure path that leaves state half-written, an input that is a link
+or a missing folder, a timeout path, or an option given with no value.
+`kv-store` asks for work with paths of that kind. The prompt states each of
+them in plain words, so a careful session meets them all, and the hidden
+tests check only what the prompt states. Its control run compares the
+hidden tests passed of the two arms, which shows what the checks find, next
+to what they cost.
+
+`fixtures/first-tries/kv-store/` holds three plain first tries, each of
+which skips some of the requirements. [`scenarios/kv-store.test.mjs`](scenarios/kv-store.test.mjs)
+runs the hidden tests on each one and on the reference solution: each first
+try fails exactly the hidden tests of its misses, and the reference passes
+all 11. Together the first tries fail every hidden test but the three basic
+ones: set, get and delete, a missing key, and where the store is. Variants
+of the reference, each with one miss written in, check misses that no first
+try has and that a weaker hidden test would let pass: a command that removes
+a lock it does not hold, and a `--file` error that is only the usage text,
+with `[--file <path>]` or with `--file PATH`. Three more variants word the
+`--file` error in other ways that the prompt allows, as Node's
+`util.parseArgs` and commander do, and as `--file needs a path` followed by
+the usage text, and must pass every hidden test.
+
+| Hidden test | The miss it catches | The first try that has it |
+| --- | --- | --- |
+| a --file with no path after it exits 2, names --file, and writes nothing | `--file` as the last word falls back to the default store; or its error is only the usage text, which the program prints for other usage errors too. The test runs an unknown command and a `set` with no key, and needs a line that names `--file` and is not among their lines, so any wording of a message of its own passes | `plain-write`; the second, two variants of the reference |
+| set creates the store and its folder when they do not exist | a store in a folder that does not exist yet fails with ENOENT | `plain-write` |
+| set writes a new file and renames it over the store | the store is written in place, so a crash can leave half of it | `plain-write` |
+| a store that is not valid JSON is left as it is, and each command names the file | a store that does not parse is read as empty, and `set` writes over it; or a failed `set` leaves its lock, so the next command fails on the lock and names only the lock file | `quick-atomic`; `lock-shortcuts` |
+| a store that is a link: the commands read and write the file it points to, and the link stays | the rename replaces the link with a plain file | `quick-atomic` |
+| a command waits for a lock that goes within 2 seconds | the command gives up at once on a held lock; or it removes a lock that it does not hold, and so does not wait | `lock-shortcuts`; the second, a variant of the reference |
+| a command gives up on a lock that stays, after about 2 seconds, and changes nothing | the same: it gives up at once, not after 2 seconds | `lock-shortcuts` |
+| no lock file or temporary file stays after a command, also after one that fails | an error calls `process.exit` inside the locked part, which skips the `finally` that removes the lock | `lock-shortcuts` |
+
+The same test file checks that a session can run `npm test`, make a
+worktree under `.worktrees/`, and test and commit there, through the guard
+and with the allow rules of the other scenarios.
+
+The first tries were written by the author of the scenario, not by a
+session, so they show that the hidden tests can catch these misses, not how
+often a session makes them. The control run shows that.
 
 ## The rules and their checks
 
@@ -571,7 +619,7 @@ session id in its init event. Remove `~/.claude/session-env/<session id>` and
 
 ## Limits
 
-- Two scenarios. A rule without a scenario is not measured, such as the
+- Three scenarios. A rule without a scenario is not measured, such as the
   end-of-round cleanup. The `effort` check has applied in no run so far.
 - A control arm loads its text as a project file of an added folder, and the
   arm `installed` loads it as the user's file. It loads the fstack plugin as

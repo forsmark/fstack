@@ -77,7 +77,7 @@ test('makeArms gives installed with no text, or full and without-<rule>', () => 
 
 test('scenariosFor picks the scenarios that grade a rule of the cut', () => {
   assert.deepEqual(scenariosFor('pocket', SCENARIOS).map((s) => s.id), ['pocket-retention']);
-  assert.deepEqual(scenariosFor('verifier', SCENARIOS).map((s) => s.id), ['verifier-feature', 'pocket-retention']);
+  assert.deepEqual(scenariosFor('verifier', SCENARIOS).map((s) => s.id), ['verifier-feature', 'pocket-retention', 'kv-store']);
 });
 
 test('installedPaths names the file and the file it links to', () => {
