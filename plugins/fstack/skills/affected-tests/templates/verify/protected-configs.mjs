@@ -79,7 +79,9 @@ const HERE = dirname(fileURLToPath(import.meta.url));
  * in `folder`: the list, the approvals, this module, and verify.mjs with
  * heavy-lock.mjs in the folder above. record.mjs beside this module counts too:
  * verify.mjs runs it and heavy-lock.mjs before any check, so the list protects
- * them. So does merge-hook.sh, the merge hook that runs this check. A file
+ * them, and frozen-tests.mjs, the check of the frozen tests that verify.mjs
+ * runs before any command. So does merge-hook.sh, the merge hook that runs
+ * this check. A file
  * among them never counts as a config of the repo, so a new project that holds
  * them still adds its first configs without approval.
  */
@@ -94,6 +96,7 @@ export function guardPaths(root, folder = HERE) {
       from('../verify.mjs'),
       from('../heavy-lock.mjs'),
       from('record.mjs'),
+      from('frozen-tests.mjs'),
       from('merge-hook.sh'),
     ],
   };

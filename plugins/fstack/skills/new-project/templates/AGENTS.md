@@ -17,13 +17,20 @@ The first OpenSpec change sets up the stack. It adds the lint, typecheck and tes
 
 ## Protected configs
 
-verify fails when a branch changes a lint, format or compiler config, `.gitignore`, which Prettier reads, the vendored spec-checks CLI, the `checks`, `extra` and `baseRefs` keys of `openspec/checks.json`, or the guard itself with `scripts/heavy-lock.mjs` and `scripts/verify/record.mjs`, without the owner's approval. `scripts/verify/protected-configs.txt` lists the protected files, and verify reads it as it is at the merge base with `main`.
+verify fails when a branch changes a lint, format or compiler config, `.gitignore`, which Prettier reads, the vendored spec-checks CLI, the `checks`, `extra` and `baseRefs` keys of `openspec/checks.json`, or the guard itself with `scripts/heavy-lock.mjs`, `scripts/verify/record.mjs` and `scripts/verify/frozen-tests.mjs`, without the owner's approval. `scripts/verify/protected-configs.txt` lists the protected files, and verify reads it as it is at the merge base with `main`.
 
 - When verify refuses a config change, fix the code instead. When the config must change, ask the owner, and name the file and the reason.
 - Each merge of a branch into `main` runs the protected-config check of `main` by itself, through the merge hook: `scripts/verify/merge-hook.sh`, installed as the clone's `prepare-commit-msg` hook. The branch's own verify runs the branch's own code, so only this check, with the code and the list of `main`, decides. When it refuses the branch or cannot check it, git commits no merge, and the output names each refused file. Then run `git merge --abort`, and fix the branch or ask the owner.
 - A fast-forward makes no merge commit, so it runs no check: always merge with `--no-ff`. A fresh clone has no hook. Before its first merge, install it in the main checkout with the install command in the header of `scripts/verify/merge-hook.sh`.
 - Only the session that talks with the owner approves a change. After the owner says yes to that file, it adds the line that verify prints to `scripts/verify/config-approvals.txt`, and names the line in its report. A worker never adds an approval.
 - A `spec-checks vendor` upgrade changes many files of `tools/spec-checks/`. Commit the vendored files, then run `spec-checks vendor` again yourself on the branch: `git status --short tools/spec-checks` must then show no change, which proves the files are the installed plugin's. When it shows a change, tell the owner which files differ. Otherwise ask the owner one question that names that check, the old and the new version from `tools/spec-checks/VERSION` (for a first vendoring, the plugin's version), and the number of files under `tools/spec-checks/` that verify refuses. The yes covers only those files: add every line that verify prints for `tools/spec-checks/`, and no other. Any other refused file gets its own question.
+
+## Frozen tests
+
+The red step of the skill `spec-checks:practice` commits a scenario's test with its stub code, and names each test file in a `Red-step: <path>` trailer of that commit. The commit freezes the lines that it added or changed in that file.
+
+- verify fails when a later commit, or the working tree, changes or removes a frozen line. Its list names each frozen test with the commit that froze it. Fix the code, not the test. A later scenario adds its tests, and its imports, on lines of their own.
+- When a frozen test is wrong, ask the owner, and name the test and the reason. Only the session that talks with the owner approves the change, after the owner says yes to that test, with the approval line that verify prints, as for a protected config. A worker never adds an approval.
 
 ## A change to behavior goes through OpenSpec
 

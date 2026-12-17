@@ -18,6 +18,7 @@ Parallel agents that each run the full suite wait on each other and on the machi
 - A **batch** is the set of branches that ship together in one release.
 - A **heavy job** is a run that loads the machine, such as a verify, an e2e run or a build. Only one heavy job runs at a time for each user on a machine.
 - A **protected config** is a file that `scripts/verify/protected-configs.txt` lists, such as an ESLint, Prettier or TypeScript config. verify fails when a branch changes one without the owner's approval. See [Protected configs](#protected-configs).
+- A **frozen test** is a test that a red step committed: a commit with a `Red-step: <test file>` trailer. verify fails when a branch changes or removes a line that the red step added or changed, without the owner's approval. See [Frozen tests](#frozen-tests).
 
 A project can name these scripts in another way. Its `AGENTS.md` or `CLAUDE.md` says how.
 
@@ -29,7 +30,7 @@ A project can name these scripts in another way. Its `AGENTS.md` or `CLAUDE.md` 
 4. When it fails, repair the cause, commit, and run the affected verify again. When the repair changed the list, the gate refuses the run. Run the affected list again, read it, then run the affected verify. When verify refuses a protected config, fix the code instead, or report the config change that you need, as [Protected configs](#protected-configs) says.
 5. Report the affected list, each run of its own from step 2, and the last line of the affected verify. That line says whether verify recorded the pass.
 
-When the affected list runs tests instead of printing a list, the project's `verify.mjs` is older than `--list`. Count that run as the affected verify of step 3, and do not run it again. Tell the owner that the templates hold newer copies. The project owns its copies, so the owner merges the new code by hand into each file that differs from its template, and keeps CONFIG and the layout. It also takes the template's `fstack template` line, so the update-project audit sees the new version. `verify.mjs`, `heavy-lock.mjs`, `verify/record.mjs`, `verify/protected-configs.mjs` and `verify/merge-hook.sh` are protected configs, so the owner approves the merge of each, as [Approve a change](#approve-a-change) says. `diff -r <the templates folder> scripts/` lists those files. Merge all of them together: the tests fail when only some change.
+When the affected list runs tests instead of printing a list, the project's `verify.mjs` is older than `--list`. Count that run as the affected verify of step 3, and do not run it again. Tell the owner that the templates hold newer copies. The project owns its copies, so the owner merges the new code by hand into each file that differs from its template, and keeps CONFIG and the layout. It also takes the template's `fstack template` line, so the update-project audit sees the new version. `verify.mjs`, `heavy-lock.mjs`, `verify/record.mjs`, `verify/frozen-tests.mjs`, `verify/protected-configs.mjs` and `verify/merge-hook.sh` are protected configs, so the owner approves the merge of each, as [Approve a change](#approve-a-change) says. `diff -r <the templates folder> scripts/` lists those files. Merge all of them together: the tests fail when only some change.
 
 A pass on a clean tree leaves a record, when the branch holds the newest commit of the base. A branch behind its base gets no record, because the merge would hold code that the run did not test. A merge step that finds the record skips its own run on the same tree and base.
 
@@ -59,13 +60,13 @@ The check refuses every edit, delete, rename or mode change of a protected file 
 - The vendored spec-checks CLI: `tools/spec-checks/**`. verify runs it, so a stub in its place would pass every spec check.
 - `openspec/checks.json`, by key: `checks`, `extra` and `baseRefs`. An empty `checks` or `extra` makes the CLI check nothing, and a `baseRefs` of `HEAD` makes it compare the branch with itself. The rest of the file, such as `coverage.adapters`, changes with the stack, so it stays out.
 - The guard itself: `scripts/verify.mjs`, whose CONFIG.checks runs lint and typecheck, `scripts/verify/protected-configs.mjs`, the list, and `scripts/verify/merge-hook.sh`, the source of the merge hook.
-- The modules that `verify.mjs` imports and runs before any check: `scripts/heavy-lock.mjs` and `scripts/verify/record.mjs`. An early exit in one of them passes verify with no check run. They count among the guard's own files, so they leave the first configs open.
+- The modules that `verify.mjs` imports and runs before any check: `scripts/heavy-lock.mjs`, `scripts/verify/record.mjs` and `scripts/verify/frozen-tests.mjs`, the check of the [frozen tests](#frozen-tests). An early exit in one of them passes verify with no check run. They count among the guard's own files, so they leave the first configs open.
 
 The list leaves out `turbo.json` and the configs of Vite, Vitest, Jest and Playwright, as their edits are ordinary work. It also leaves out `scripts/verify/affected.mjs`, where agents add EXTRA_TESTS entries, though `verify.mjs` imports it too. A config can import another file, such as `./eslint/rules.js`. That file is open until the project lists it. A project adds a line for each file it wants held.
 
 A glob without a `/` matches the file name at any depth. A glob with one matches from the root. Keys after a JSON file's glob protect only those keys. When several lines match a file, a line without keys protects the whole file. Otherwise the file's protected keys are those of every matching line.
 
-A later change to CONFIG in `scripts/verify.mjs` or to `baseRefs` of `openspec/checks.json`, a merge of a newer template into `verify.mjs`, `heavy-lock.mjs`, `verify/record.mjs`, `verify/protected-configs.mjs` or `verify/merge-hook.sh`, and a `spec-checks vendor` upgrade of `tools/spec-checks/`, wait for the owner like any other protected change. The first stack change after new-project adds its configs as first configs, and needs two approvals: one for its CONFIG edit of `scripts/verify.mjs`, and one for its lines in `scripts/verify/protected-configs.txt`. It needs a third when it changes `.gitignore`.
+A later change to CONFIG in `scripts/verify.mjs` or to `baseRefs` of `openspec/checks.json`, a merge of a newer template into `verify.mjs`, `heavy-lock.mjs`, `verify/record.mjs`, `verify/frozen-tests.mjs`, `verify/protected-configs.mjs` or `verify/merge-hook.sh`, and a `spec-checks vendor` upgrade of `tools/spec-checks/`, wait for the owner like any other protected change. The first stack change after new-project adds its configs as first configs, and needs two approvals: one for its CONFIG edit of `scripts/verify.mjs`, and one for its lines in `scripts/verify/protected-configs.txt`. It needs a third when it changes `.gitignore`.
 
 verify reads the list as it is at the merge base, so a branch that shortens the list changes nothing for its own run. The list protects itself, so a change to it waits for the owner too. A merge base without the list checks nothing: that branch adopts the check, and the list says so. It adopts the check only while the base lacks the list too. A branch that forked before the base adopted the check also has a merge base without the list, and the check cannot see what it changes. So when the base holds the list and the merge base does not, the check before a merge exits 2 and says to merge the base into the branch first: the merge base then holds the list, and the check reads the branch's changes. The check before a merge also counts the list at the HEAD of the checkout that runs it, so a base such as `origin/main` that lags behind the adopting `main` does not pass the branch either. The branch's own verify fails the same way only once the branch carries the `verify.mjs` that checks the protected configs. A branch that forked before the adoption usually carries an older one, which checks no protected config, so its own verify passes, and the check before the merge is the only stop until the branch merges the base in.
 
@@ -144,6 +145,27 @@ The project's `.claude/settings.json` holds ask rules for the approvals file, `E
 - While the merge base holds no config, a new `package.json` passes as a first config, but a `scripts.lint` added to an existing `package.json` is refused as a change.
 - The list matches paths as written, with case. On a file system that ignores case, `ESLINT.config.mjs` is the same file and is not matched.
 
+## Frozen tests
+
+The red step of the spec-checks apply practice commits a scenario's test with the stub code that lets it run to its assertion. An agent whose code then fails the test could change the test, such as its expected value, to match the code. The test would still go red on a break, so the verifier's break list does not catch it. So the red step freezes the test, and verify checks it, in the full and the affected run, after the protected configs and before any command. A refused test fails the list and the run, before the run waits for the heavy lock, and the run records no pass.
+
+- **The red step.** A commit names each test file that it freezes in a trailer at the end of its message, one line for each file, with its path from the root: `Red-step: src/booking/slots.test.ts`. Nothing else freezes a test, so a freeze is never an accident.
+- **What is frozen.** The lines that the red step added or changed in that file. Lines from before the red step stay open, because a later red step may change an older test of the same file. A commit, or the working tree, may add lines anywhere in a frozen file, such as the tests of a later scenario, with no approval. A later scenario gives a new import a line of its own.
+- **What counts as a change.** A frozen line that a later commit or the working tree changes or removes, whitespace too, as `git diff -U0 --no-renames <red step> -- <file>` shows it. A deleted or renamed file counts as removed at its path. A later red step that changes the lines of an earlier one counts too. A trailer that names a file the commit does not change freezes nothing, and fails the check, so a typo cannot leave a test open unseen.
+- **Which red steps count.** The commits since the merge base with the base, and no merge commit. Once the branch merges, its tests are no longer frozen.
+- **The list.** It names each frozen test with the red step that froze it, and each changed one with up to five of its frozen lines and the approval line to fill in. A verifier finds there the commit at which it runs each test of the break list, or with `git log --format='%h %s%n%(trailers:key=Red-step,valueonly)' <base>..<branch>`.
+
+The owner approves a change of a frozen test as a change of a protected config: with the line `<hash> <path> <date> <reason>` that the branch adds to `scripts/verify/config-approvals.txt`, after the owner's own message says yes to that test. The hash is `git hash-object <path>` of the test file as it is now, or `deleted`. A later change of the file voids the approval, so approve after the last change. Only the approvals that the branch adds count. The ask rules of [Approve a change](#approve-a-change) guard the same file. A worker never writes an approval. It fixes the code, or reports the test that it thinks is wrong.
+
+The check lives in verify only, not in the merge hook. The owner chose that on 2026-12-16. A branch cannot drop the check from its own verify without a change to `scripts/verify.mjs` or `scripts/verify/frozen-tests.mjs`, which are protected configs, so the merge hook refuses such a branch without the owner's approval. A check at the merge would read the same trailers from the same branch, so it would catch nothing that verify misses.
+
+### How far the freeze holds
+
+- An agent can rewrite the branch's history and drop a trailer, or never write one. Then no test is frozen, and verify cannot tell. The verifier catches it: a test on the break list with no commit that froze it fails its criterion.
+- An agent can add lines that change a test, such as an early `return` or a `beforeEach` that changes the input. The rule lets every added line pass. Only the review sees it.
+- A helper, a fixture or a config that the test reads, outside the lines of the red step, stays open.
+- A move of frozen lines inside the file counts as a change, as git's diff shows a removal and an addition.
+
 ## Scope rules
 
 `scopeOf` in `scripts/verify/affected.mjs` maps each changed file to tests:
@@ -215,6 +237,7 @@ export const PROJECTS = [
    | `verify/affected.test.mjs` | Tests the scope rules, and holds the guard. |
    | `verify/record.mjs` | Writes and finds the record of a pass. |
    | `verify/protected-configs.mjs` | Checks the protected configs. The project keeps it as it is. |
+   | `verify/frozen-tests.mjs` | Checks the tests that a red step froze. The project keeps it as it is. |
    | `verify/protected-configs.txt` | The list of protected configs. The project's own. |
    | `verify/config-approvals.txt` | The owner's approvals of config changes, empty at the start. The project's own. |
    | `verify/merge-hook.sh` | The merge hook, which each clone installs as its `prepare-commit-msg` hook. The project keeps it as it is. |
@@ -240,6 +263,7 @@ export const PROJECTS = [
    - `node scripts/verify.mjs` runs everything. It runs once per batch, before a release.
    - Heavy jobs wait for one machine-wide lock. Start other heavy commands with `node scripts/heavy-lock.mjs <command>`.
    - verify fails when a branch changes a protected config without the owner's approval. `scripts/verify/protected-configs.txt` lists them. Fix the code instead. Only the session that talks with the owner adds an approval to `scripts/verify/config-approvals.txt`, after the owner says yes to that file.
+   - verify fails when a branch changes or removes a line of a frozen test: a line that a red step, a commit with a `Red-step: <test file>` trailer, added or changed. Fix the code, not the test, and add later tests and imports on lines of their own. Only the session that talks with the owner approves the change of a frozen test, in the same file, after the owner says yes to that test.
    - Each `git merge --no-ff <branch>` in the main checkout runs the protected-config check of `main` through the merge hook, `scripts/verify/merge-hook.sh`. When it refuses, git commits no merge: run `git merge --abort`, and fix the branch or ask the owner. A fast-forward runs no check. A fresh clone installs the hook first, with the install command in the header of that file.
    ```
 
@@ -260,5 +284,5 @@ Done when the tests pass. An affected list for a change in one package names tha
 - `heavy-lock.mjs` needs `flock` from util-linux and reads `/proc`. Without `flock` it warns and runs the job with no lock. That is the case on macOS.
 - The gate keeps a hash of the last affected list in the file `verify-list` in the git folder of the checkout. Each worktree has its own git folder, so each has its own list, and the tree stays clean.
 - The lock lives at `~/.cache/fstack-heavy-lock/heavy.lock`, one lock for every project of the user. heavy-lock refuses a folder or lock file there that another user owns or can write. The records live under `~/.cache/<name>/`, where `<name>` is the folder name of the main checkout. `HEAVY_LOCK_FILE` and `VERIFY_RECORDS` set other paths. `HEAVY_LOCK_WAIT_SECONDS` sets another limit than two hours for the wait.
-- The protected configs have limits of their own. [How far this holds](#how-far-this-holds) lists them.
+- The protected configs have limits of their own. [How far this holds](#how-far-this-holds) lists them. So do the frozen tests: [How far the freeze holds](#how-far-the-freeze-holds).
 - The templates need Node 22 or later and use no packages.

@@ -74,6 +74,7 @@ const VERIFY_FILES = {
   'scripts/heavy-lock.mjs': join(import.meta.dirname, '..', 'heavy-lock.mjs'),
   'scripts/verify/affected.mjs': join(import.meta.dirname, 'affected.mjs'),
   'scripts/verify/record.mjs': join(import.meta.dirname, 'record.mjs'),
+  'scripts/verify/frozen-tests.mjs': join(import.meta.dirname, 'frozen-tests.mjs'),
 };
 
 /**
@@ -1034,7 +1035,7 @@ describe('verify, when a git command that it needs fails', () => {
 });
 
 describe('guardPaths', () => {
-  it('names the list, the approvals, this module, verify.mjs, the modules it runs and the merge hook from the root', () => {
+  it('names the list, the approvals, this module, verify.mjs, the modules it runs, the check of the frozen tests and the merge hook from the root', () => {
     const root = join(import.meta.dirname, '..', '..');
     const paths = guardPaths(root);
     const folder = paths.list.slice(0, paths.list.lastIndexOf('/'));
@@ -1046,6 +1047,7 @@ describe('guardPaths', () => {
       `${above}verify.mjs`,
       `${above}heavy-lock.mjs`,
       `${folder}/record.mjs`,
+      `${folder}/frozen-tests.mjs`,
       `${folder}/merge-hook.sh`,
     ]);
   });

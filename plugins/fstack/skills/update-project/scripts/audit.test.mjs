@@ -273,6 +273,33 @@ test('a repo without the protected-config check misses it', () => {
   assert.equal(states(result, 'agent-files')['rule-config-approvals'], 'missing');
 });
 
+test('a repo without the frozen-test check misses it', () => {
+  const dir = fullRepo();
+  assert.equal(states(audit(dir, env()), 'affected-tests')['frozen-tests'], 'ok');
+  assert.equal(states(audit(dir, env()), 'agent-files')['rule-frozen-tests'], 'ok');
+  for (const file of ['frozen-tests.mjs', 'frozen-tests.test.mjs']) rmSync(join(dir, 'scripts/verify', file));
+  edit(dir, 'scripts/verify.mjs', (text) => text.replace(/^import \{ checkFrozenTests, describeFrozen \} from '\.\/verify\/frozen-tests\.mjs';\n/m, ''));
+  edit(dir, 'scripts/verify/protected-configs.txt', (text) => text.replace(/^scripts\/verify\/frozen-tests\.mjs\n/m, ''));
+  edit(dir, 'AGENTS.md', (text) => text.replace(/## Frozen tests\n[^]*?(?=\n## )/, ''));
+  const result = audit(dir, env());
+  const affected = states(result, 'affected-tests');
+  for (const id of ['frozen-tests', 'file-verify/frozen-tests.mjs', 'file-verify/frozen-tests.test.mjs', 'verify-protected']) {
+    assert.equal(affected[id], 'missing', id);
+  }
+  assert.equal(affected['file-verify.mjs'], 'old');
+  assert.match(affectedCheck(result, 'frozen-tests').detail, /can change a test after its red step/);
+  assert.match(affectedCheck(result, 'verify-protected').detail, /scripts\/verify\/frozen-tests\.mjs/);
+  assert.equal(states(result, 'agent-files')['rule-frozen-tests'], 'missing');
+});
+
+test('a verify.mjs that names the frozen-test check only in a comment does not run it', () => {
+  const dir = fullRepo();
+  edit(dir, 'scripts/verify.mjs', (text) =>
+    text.replace("import { checkFrozenTests, describeFrozen } from './verify/frozen-tests.mjs';", "// import { checkFrozenTests, describeFrozen } from './verify/frozen-tests.mjs';"),
+  );
+  assert.equal(states(audit(dir, env()), 'affected-tests')['frozen-tests'], 'missing');
+});
+
 test('a verify.mjs that names the check only in a comment does not run it', () => {
   const dir = fullRepo();
   edit(dir, 'scripts/verify.mjs', (text) =>

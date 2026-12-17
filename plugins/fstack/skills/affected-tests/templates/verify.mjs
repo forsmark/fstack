@@ -44,11 +44,16 @@
  * passes, and only the check before the merge, run from the base, stops it.
  * See verify/protected-configs.mjs.
  *
+ * Then it checks the frozen tests: it fails when the branch changes or removes
+ * a line of a test that a red step froze, a commit with a `Red-step: <test
+ * file>` trailer, without the owner's approval. The list names each frozen test
+ * with the commit that froze it. See verify/frozen-tests.mjs.
+ *
  * A project edits CONFIG. Keep the rest, and keep the next line: the fstack
  * audit reads it to tell this copy from an older one. The line is a hash of
  * the template's code, without its comments. When you merge in a newer
  * template, take its line too.
- * fstack template f2a2a341efe9
+ * fstack template e5fd590f76dd
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -58,6 +63,7 @@ import { join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { holdHeavyLock } from './heavy-lock.mjs';
 import { packageOf, PROJECTS, ruleOf, SCRIPTS_DIR, scopeOf } from './verify/affected.mjs';
+import { checkFrozenTests, describeFrozen } from './verify/frozen-tests.mjs';
 import { recordOf, snapshot, writeRecord } from './verify/record.mjs';
 
 const CONFIG = {
@@ -347,6 +353,19 @@ try {
   process.exit(1);
 }
 
+/** The frozen tests, checked in the full and the affected run, after the protected configs. */
+let frozen;
+try {
+  frozen = checkFrozenTests({ root: TOP, mergeBase: protectedBase, approvals: guard.approvals });
+} catch (error) {
+  if (error.name === 'GitFailed') {
+    console.error(`verify: frozen tests: ${error.message}. The check needs that command, so the run fails.`);
+  } else {
+    console.error(`verify: frozen tests: the check threw, so the run fails.\n${error.stack}`);
+  }
+  process.exit(1);
+}
+
 const script = relative(process.cwd(), process.argv[1]);
 /** The affected list's command, which an affected run needs again after any change to the branch. */
 const LIST_COMMAND = shellLine([
@@ -373,6 +392,7 @@ if (affected) {
 // After a merge, an affected run needs its list again before it runs.
 const again = affected ? `run \`${LIST_COMMAND}\` and then verify again` : 'run verify again';
 list.push(...protectedConfigs.describeProtected(configs, guard, { again }));
+list.push(...describeFrozen(frozen, guard.approvals));
 if (lacksSpecChecks) {
   list.push(
     `verify: spec checks: openspec/checks.json exists, but ${SPEC_CHECKS} does not, so the run fails. Run \`spec-checks vendor\` and commit the copy.`,
@@ -467,6 +487,10 @@ if (isListOnly) {
     // The run would fail on the protected configs, so the list fails too.
     console.log('verify: --list ran nothing. A run starts none of these until the protected configs pass.');
     process.exitCode = 1;
+  } else if (!frozen.ok) {
+    // The run would fail on a changed frozen test, so the list fails too.
+    console.log('verify: --list ran nothing. A run starts none of these until the frozen tests pass.');
+    process.exitCode = 1;
   } else if (lacksSpecChecks) {
     // The run would fail on the missing spec-checks CLI, so the list fails too.
     console.log('verify: --list ran nothing. A run starts none of these until the spec-checks CLI is back.');
@@ -478,8 +502,8 @@ if (isListOnly) {
   }
 } else if (affected && !isListed()) {
   process.exitCode = 1;
-} else if (!configs.ok || lacksSpecChecks) {
-  // A refused config change, or a missing spec-checks CLI, fails the run before it waits for the lock.
+} else if (!configs.ok || !frozen.ok || lacksSpecChecks) {
+  // A refused config change or frozen test, or a missing spec-checks CLI, fails the run before it waits for the lock.
   for (const line of list) console.log(line);
   process.exitCode = 1;
 } else {

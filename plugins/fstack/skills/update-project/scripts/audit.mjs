@@ -45,6 +45,7 @@ const AGENT_RULES = [
   { id: 'rule-config-approvals', what: 'only the session that talks with the owner approves a protected config change', test: /config-approvals/ },
   // The merge hook, or, in a repo whose hooks cannot hold it, the session that merges runs the check by hand.
   { id: 'rule-config-merge', what: 'each merge runs the protected-config check of the base, through the merge hook or by hand', test: /merge-hook\.sh|protected-configs\.mjs --branch/ },
+  { id: 'rule-frozen-tests', what: 'a red step freezes its test with a Red-step trailer, and only the owner approves a change of a frozen test', test: /Red-step/ },
   { id: 'rule-word-checks', what: 'a word that conflicts with the glossary, or is vague, goes to the owner', test: /propose one exact term/ },
   { id: 'rule-glossary-content', what: 'the glossary holds only domain words, each defined in one or two sentences', test: /general programming terms/ },
   { id: 'rule-characters', what: 'invisible characters are written as braced escapes', test: /braced escape|\\u\{/ },
@@ -676,6 +677,11 @@ function affectedTestsPart(repo) {
       ? check('protected-configs', 'ok', 'verify checks the protected configs')
       : check('protected-configs', 'missing', 'verify does not check the protected configs, so a branch can loosen a lint, format or compiler config unseen'),
   );
+  checks.push(
+    existsSync(join(scripts, 'verify', 'frozen-tests.mjs')) && importsInCode(verify, './verify/frozen-tests.mjs')
+      ? check('frozen-tests', 'ok', 'verify checks the tests that a red step froze')
+      : check('frozen-tests', 'missing', 'verify does not check the frozen tests, so an agent can change a test after its red step to match wrong code unseen'),
+  );
   const vendored = vendoredCliCheck(repo);
   if (vendored) checks.push(vendored);
   const runs = verifyProtectedCheck(repo);
@@ -689,13 +695,19 @@ function affectedTestsPart(repo) {
   return checks;
 }
 
-/** Whether the code of verify.mjs, without its comments, imports the check of the protected configs. */
-export function loadsGuard(text) {
+/** Whether the code of a module, without its comments, imports `module`, statically or with import(). */
+export function importsInCode(text, module) {
   const code = tokens(text)
     .filter((t) => t.type !== 'comment')
     .map((t) => t.text)
     .join(' ');
-  return /\bimport \( ['"]\.\/verify\/protected-configs\.mjs['"] \)|\bfrom ['"]\.\/verify\/protected-configs\.mjs['"]/.test(code);
+  const name = module.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+  return new RegExp(`\\bimport \\( ['"]${name}['"] \\)|\\bfrom ['"]${name}['"]`).test(code);
+}
+
+/** Whether the code of verify.mjs, without its comments, imports the check of the protected configs. */
+export function loadsGuard(text) {
+  return importsInCode(text, './verify/protected-configs.mjs');
 }
 
 /** The vendored spec-checks CLI that verify runs. */
@@ -717,6 +729,7 @@ export const VERIFY_RUNS = [
   'scripts/verify.mjs',
   'scripts/heavy-lock.mjs',
   'scripts/verify/record.mjs',
+  'scripts/verify/frozen-tests.mjs',
   'scripts/verify/protected-configs.mjs',
   'scripts/verify/protected-configs.txt',
   'scripts/verify/merge-hook.sh',

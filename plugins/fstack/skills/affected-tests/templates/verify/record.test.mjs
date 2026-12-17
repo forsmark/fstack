@@ -8,7 +8,7 @@
  * differ, keep each test, and keep the next line: the fstack audit reads it to
  * tell this copy from an older one. The line is a hash of the template's code,
  * without its comments. When you merge in a newer template, take its line too.
- * fstack template 1f765bd00341
+ * fstack template 8aa3ce73c943
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -263,6 +263,7 @@ describe('verify.mjs', () => {
       join(HERE, 'affected.mjs'),
       join(HERE, 'record.mjs'),
       join(HERE, 'protected-configs.mjs'),
+      join(HERE, 'frozen-tests.mjs'),
     ]) {
       cpSync(file, join(work, relative(ROOT, file)));
     }
@@ -677,6 +678,91 @@ describe('verify.mjs', () => {
     const { status, out } = verify(['--affected', '--list', '--base', 'base']);
     assert.equal(status, 0, out);
     assert.match(out, /^verify: protected configs: the merge base has no \S+protected-configs\.txt, so this branch adopts the check/m);
+  });
+
+  /**
+   * Runs `steps` on the branch `frozen`, made from `base`, after a red step
+   * that froze packages/core/src/index.test.js with its stub code, and a
+   * commit that built the code. The test is the test's own, so a project that
+   * changes the layout changes its path only.
+   */
+  const FROZEN = 'packages/core/src/index.test.js';
+  const FROZEN_TEST = "import { two } from './index.js';\n\ntest('two is two', () => {\n  expect(two).toBe(2);\n});\n";
+  function onFrozenBranch(steps) {
+    git('checkout', '-q', '-b', 'frozen', 'base');
+    try {
+      writeFileSync(join(work, 'packages/core/src/index.js'), 'export const one = 1;\nexport const two = 0;\n');
+      writeFileSync(join(work, FROZEN), FROZEN_TEST);
+      git('add', '-A');
+      git('commit', '-q', '-m', `Red: two is two\n\nRed-step: ${FROZEN}`);
+      writeFileSync(join(work, 'packages/core/src/index.js'), 'export const one = 1;\nexport const two = 1;\n');
+      git('commit', '-q', '-am', 'Build two');
+      steps({ red: git('rev-parse', 'HEAD~1'), approvals: relative(ROOT, join(HERE, 'config-approvals.txt')) });
+    } finally {
+      git('checkout', '-q', '-f', 'main');
+      git('branch', '-q', '-D', 'frozen');
+    }
+  }
+
+  it('fails before any command on a frozen test changed after its red step, names it, and passes with the approval', () => {
+    onFrozenBranch(({ red, approvals }) => {
+      writeFileSync(join(work, FROZEN), FROZEN_TEST.replace('toBe(2)', 'toBe(1)'));
+      git('commit', '-q', '-am', 'Match the test to the code');
+      // The list fails too, so a script that runs the list first stops there.
+      const listed = verify(['--affected', '--list', '--base', 'base']);
+      assert.equal(listed.status, 1, listed.out);
+      const named = new RegExp(`^ {2}${FROZEN.replaceAll('.', '\\.')}: frozen at ${red.slice(0, 12)} \\(Red: two is two\\), 1 frozen line changed or removed, not approved\\.`, 'm');
+      assert.match(listed.out, named);
+      assert.match(listed.out, /^ {4}line 4 at the red step: expect\(two\)\.toBe\(2\);$/m);
+      assert.match(listed.out, /A run starts none of these until the frozen tests pass\./);
+      // The list failed, so it kept no hash, and the gate refuses the affected run.
+      const affected = verify(['--affected', '--base', 'base'], noLock);
+      assert.equal(affected.status, 1, affected.out);
+      assert.doesNotMatch(affected.out, /^ran /m);
+      // A full run has no gate: it fails on the frozen test before any command and before the heavy lock.
+      const full = verify(['--base', 'base'], noLock);
+      assert.equal(full.status, 1, full.out);
+      assert.match(full.out, named);
+      assert.ok(!full.out.includes('/dev/null'), full.out);
+      assert.doesNotMatch(full.out, /^ran /m);
+      assert.deepEqual(recorded(), []);
+
+      const hash = git('hash-object', '--', FROZEN);
+      writeFileSync(join(work, approvals), `${hash} ${FROZEN} 2026-12-17 the owner said yes\n`);
+      git('add', '-A');
+      git('commit', '-q', '-m', 'Approve the changed test');
+      const { status, out } = listThenVerify(['--affected', '--base', 'base']);
+      assert.equal(status, 0, out);
+      assert.match(out, /, 1 frozen line changed or removed, approved on this branch on 2026-12-17: the owner said yes$/m);
+      assert.match(out, /^ran /m);
+    });
+  });
+
+  it('fails before any command on a frozen test file that the branch removed', () => {
+    onFrozenBranch(({ red }) => {
+      git('rm', '-q', FROZEN);
+      git('commit', '-q', '-m', 'Drop the test');
+      const { status, out } = verify(['--affected', '--list', '--base', 'base']);
+      assert.equal(status, 1, out);
+      assert.ok(out.includes(`  ${FROZEN}: frozen at ${red.slice(0, 12)} (Red: two is two), removed, not approved.`), out);
+      assert.ok(out.includes(`The approval line: deleted ${FROZEN} <date> <reason>`), out);
+      const refused = verify(['--base', 'base'], noLock);
+      assert.equal(refused.status, 1, refused.out);
+      assert.ok(refused.out.includes(`  ${FROZEN}: frozen at ${red.slice(0, 12)} (Red: two is two), removed, not approved.`), refused.out);
+      assert.doesNotMatch(refused.out, /^ran /m);
+    });
+  });
+
+  it('passes a later scenario that only adds tests to a frozen file, with no approval', () => {
+    onFrozenBranch(({ red }) => {
+      // An import line of its own, and a test below the frozen one: no frozen line changes.
+      writeFileSync(join(work, FROZEN), `import { one } from './index.js';\n${FROZEN_TEST}\ntest('one is one', () => {\n  expect(one).toBe(1);\n});\n`);
+      git('commit', '-q', '-am', `Red: one is one\n\nRed-step: ${FROZEN}`);
+      const { status, out } = listThenVerify(['--affected', '--base', 'base']);
+      assert.equal(status, 0, out);
+      assert.ok(out.includes(`  ${FROZEN}: frozen at ${red.slice(0, 12)} (Red: two is two), unchanged`), out);
+      assert.match(out, /^ran /m);
+    });
   });
 
   it('runs every command from the root, also from a subfolder', { skip: SCRIPTS_DIR === null }, () => {

@@ -57,7 +57,9 @@ scripts/verify/protected-configs.txt
 scripts/verify/merge-hook.sh
 
 # The modules that verify.mjs imports and runs before any check: an early exit
-# in one of them passes verify with no check run. verify/affected.mjs stays
-# open, because agents add EXTRA_TESTS entries there.
+# in one of them passes verify with no check run. frozen-tests.mjs is the check
+# of the tests that a red step froze. verify/affected.mjs stays open, because
+# agents add EXTRA_TESTS entries there.
 scripts/heavy-lock.mjs
 scripts/verify/record.mjs
+scripts/verify/frozen-tests.mjs

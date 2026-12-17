@@ -37,6 +37,14 @@ a project's scripts folder, and the project owns them:
   without the sandbox. A repo that adopts the check passes on the branch that
   adds the list.
 
+- The frozen tests: verify fails when a branch changes or removes a line
+  that a red step froze, without the owner's approval. A red step is a
+  commit with a `Red-step: <test file>` trailer, and it freezes the lines it
+  added or changed in that file. Tests added below them need no approval.
+  The owner approves a change with a line in `config-approvals.txt`, as for
+  a config. The check lives in verify, and `verify/frozen-tests.mjs` is a
+  protected config, so the merge hook refuses a branch that changes it.
+
 A project also edits two files of its own, the list of protected configs and
 the approvals. The audit checks only that they exist, and compares
 `verify/protected-configs.mjs` with the template, apart from formatting.
