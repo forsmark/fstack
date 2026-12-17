@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@worker-16'
 created_date: '2026-12-07T12:48:42Z'
-updated_date: '2026-12-17T08:08:05Z'
+updated_date: '2026-12-17T08:17:13Z'
 labels:
   - practice
 dependencies: []
@@ -55,6 +55,18 @@ AC2: plugins/fstack/skills/affected-tests/templates/verify/merge-hook.test.mjs:9
 AC3: plugins/fstack/skills/new-project/SKILL.md:140 installs the hook and :162 checks it. plugins/fstack/skills/update-project/scripts/audit.mjs:797 mergeHookCheck reports missing, old, differs (foreign hook, core.hooksPath) and a hook that is not executable; audit.test.mjs:289 covers each. update-project SKILL.md has the merge-hook items.
 
 AC4: plugins/fstack/skills/new-project/templates/AGENTS.md:23-24 and the Branches and merges line name the merge hook; plugins/backlog/skills/practice/SKILL.md:121 (After the merge) names it, with git merge --abort and --no-ff. audit rule-config-merge now reads merge-hook.sh.
+
+Fix round after review (commit 0a20985, on top of a merge of main):
+1. The hook skips with a message when HEAD's check predates --as (merge-hook.test.mjs 'skips, and says why...'). update-project installs the hook only after the update branch merged.
+2. The install writes into $(git rev-parse --git-common-dir)/hooks with mkdir -p and refuses while core.hooksPath is set ('refuses to install while core.hooksPath...', 'installs into a hooks folder that does not exist yet'). audit.test.mjs sets GIT_CONFIG_GLOBAL=/dev/null and GIT_CONFIG_NOSYSTEM=1.
+3. rule-config-merge accepts merge-hook.sh or protected-configs.mjs --branch (audit test 'AGENTS.md that keeps the check by hand...').
+4. VERIFY_RUNS holds scripts/verify/merge-hook.sh, so verify-protected reports a list without it; the update-project item says to add the line (audit test 'the protected configs must cover verify...').
+5. The main checkout is found by comparing --git-dir and --git-common-dir after cd and pwd -P, without --path-format.
+6. The hook checks a temporary commit of the index on HEAD and each MERGE_HEAD commit, so an edit after --no-commit or in conflict resolution counts ('checks what the merge commits...'). An approved change from the branch still passes ('passes a config change with the approval that the branch adds').
+7. --as with no value is refused (protected-configs.test.mjs).
+8. The hook names the merged branch in its messages.
+Red before the fix: the new tests run against the code of 1df98c8: merge-hook.test.mjs pass 8 fail 5 (items 1, 2, 6); audit.test.mjs fail 3, among them the verify-protected test (item 4) and the rule test (item 3).
+Checks on a clean tree: template suite in a scratch repo 239 pass; audit.test.mjs 66 pass; backlog tests 44 pass; scripts/*.test.mjs 67 pass; check-repo every rule passes; evals dry run exits 0.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
