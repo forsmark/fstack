@@ -44,6 +44,16 @@
  * passes, and only the check before the merge, run from the base, stops it.
  * See verify/protected-configs.mjs.
  *
+ * Each run also puts the merge hook in place: it runs the base's committed
+ * copy of verify/merge-hook.sh with --install, from a temporary folder. The
+ * install writes the hook into the clone's own hooks folder, which every
+ * worktree shares, and sets merge.ff=false. It prints only what it changed. So
+ * a fresh clone, or one with an older copy, gets the current hook at its first
+ * verify, and a branch cannot install its own copy. When the hook cannot run,
+ * such as with core.hooksPath set and no hook there that calls it, the run
+ * says so and names the install command, and goes on. These lines are no part
+ * of the affected list. A base without the hook installs nothing.
+ *
  * Then it checks the frozen tests: it fails when the branch changes or removes
  * a line of a test that a red step froze, a commit with a `Red-step: <test
  * file>` trailer, without the owner's approval. The list names each frozen test
@@ -53,7 +63,7 @@
  * audit reads it to tell this copy from an older one. The line is a hash of
  * the template's code, without its comments. When you merge in a newer
  * template, take its line too.
- * fstack template e5fd590f76dd
+ * fstack template 18b4409a21c9
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -365,6 +375,36 @@ try {
   }
   process.exit(1);
 }
+
+/** The source of the merge hook, from the root. */
+const MERGE_HOOK = relative(TOP, join(import.meta.dirname, 'verify', 'merge-hook.sh')).split('\\').join('/');
+
+/**
+ * Installs the base's copy of the merge hook with its own --install, and
+ * prints what the install says. The base's copy, not the branch's: a branch
+ * that changes the hook does not change what guards the merges. A base without
+ * the hook installs nothing. A failed install fails no run: it says so, and
+ * names the command.
+ */
+function placeMergeHook() {
+  const source = gitRun(['cat-file', 'blob', `${base}:${MERGE_HOOK}`]);
+  if (source.status !== 0 || source.error) return;
+  const copy = mkdtempSync(join(tmpdir(), 'verify-hook-'));
+  try {
+    writeFileSync(join(copy, 'merge-hook.sh'), source.stdout);
+    const installed = spawnSync('sh', [join(copy, 'merge-hook.sh'), '--install'], { cwd: TOP, encoding: 'utf8' });
+    const said = `${installed.stdout ?? ''}${installed.stderr ?? ''}`.split('\n').filter(Boolean);
+    for (const line of said) console.log(`verify: ${line}`);
+    if (installed.status !== 0) {
+      console.log(
+        `verify: the merge hook is not in place, so a merge into ${base} runs no protected-config check. Run \`sh ${MERGE_HOOK} --install\` in the main checkout, and do what it says.`,
+      );
+    }
+  } finally {
+    rmSync(copy, { recursive: true, force: true });
+  }
+}
+placeMergeHook();
 
 const script = relative(process.cwd(), process.argv[1]);
 /** The affected list's command, which an affected run needs again after any change to the branch. */

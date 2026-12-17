@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { after, test } from 'node:test';
-import { AFFECTED_TEMPLATES, MERGE_HOOK, NEW_PROJECT_TEMPLATES, audit, compareVersions, definitionOfDone, designLoopSection, fingerprint, fingerprintIn, format, hasTestRunner, mergeStyle, moduleNames, oneTestCommand, pluginEnabled, testTitles, withoutComments, withoutFormatting } from './audit.mjs';
+import { AFFECTED_TEMPLATES, MERGE_HOOK, NEW_PROJECT_TEMPLATES, audit, mergeHookCall, compareVersions, definitionOfDone, designLoopSection, fingerprint, fingerprintIn, format, hasTestRunner, mergeStyle, moduleNames, oneTestCommand, pluginEnabled, testTitles, withoutComments, withoutFormatting } from './audit.mjs';
 
 // git and the audit run with no global or system config of the developer, such as a core.hooksPath.
 process.env.GIT_CONFIG_GLOBAL = '/dev/null';
@@ -73,12 +73,8 @@ function fullRepo(vendored = '0.3.0') {
 
 /** Installs the merge hook in a repo with the command in the hook's header. */
 function installHook(dir) {
-  const command = readFileSync(MERGE_HOOK, 'utf8')
-    .split('\n')
-    .filter((line) => /^# {3}/.test(line))
-    .map((line) => line.slice('#   '.length))
-    .join('\n');
-  execFileSync('sh', ['-c', command], { cwd: dir });
+  assert.match(readFileSync(MERGE_HOOK, 'utf8'), /^# {3}sh scripts\/verify\/merge-hook\.sh --install$/m);
+  execFileSync('sh', ['scripts/verify/merge-hook.sh', '--install'], { cwd: dir, stdio: 'pipe' });
 }
 
 test('compareVersions orders by each number', () => {
@@ -332,7 +328,7 @@ test('a clone without the merge hook misses it, and an older, a foreign or a ski
   assert.equal(state().state, 'ok');
   rmSync(hook);
   assert.equal(state().state, 'missing');
-  assert.match(state().detail, /no merge hook/);
+  assert.match(state().detail, /no merge hook.*Its next verify installs it, or run `sh scripts\/verify\/merge-hook\.sh --install`/);
   installHook(dir);
   chmodSync(hook, 0o644);
   assert.equal(state().state, 'missing');
@@ -341,12 +337,40 @@ test('a clone without the merge hook misses it, and an older, a foreign or a ski
   writeFileSync(hook, readFileSync(MERGE_HOOK, 'utf8').replace('merge hook: checks the merge', 'merge hook: checked the merge'));
   assert.equal(state().state, 'old');
   writeFileSync(hook, '#!/bin/sh\nexec commitizen-hook "$@"\n');
-  assert.equal(state().state, 'differs');
-  assert.match(state().detail, /hook of its own/);
+  assert.equal(state().state, 'missing');
+  assert.match(state().detail, /another tool's.*moves it to prepare-commit-msg\.d\/project/);
   installHook(dir);
-  execFileSync('git', ['config', 'core.hooksPath', '.husky'], { cwd: dir });
+  assert.equal(state().state, 'ok');
+});
+
+test('with core.hooksPath set, the merge hook needs a hook there that calls it, and the list must protect that hook', () => {
+  const dir = fullRepo();
+  const state = () => affectedCheck(audit(dir, env()), 'merge-hook');
+  execFileSync('git', ['config', 'core.hooksPath', '.husky/_'], { cwd: dir });
   assert.equal(state().state, 'differs');
-  assert.match(state().detail, /core\.hooksPath sends git to \.husky/);
+  assert.match(state().detail, /core\.hooksPath sends git to \.husky\/_ for its hooks, and no prepare-commit-msg hook there calls the merge hook/);
+  write(dir, '.husky/prepare-commit-msg', `npx commitizen\n${mergeHookCall()}\n`);
+  assert.equal(state().state, 'ok');
+  assert.match(state().detail, /runs from \.husky\/prepare-commit-msg.*The list protects that file/);
+  edit(dir, 'scripts/verify/protected-configs.txt', (text) => text.replace(/^\.husky\/prepare-commit-msg\n/m, ''));
+  assert.equal(state().state, 'missing');
+  assert.match(state().detail, /does not protect it/);
+  // A folder outside the repo, which no branch changes.
+  const outside = join(scratch, `hooks-${count++}`);
+  write(outside, 'prepare-commit-msg', `${mergeHookCall()}\n`);
+  execFileSync('git', ['config', 'core.hooksPath', outside], { cwd: dir });
+  assert.equal(state().state, 'ok');
+});
+
+test('a clone whose git merge can fast-forward misses merge.ff=false', () => {
+  const dir = fullRepo();
+  const state = () => affectedCheck(audit(dir, env()), 'merge-ff');
+  assert.equal(state().state, 'ok');
+  execFileSync('git', ['config', '--unset', 'merge.ff'], { cwd: dir });
+  assert.equal(state().state, 'missing');
+  assert.match(state().detail, /Its next verify sets it/);
+  execFileSync('git', ['config', 'merge.ff', 'only'], { cwd: dir });
+  assert.equal(state().state, 'differs');
 });
 
 test('AGENTS.md without the command for one test misses that rule', () => {

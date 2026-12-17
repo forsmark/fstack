@@ -690,6 +690,7 @@ function affectedTestsPart(repo) {
   if (ignores) checks.push(ignores);
   checks.push(askRuleCheck(repo));
   checks.push(mergeHookCheck(repo));
+  checks.push(mergeFfCheck(repo));
   const base = /^\s*base:\s*['"]([^'"]+)['"]/m.exec(verify);
   checks.push(baseCheck('scripts/verify.mjs', base ? base[1] : null, mergeStyle(agentText(repo))));
   return checks;
@@ -802,29 +803,69 @@ function gitignoreProtectedCheck(repo) {
 /** The template of the merge hook, which each clone installs as its prepare-commit-msg hook. */
 export const MERGE_HOOK = join(AFFECTED_TEMPLATES, 'verify', 'merge-hook.sh');
 
+/** The install command of the merge hook, as the template's header names it. */
+const INSTALL = 'sh scripts/verify/merge-hook.sh --install';
+
+/**
+ * The line that a prepare-commit-msg hook in the folder of core.hooksPath adds
+ * to call the merge hook, read from the template.
+ */
+export function mergeHookCall() {
+  return /^call='(.*)'$/m.exec(readFileSync(MERGE_HOOK, 'utf8'))?.[1] ?? null;
+}
+
 /**
  * Whether git runs the merge hook before a merge commit in this clone: the
  * repo's own hooks folder holds the template as prepare-commit-msg, and the
  * file is executable. git keeps hooks out of a clone, so each clone installs
- * it. core.hooksPath moves the hooks to another folder, and a versioned one
- * would let the merged branch's copy of the hook run.
+ * it, and verify installs the base's copy by itself. With core.hooksPath set,
+ * git reads its hooks from that folder, so a prepare-commit-msg there, or in
+ * its parent folder as with husky, must call the merge hook. When that file is
+ * in the repo, git runs the merged branch's copy of it, so the list of
+ * protected configs must protect it.
  */
 function mergeHookCheck(repo) {
-  const hooksPath = run('git', ['config', '--get', 'core.hooksPath'], repo);
-  if (hooksPath) {
-    return check('merge-hook', 'differs', `core.hooksPath sends git to ${hooksPath} for its hooks. The merge hook belongs in the repo's own hooks folder: git runs a hook in a versioned folder from the merged branch's copy.`);
-  }
-  const where = run('git', ['rev-parse', '--git-path', 'hooks/prepare-commit-msg'], repo);
-  const file = where ? resolve(repo, where) : null;
+  const common = run('git', ['rev-parse', '--git-common-dir'], repo);
+  const file = common ? resolve(repo, common, 'hooks', 'prepare-commit-msg') : null;
   const text = file ? read(file) : null;
-  if (text == null) return check('merge-hook', 'missing', 'the clone has no merge hook, so a merge does not run the protected-config check of the base by itself');
+  const install = `Its next verify installs it, or run \`${INSTALL}\` in the main checkout.`;
+  if (text == null) return check('merge-hook', 'missing', `the clone has no merge hook, so a merge does not run the protected-config check of the base by itself. ${install}`);
   if (text !== readFileSync(MERGE_HOOK, 'utf8')) {
     return /^# The merge hook\./m.test(text)
-      ? check('merge-hook', 'old', 'the prepare-commit-msg hook is an older copy of the merge hook')
-      : check('merge-hook', 'differs', 'the clone has a prepare-commit-msg hook of its own, so the merge hook has no place there');
+      ? check('merge-hook', 'old', `the prepare-commit-msg hook is an older copy of the merge hook. ${install}`)
+      : check('merge-hook', 'missing', `the clone's prepare-commit-msg hook is another tool's, so no merge runs the protected-config check. \`${INSTALL}\` moves it to prepare-commit-msg.d/project, and the merge hook runs it after its check`);
   }
-  if ((statSync(file).mode & 0o111) === 0) return check('merge-hook', 'missing', 'the merge hook is not executable, so git skips it');
-  return check('merge-hook', 'ok', 'the merge hook runs the protected-config check of the base before each merge commit');
+  if ((statSync(file).mode & 0o111) === 0) return check('merge-hook', 'missing', `the merge hook is not executable, so git skips it. ${install}`);
+  const hooksPath = run('git', ['config', '--get', 'core.hooksPath'], repo);
+  if (!hooksPath) return check('merge-hook', 'ok', 'the merge hook runs the protected-config check of the base before each merge commit');
+  const call = mergeHookCall();
+  const caller = [join(hooksPath, 'prepare-commit-msg'), join(dirname(hooksPath), 'prepare-commit-msg')]
+    .map((path) => resolve(repo, path))
+    .find((path) => call && read(path)?.includes(call));
+  if (!caller) {
+    return check('merge-hook', 'differs', `core.hooksPath sends git to ${hooksPath} for its hooks, and no prepare-commit-msg hook there calls the merge hook, so no merge runs the check. Add the line that \`${INSTALL}\` names to that hook, or keep the check by hand.`);
+  }
+  const inRepo = relative(repo, caller).split(sep).join('/');
+  if (inRepo.startsWith('../') || resolve(repo, inRepo) !== caller) {
+    return check('merge-hook', 'ok', `the merge hook runs from ${caller}, which core.hooksPath names, before each merge commit`);
+  }
+  const listText = read(join(repo, 'scripts', 'verify', 'protected-configs.txt'));
+  const whole = listText != null && protectionOf(parseList(listText), inRepo)?.keys.length === 0;
+  return whole
+    ? check('merge-hook', 'ok', `the merge hook runs from ${inRepo}, which core.hooksPath names, before each merge commit. The list protects that file. git runs the merged branch's copy of it, so a branch that drops the call merges unchecked, and only its own verify and the review see that`)
+    : check('merge-hook', 'missing', `${inRepo} calls the merge hook, and git runs the merged branch's copy of it, but scripts/verify/protected-configs.txt does not protect it, so a branch can drop the call without the owner's approval`);
+}
+
+/**
+ * Whether a git merge that could fast-forward makes a merge commit in this
+ * clone. A fast-forward makes no commit, so git runs no hook on it. The install
+ * of the merge hook sets merge.ff=false when the project set no merge.ff.
+ */
+function mergeFfCheck(repo) {
+  const ff = run('git', ['config', '--get', 'merge.ff'], repo);
+  if (ff === 'false') return check('merge-ff', 'ok', 'merge.ff=false, so each git merge makes a merge commit, and the merge hook runs');
+  if (!ff) return check('merge-ff', 'missing', `merge.ff is not set, so a git merge that can fast-forward makes no merge commit, and the merge hook does not run. Its next verify sets it, or run \`${INSTALL}\` in the main checkout.`);
+  return check('merge-ff', 'differs', `merge.ff=${ff}, so a git merge that can fast-forward makes no merge commit, and the merge hook does not run`);
 }
 
 /** Whether the project's .claude/settings.json asks the owner before an edit of the approvals. */
