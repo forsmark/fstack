@@ -814,6 +814,15 @@ export function mergeHookCall() {
   return /^call='(.*)'$/m.exec(readFileSync(MERGE_HOOK, 'utf8'))?.[1] ?? null;
 }
 
+/** Whether a path is a symbolic link, also one that points nowhere. */
+function isLink(path) {
+  try {
+    return lstatSync(path).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Whether git runs the merge hook before a merge commit in this clone: the
  * repo's own hooks folder holds the template as prepare-commit-msg, and the
@@ -827,23 +836,27 @@ export function mergeHookCall() {
 function mergeHookCheck(repo) {
   const common = run('git', ['rev-parse', '--git-common-dir'], repo);
   const file = common ? resolve(repo, common, 'hooks', 'prepare-commit-msg') : null;
-  const text = file ? read(file) : null;
+  const link = file != null && isLink(file);
+  const text = file && !link ? read(file) : null;
   const install = `Its next verify installs it, or run \`${INSTALL}\` in the main checkout.`;
+  const refused = (why) => check('merge-hook', 'differs', `the clone's prepare-commit-msg hook is another tool's, and it ${why}, so \`${INSTALL}\` moves nothing and installs nothing, and no merge runs the protected-config check. Ask the owner.`);
+  if (link) return refused('is a symbolic link, which a move would break');
   if (text == null) return check('merge-hook', 'missing', `the clone has no merge hook, so a merge does not run the protected-config check of the base by itself. ${install}`);
   if (text !== readFileSync(MERGE_HOOK, 'utf8')) {
-    return /^# The merge hook\./m.test(text)
-      ? check('merge-hook', 'old', `the prepare-commit-msg hook is an older copy of the merge hook. ${install}`)
-      : check('merge-hook', 'missing', `the clone's prepare-commit-msg hook is another tool's, so no merge runs the protected-config check. \`${INSTALL}\` moves it to prepare-commit-msg.d/project, and the merge hook runs it after its check`);
+    if (/^# The merge hook\./m.test(text)) return check('merge-hook', 'old', `the prepare-commit-msg hook is an older copy of the merge hook. ${install}`);
+    if (/\$0|\$\{0|basename/.test(text)) return refused('reads its own path or name, which a move would change');
+    if (existsSync(`${file}.project`)) return refused(`would move to ${file}.project, which exists`);
+    return check('merge-hook', 'missing', `the clone's prepare-commit-msg hook is another tool's, so no merge runs the protected-config check. \`${INSTALL}\` moves it to prepare-commit-msg.project beside it, and the merge hook runs it after its check`);
   }
   if ((statSync(file).mode & 0o111) === 0) return check('merge-hook', 'missing', `the merge hook is not executable, so git skips it. ${install}`);
-  const hooksPath = run('git', ['config', '--get', 'core.hooksPath'], repo);
+  const hooksPath = run('git', ['config', '--type=path', '--get', 'core.hooksPath'], repo);
   if (!hooksPath) return check('merge-hook', 'ok', 'the merge hook runs the protected-config check of the base before each merge commit');
   const call = mergeHookCall();
   const caller = [join(hooksPath, 'prepare-commit-msg'), join(dirname(hooksPath), 'prepare-commit-msg')]
     .map((path) => resolve(repo, path))
     .find((path) => call && read(path)?.includes(call));
   if (!caller) {
-    return check('merge-hook', 'differs', `core.hooksPath sends git to ${hooksPath} for its hooks, and no prepare-commit-msg hook there calls the merge hook, so no merge runs the check. Add the line that \`${INSTALL}\` names to that hook, or keep the check by hand.`);
+    return check('merge-hook', 'differs', `core.hooksPath sends git to ${hooksPath} for its hooks, and no prepare-commit-msg hook there calls the merge hook, so no merge runs the check. Add the line that \`${INSTALL}\` names to that hook as its first line, or keep the check by hand. git runs the merged branch's copy of a hook in the repo, so a branch that drops the line merges unchecked.`);
   }
   const inRepo = relative(repo, caller).split(sep).join('/');
   if (inRepo.startsWith('../') || resolve(repo, inRepo) !== caller) {
@@ -852,7 +865,7 @@ function mergeHookCheck(repo) {
   const listText = read(join(repo, 'scripts', 'verify', 'protected-configs.txt'));
   const whole = listText != null && protectionOf(parseList(listText), inRepo)?.keys.length === 0;
   return whole
-    ? check('merge-hook', 'ok', `the merge hook runs from ${inRepo}, which core.hooksPath names, before each merge commit. The list protects that file. git runs the merged branch's copy of it, so a branch that drops the call merges unchecked, and only its own verify and the review see that`)
+    ? check('merge-hook', 'ok', `the merge hook runs from ${inRepo}, which core.hooksPath names, before each merge commit. The list protects that file. git runs the merged branch's copy of it, so a branch that drops the call merges unchecked, and only its own verify and the review see that. Keep the call the first line, so a refused merge stops before the hook's own lines`)
     : check('merge-hook', 'missing', `${inRepo} calls the merge hook, and git runs the merged branch's copy of it, but scripts/verify/protected-configs.txt does not protect it, so a branch can drop the call without the owner's approval`);
 }
 
@@ -863,7 +876,8 @@ function mergeHookCheck(repo) {
  */
 function mergeFfCheck(repo) {
   const ff = run('git', ['config', '--get', 'merge.ff'], repo);
-  if (ff === 'false') return check('merge-ff', 'ok', 'merge.ff=false, so each git merge makes a merge commit, and the merge hook runs');
+  const asBool = ff && ff.toLowerCase() !== 'only' ? run('git', ['config', '--type=bool', '--get', 'merge.ff'], repo) : null;
+  if (asBool === 'false') return check('merge-ff', 'ok', `merge.ff=${ff}, so each git merge makes a merge commit, and the merge hook runs`);
   if (!ff) return check('merge-ff', 'missing', `merge.ff is not set, so a git merge that can fast-forward makes no merge commit, and the merge hook does not run. Its next verify sets it, or run \`${INSTALL}\` in the main checkout.`);
   return check('merge-ff', 'differs', `merge.ff=${ff}, so a git merge that can fast-forward makes no merge commit, and the merge hook does not run`);
 }

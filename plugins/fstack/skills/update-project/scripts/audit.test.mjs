@@ -338,7 +338,20 @@ test('a clone without the merge hook misses it, and an older, a foreign or a ski
   assert.equal(state().state, 'old');
   writeFileSync(hook, '#!/bin/sh\nexec commitizen-hook "$@"\n');
   assert.equal(state().state, 'missing');
-  assert.match(state().detail, /another tool's.*moves it to prepare-commit-msg\.d\/project/);
+  assert.match(state().detail, /another tool's.*moves it to prepare-commit-msg\.project beside it/);
+  writeFileSync(hook, '#!/bin/sh\n. "$(dirname "$0")/husky.sh"\n');
+  assert.equal(state().state, 'differs');
+  assert.match(state().detail, /reads its own path or name.*moves nothing and installs nothing/);
+  writeFileSync(hook, '#!/bin/sh\nexec commitizen-hook "$@"\n');
+  writeFileSync(`${hook}.project`, '#!/bin/sh\n');
+  assert.equal(state().state, 'differs');
+  assert.match(state().detail, /prepare-commit-msg\.project, which exists/);
+  rmSync(`${hook}.project`);
+  rmSync(hook);
+  symlinkSync('../../tools/hook.sh', hook);
+  assert.equal(state().state, 'differs');
+  assert.match(state().detail, /symbolic link/);
+  rmSync(hook);
   installHook(dir);
   assert.equal(state().state, 'ok');
 });
@@ -360,6 +373,17 @@ test('with core.hooksPath set, the merge hook needs a hook there that calls it, 
   write(outside, 'prepare-commit-msg', `${mergeHookCall()}\n`);
   execFileSync('git', ['config', 'core.hooksPath', outside], { cwd: dir });
   assert.equal(state().state, 'ok');
+  // A path that starts with ~, which git expands.
+  const home = join(scratch, `home-${count++}`);
+  write(home, 'githooks/prepare-commit-msg', `${mergeHookCall()}\n`);
+  execFileSync('git', ['config', 'core.hooksPath', '~/githooks'], { cwd: dir });
+  const before = process.env.HOME;
+  process.env.HOME = home;
+  try {
+    assert.equal(state().state, 'ok');
+  } finally {
+    process.env.HOME = before;
+  }
 });
 
 test('a clone whose git merge can fast-forward misses merge.ff=false', () => {
@@ -370,6 +394,10 @@ test('a clone whose git merge can fast-forward misses merge.ff=false', () => {
   assert.equal(state().state, 'missing');
   assert.match(state().detail, /Its next verify sets it/);
   execFileSync('git', ['config', 'merge.ff', 'only'], { cwd: dir });
+  assert.equal(state().state, 'differs');
+  execFileSync('git', ['config', 'merge.ff', 'no'], { cwd: dir });
+  assert.equal(state().state, 'ok');
+  execFileSync('git', ['config', 'merge.ff', 'true'], { cwd: dir });
   assert.equal(state().state, 'differs');
 });
 

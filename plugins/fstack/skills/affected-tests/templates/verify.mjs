@@ -44,8 +44,9 @@
  * passes, and only the check before the merge, run from the base, stops it.
  * See verify/protected-configs.mjs.
  *
- * Each run also puts the merge hook in place: it runs the base's committed
- * copy of verify/merge-hook.sh with --install, from a temporary folder. The
+ * Each run also puts the merge hook in place: it runs the committed copy of
+ * verify/merge-hook.sh at CONFIG.base with --install, from a temporary folder.
+ * A run with another --base installs nothing. The
  * install writes the hook into the clone's own hooks folder, which every
  * worktree shares, and sets merge.ff=false. It prints only what it changed. So
  * a fresh clone, or one with an older copy, gets the current hook at its first
@@ -63,7 +64,7 @@
  * audit reads it to tell this copy from an older one. The line is a hash of
  * the template's code, without its comments. When you merge in a newer
  * template, take its line too.
- * fstack template 18b4409a21c9
+ * fstack template 57d0bfed18b6
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -381,14 +382,23 @@ const MERGE_HOOK = relative(TOP, join(import.meta.dirname, 'verify', 'merge-hook
 
 /**
  * Installs the base's copy of the merge hook with its own --install, and
- * prints what the install says. The base's copy, not the branch's: a branch
- * that changes the hook does not change what guards the merges. A base without
- * the hook installs nothing. A failed install fails no run: it says so, and
- * names the command.
+ * prints what the install says. The copy of CONFIG.base, not the branch's,
+ * and not that of another --base, such as a stacked task's: the hook guards
+ * the merges into CONFIG.base. A base without the hook installs nothing. A
+ * failed install fails no run: it says so, and names the command. One process
+ * of a run calls it: the one that holds the heavy lock, or the one that needs
+ * no lock.
  */
 function placeMergeHook() {
+  if (base !== CONFIG.base) return;
   const source = gitRun(['cat-file', 'blob', `${base}:${MERGE_HOOK}`]);
   if (source.status !== 0 || source.error) return;
+  if (!/^if \[ "\$1" = --install \]; then$/m.test(source.stdout)) {
+    console.log(
+      `verify: the merge hook of ${base} is older than --install, so verify installs nothing. Merge the template's newer ${MERGE_HOOK} into ${base}, then run \`sh ${MERGE_HOOK} --install\` in the main checkout.`,
+    );
+    return;
+  }
   const copy = mkdtempSync(join(tmpdir(), 'verify-hook-'));
   try {
     writeFileSync(join(copy, 'merge-hook.sh'), source.stdout);
@@ -404,8 +414,6 @@ function placeMergeHook() {
     rmSync(copy, { recursive: true, force: true });
   }
 }
-placeMergeHook();
-
 const script = relative(process.cwd(), process.argv[1]);
 /** The affected list's command, which an affected run needs again after any change to the branch. */
 const LIST_COMMAND = shellLine([
@@ -522,6 +530,7 @@ function verifyAll() {
 
 // process.exitCode, not process.exit: output to a pipe can still be in a buffer.
 if (isListOnly) {
+  placeMergeHook();
   for (const line of list) console.log(line);
   if (!configs.ok) {
     // The run would fail on the protected configs, so the list fails too.
@@ -541,9 +550,11 @@ if (isListOnly) {
     process.exitCode = 1;
   }
 } else if (affected && !isListed()) {
+  placeMergeHook();
   process.exitCode = 1;
 } else if (!configs.ok || !frozen.ok || lacksSpecChecks) {
   // A refused config change or frozen test, or a missing spec-checks CLI, fails the run before it waits for the lock.
+  placeMergeHook();
   for (const line of list) console.log(line);
   process.exitCode = 1;
 } else {
@@ -551,5 +562,7 @@ if (isListOnly) {
   // this script runs again from the top, so the gate also checks the list of
   // the tree that the run tests.
   holdHeavyLock();
+  // Under the lock, so the run that holdHeavyLock starts places the hook, and this one does not.
+  placeMergeHook();
   process.exitCode = verifyAll();
 }

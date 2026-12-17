@@ -90,22 +90,29 @@ The merge hook runs the check by itself, so a merge does not rest on a session t
 sh scripts/verify/merge-hook.sh --install
 ```
 
-Each verify runs the same install, with the base's committed copy of the file, so a fresh clone, or one with an older copy, gets the current hook at its first verify. The install:
+Each verify runs the same install, with the committed copy of the file at CONFIG.base, so a fresh clone, or one with an older copy, gets the current hook at its first verify. A verify with another `--base`, such as a stacked task's, installs nothing: the hook guards the merges into CONFIG.base. The install:
 
-- writes the hook into `$(git rev-parse --git-common-dir)/hooks`, which every worktree of the clone shares, and replaces an older copy of it.
-- moves a `prepare-commit-msg` hook of another tool to `prepare-commit-msg.d/project` beside it. The merge hook runs each executable file of `prepare-commit-msg.d`, in name order, after its check, on every commit. When the check refuses a merge, or one of them fails, git commits nothing.
-- sets `merge.ff=false`, so a `git merge` that could fast-forward makes a merge commit, and git runs the hook. It also sets `pull.ff=only`, so `git pull` still fast-forwards: `pull.ff` overrides `merge.ff` for a pull. It sets neither when the project set `merge.ff`, and sets no `pull.ff` when the project set `pull.ff` or `pull.rebase`.
-- prints only what it changed, and exits 1 when git will not run the hook, as in the next paragraph.
+- writes the hook into `$(git rev-parse --git-common-dir)/hooks`, which every worktree of the clone shares, and replaces an older copy of it. It holds the lock folder `prepare-commit-msg.lock` there while it works, so two verify runs at once do not collide, and it checks the end state before it says it failed.
+- moves a `prepare-commit-msg` hook of another tool to `prepare-commit-msg.project` in the same folder. The merge hook runs that file after its check, on every commit. When the check refuses a merge, or that hook fails, git commits nothing.
+- sets `merge.ff=false`, so a `git merge` that could fast-forward makes a merge commit, and git runs the hook. `git pull` merges with `merge.ff` unless `pull.ff` is set, so the install keeps git's own pull: with no `pull.ff` and no `pull.rebase` it sets `pull.ff=only`, and with `pull.rebase` false in any spelling it sets `pull.ff=true`, so a pull fast-forwards when it can and merges when it must. It reads each setting from every scope, as git does. It sets nothing when the project set `merge.ff`, and no `pull.ff` when the project set `pull.ff` or a rebase, such as `pull.rebase=true`.
+- prints only what it changed.
 
-When `core.hooksPath` sends git to another folder, as husky does with `.husky/_`, git reads no hook from the repo's own folder. Then the install still writes the hook there, and the project's own `prepare-commit-msg` calls it with this line, such as at the end of husky's `.husky/prepare-commit-msg`:
+The install exits 1, says why, and leaves the hooks as they were, when:
+
+- the hook of another tool is a symbolic link, which a move would break, or reads its own path or name with `$0` or `basename`, as husky 4 and yorkie do, which a move would change. Ask the owner.
+- the hook of another tool would move to `prepare-commit-msg.project`, and that file exists. Ask the owner.
+- `core.hooksPath` sends git to another folder, and no `prepare-commit-msg` hook there calls the merge hook, as the next paragraph says. It writes the hook into the repo's own folder all the same.
+- another install held the lock for ten seconds, or a step failed. When no install runs, remove `prepare-commit-msg.lock`, and install again.
+
+When `core.hooksPath` sends git to another folder, as husky does with `.husky/_`, git reads no hook from the repo's own folder. Then the install still writes the hook there, and the project's own `prepare-commit-msg` calls it with this line, as the first line of husky's `.husky/prepare-commit-msg`, so a refused merge stops before the hook's own lines:
 
 ```sh
 h="$(git rev-parse --git-common-dir)/hooks/prepare-commit-msg"; [ ! -f "$h" ] || sh "$h" "$@"
 ```
 
-The install looks for that line in `prepare-commit-msg` of the folder of `core.hooksPath` and of its parent folder. Until it finds it, it names the line and exits 1, and each verify says that the hook is not in place and names the install command. The default list protects `.husky/prepare-commit-msg`. Add a line for the hook of another folder.
+The install looks for that line in `prepare-commit-msg` of the folder of `core.hooksPath` and of its parent folder, and expands a `~` in that path, as git does. Until it finds it, it names the line and exits 1, and each verify says that the hook is not in place and names the install command. git runs the merged branch's copy of a hook in the repo, so a branch that drops the line merges unchecked. The install says so when it installs, and the audit says so too. The default list protects `.husky/prepare-commit-msg`, so the branch's verify refuses the change. Add a line for the hook of another folder in the repo.
 
-verify prints what the install says before the list, and never fails a run on it: the branch's code is not wrong, and CI never merges. These lines are no part of the affected list, so the gate does not see them. verify installs the base's copy, not the branch's, so a branch that changes the hook does not change what guards its merge. A base without `verify/merge-hook.sh` installs nothing, as on the update branch that adopts it.
+verify prints what the install says before the list, and never fails a run on it: the branch's code is not wrong, and CI never merges. One process of a run installs: the one under the heavy lock, or the one that needs no lock. These lines are no part of the affected list, so the gate does not see them. verify installs the base's copy, not the branch's, so a branch that changes the hook does not change what guards its merge. A base without `verify/merge-hook.sh` installs nothing, as on the update branch that adopts it. A base whose copy is older than `--install` installs nothing either, and verify says so and names the install command.
 
 Then each `git merge <branch>` in the main checkout runs the check before git makes the merge commit. When the check exits 1 or 2, git commits no merge, and the output names the branch and each refused file. Run `git merge --abort`, then fix the branch or ask the owner.
 
@@ -295,7 +302,7 @@ export const PROJECTS = [
 
    Name the base that CONFIG sets: write `origin/main` in place of `main` when branches merge through pull requests.
 
-9. Install the merge hook in the main checkout with `sh scripts/verify/merge-hook.sh --install`, as [The merge hook](#the-merge-hook) shows. It moves a `prepare-commit-msg` hook of another tool beside it and runs it after the check: name that in your report. When it exits 1 because `core.hooksPath` is set, ask the owner whether to add the line it names to the project's own hook, such as husky's, or to keep the check by hand before each merge. The tests of step 6 run the hook in scratch repos, in `verify/merge-hook.test.mjs`.
+9. Install the merge hook in the main checkout with `sh scripts/verify/merge-hook.sh --install`, as [The merge hook](#the-merge-hook) shows. It moves a `prepare-commit-msg` hook of another tool to `prepare-commit-msg.project` and runs it after the check: name that in your report. It exits 1 in four cases, and says which: the other tool's hook is a symbolic link or reads its own path or name, `prepare-commit-msg.project` exists, `core.hooksPath` is set and no hook there calls the merge hook, or another install held the lock. In the first two, ask the owner. With `core.hooksPath`, ask the owner whether to add the line it names as the first line of the project's own hook, such as husky's, or to keep the check by hand before each merge. With the lock, run it again. The tests of step 6 run the hook in scratch repos, in `verify/merge-hook.test.mjs`.
 10. A merge script runs `node scripts/verify/protected-configs.mjs --branch <branch>` before each merge, also when it skips verify and when the merge hook is in place, because a merge script can pass `--ff-only` or run in a clone without the hook. A merge script can skip its own verify when `findRecord` from `verify/record.mjs` finds a record. The comment at the top of that file shows how. A merge script that runs the affected verify runs the affected list first, as the gate asks.
 
 Done when the tests pass. An affected list for a change in one package names that package. It also names the command that tests the package and its dependents.

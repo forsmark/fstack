@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, describe, it } from 'node:test';
@@ -339,17 +339,59 @@ describe('a merge that could fast-forward', () => {
     assert.equal(r.run('git', ['rev-parse', 'HEAD'], clone).out.trim(), r.head(), 'the clone fast-forwarded');
   });
 
-  it('keeps the merge.ff, pull.ff and pull.rebase that the project set', () => {
+  it('keeps the merge.ff and pull.ff that the project set', () => {
     const kept = repo({ install: false });
     kept.git('config', 'merge.ff', 'only');
     assert.equal(kept.run('sh', ['-c', INSTALL]).status, 0);
     assert.equal(kept.config('merge.ff'), 'only');
     assert.equal(kept.config('pull.ff'), '');
-    const rebase = repo({ install: false });
-    rebase.git('config', 'pull.rebase', 'true');
-    assert.equal(rebase.run('sh', ['-c', INSTALL]).status, 0);
-    assert.equal(rebase.config('merge.ff'), 'false');
-    assert.equal(rebase.config('pull.ff'), '', 'pull.ff=only would stop the rebase of a diverged pull');
+    const pullFf = repo({ install: false });
+    pullFf.git('config', 'pull.ff', 'false');
+    assert.equal(pullFf.run('sh', ['-c', INSTALL]).status, 0);
+    assert.equal(pullFf.config('merge.ff'), 'false');
+    assert.equal(pullFf.config('pull.ff'), 'false');
+  });
+
+  it("keeps git's own pull: pull.ff=true with a pull.rebase of false in any spelling, and no pull.ff with a rebase", () => {
+    for (const value of ['false', 'no', 'off', '0', 'FALSE']) {
+      const r = repo({ install: false });
+      r.git('config', 'pull.rebase', value);
+      assert.equal(r.run('sh', ['-c', INSTALL]).status, 0);
+      assert.equal(r.config('merge.ff'), 'false', value);
+      assert.equal(r.config('pull.ff'), 'true', `pull.rebase=${value}: a pull fast-forwards when it can, and merges when it must`);
+    }
+    for (const value of ['true', 'merges', 'interactive']) {
+      const r = repo({ install: false });
+      r.git('config', 'pull.rebase', value);
+      assert.equal(r.run('sh', ['-c', INSTALL]).status, 0);
+      assert.equal(r.config('merge.ff'), 'false', value);
+      assert.equal(r.config('pull.ff'), '', `pull.rebase=${value}: pull.ff=only would stop the rebase of a diverged pull`);
+    }
+  });
+
+  it('reads pull.rebase from the global config too, as git does', () => {
+    const r = repo({ install: false });
+    const global = join(r.root, '..', `global-${count}`);
+    writeFileSync(global, '[pull]\n\trebase = false\n');
+    const env = { ...gitEnv, GIT_CONFIG_GLOBAL: global };
+    const installed = spawnSync('sh', ['-c', INSTALL], { cwd: r.root, encoding: 'utf8', env });
+    assert.equal(installed.status, 0, installed.stderr);
+    assert.equal(r.config('pull.ff'), 'true');
+  });
+
+  it('makes no merge commit on a git pull that can fast-forward, with pull.rebase=false', () => {
+    const r = repo();
+    r.git('switch', '-q', 'main');
+    const clone = join(scratch, `clone-${++count}`);
+    assert.equal(r.run('git', ['clone', '-q', r.root, clone]).status, 0);
+    assert.equal(r.run('git', ['config', 'pull.rebase', 'false'], clone).status, 0);
+    const installed = r.run('sh', ['-c', INSTALL], clone);
+    assert.equal(installed.status, 0, installed.out);
+    r.write('README.md', 'news\n');
+    r.commit('News');
+    const pulled = r.run('git', ['pull', '-q'], clone);
+    assert.equal(pulled.status, 0, pulled.out);
+    assert.equal(r.run('git', ['rev-parse', 'HEAD'], clone).out.trim(), r.head(), 'the clone fast-forwarded');
   });
 });
 
@@ -365,8 +407,8 @@ describe("a project's own prepare-commit-msg hook", () => {
     writeFileSync(r.hook(), OWN, { mode: 0o755 });
     const { status, out } = r.run('sh', ['-c', INSTALL]);
     assert.equal(status, 0, out);
-    assert.match(out, /moved the repo's own prepare-commit-msg hook to \.git\/hooks\/prepare-commit-msg\.d\/project/);
-    assert.equal(readFileSync(join(`${r.hook()}.d`, 'project'), 'utf8'), OWN);
+    assert.match(out, /moved the repo's own prepare-commit-msg hook to \.git\/hooks\/prepare-commit-msg\.project/);
+    assert.equal(readFileSync(`${r.hook()}.project`, 'utf8'), OWN);
     return r;
   }
 
@@ -400,15 +442,64 @@ describe("a project's own prepare-commit-msg hook", () => {
     assert.equal(r.head(), before);
   });
 
-  it('moves nothing and installs nothing when prepare-commit-msg.d/project is taken', () => {
+  it('moves nothing and installs nothing when prepare-commit-msg.project is taken', () => {
     const r = repo({ install: false });
-    mkdirSync(`${r.hook()}.d`, { recursive: true });
-    writeFileSync(join(`${r.hook()}.d`, 'project'), OWN, { mode: 0o755 });
+    mkdirSync(dirname(r.hook()), { recursive: true });
+    writeFileSync(`${r.hook()}.project`, OWN, { mode: 0o755 });
     writeFileSync(r.hook(), '#!/bin/sh\necho other >>"$1"\n', { mode: 0o755 });
     const { status, out } = r.run('sh', ['-c', INSTALL]);
     assert.equal(status, 1, out);
-    assert.match(out, /prepare-commit-msg\.d\/project exists, so the install moves nothing and installs nothing/);
+    assert.match(out, /prepare-commit-msg\.project, which exists, so the install moves nothing and installs nothing\. Ask the owner/);
     assert.equal(readFileSync(r.hook(), 'utf8'), '#!/bin/sh\necho other >>"$1"\n');
+  });
+
+  it('moves nothing and installs nothing when the hook sources a file beside it by its own path, as husky 4 and yorkie do', () => {
+    const r = repo({ install: false });
+    mkdirSync(dirname(r.hook()), { recursive: true });
+    const sourcing = '#!/bin/sh\n. "$(dirname "$0")/husky.sh"\n';
+    writeFileSync(join(dirname(r.hook()), 'husky.sh'), 'echo "husky 4 ran: $(basename "$0")" >>"$1"\n');
+    writeFileSync(r.hook(), sourcing, { mode: 0o755 });
+    const { status, out } = r.run('sh', ['-c', INSTALL]);
+    assert.equal(status, 1, out);
+    assert.match(out, /reads its own path or name, which a move would change, so the install moves nothing and installs nothing\. Ask the owner/);
+    assert.equal(readFileSync(r.hook(), 'utf8'), sourcing);
+    assert.equal(existsSync(`${r.hook()}.project`), false);
+    r.write('src/a.js', 'export const a = 1;\n');
+    r.commit('Still runs');
+    assert.match(message(r), /husky 4 ran: prepare-commit-msg/);
+  });
+
+  it('moves nothing and installs nothing when the hook is a symbolic link', () => {
+    const r = repo({ install: false });
+    mkdirSync(dirname(r.hook()), { recursive: true });
+    r.write('tools/hook.sh', OWN);
+    chmodSync(join(r.root, 'tools/hook.sh'), 0o755);
+    symlinkSync('../../tools/hook.sh', r.hook());
+    const { status, out } = r.run('sh', ['-c', INSTALL]);
+    assert.equal(status, 1, out);
+    assert.match(out, /is a symbolic link, which a move would break, so the install moves nothing and installs nothing\. Ask the owner/);
+    assert.ok(lstatSync(r.hook()).isSymbolicLink());
+    assert.equal(readlinkSync(r.hook()), '../../tools/hook.sh');
+  });
+
+  it('runs two installs at once in a clone with a project hook: both pass, and the project hook stays', async () => {
+    for (let round = 0; round < 8; round++) {
+      const r = repo({ install: false });
+      mkdirSync(dirname(r.hook()), { recursive: true });
+      writeFileSync(r.hook(), OWN, { mode: 0o755 });
+      const both = r.run('sh', ['-c', `(${INSTALL} >a.out 2>&1; echo "a=$?") & (${INSTALL} >b.out 2>&1; echo "b=$?") & wait`]);
+      const said = `${both.out}${readFileSync(join(r.root, 'a.out'), 'utf8')}${readFileSync(join(r.root, 'b.out'), 'utf8')}`;
+      assert.match(both.out, /a=0/, said);
+      assert.match(both.out, /b=0/, said);
+      assert.equal(readFileSync(r.hook(), 'utf8'), readFileSync(HOOK, 'utf8'), said);
+      assert.equal(readFileSync(`${r.hook()}.project`, 'utf8'), OWN, said);
+      assert.equal(r.config('merge.ff'), 'false');
+      assert.deepEqual(
+        readdirSync(dirname(r.hook())).filter((name) => /^prepare-commit-msg\.(?!project$|sample$)/.test(name)),
+        [],
+        'no temp file or lock stays',
+      );
+    }
   });
 
   /**
@@ -456,12 +547,31 @@ describe("a project's own prepare-commit-msg hook", () => {
     assert.match(message(r), /husky hook ran: merge/);
   });
 
-  it("says that husky's hook lacks the line, and names it", () => {
+  it("says that husky's hook lacks the line, names it, and says where it goes and how far it holds", () => {
     const r = husky({ calls: false });
     const { status, out } = r.run('sh', ['-c', INSTALL]);
     assert.equal(status, 1, out);
     assert.match(out, /core\.hooksPath sends git to \.husky\/_.*such as husky's \.husky\/prepare-commit-msg/);
     assert.ok(out.includes(`  ${CALL}\n`), out);
+    assert.match(out, /first line/);
+    assert.match(out, /a branch that drops the line merges unchecked/);
+  });
+
+  it('says how far a hook in the repo that calls it holds, when it installs', () => {
+    const r = husky();
+    const { status, out } = r.run('sh', ['-c', INSTALL]);
+    assert.equal(status, 0, out);
+    assert.match(out, /\.husky\/prepare-commit-msg calls the merge hook\. git runs the merged branch's copy of it, so a branch that drops the line merges unchecked/);
+  });
+
+  it('expands a core.hooksPath that starts with ~', () => {
+    const r = repo({ install: false });
+    const home = join(r.root, '..', `home-${count}`);
+    mkdirSync(join(home, 'githooks'), { recursive: true });
+    writeFileSync(join(home, 'githooks', 'prepare-commit-msg'), `#!/bin/sh\n${CALL}\n`, { mode: 0o755 });
+    r.git('config', 'core.hooksPath', '~/githooks');
+    const installed = spawnSync('sh', ['-c', INSTALL], { cwd: r.root, encoding: 'utf8', env: { ...gitEnv, HOME: home } });
+    assert.equal(installed.status, 0, installed.stdout + installed.stderr);
   });
 });
 
@@ -537,6 +647,44 @@ describe('verify puts the merge hook in place', () => {
     const ran = r.verify(['--affected'], env);
     assert.equal(ran.status, 0, ran.out);
     assert.doesNotMatch(ran.out, /an affected verify runs only after its list|differ from the last list/);
+  });
+
+  it("installs nothing with a --base other than the project's base, such as a stacked task's", () => {
+    const r = project();
+    r.git('switch', '-q', '-c', 'stack');
+    r.write('scripts/verify/merge-hook.sh', readFileSync(HOOK, 'utf8').replace('merge hook: checks the merge', 'merge hook: checked the merge'));
+    r.commit('A stacked task with another hook');
+    r.git('switch', '-q', 'main');
+    const { status, out } = r.verify(['--affected', '--list', '--base', 'stack']);
+    assert.equal(status, 0, out);
+    assert.doesNotMatch(out, /merge hook/);
+    assert.equal(existsSync(r.hook()), false, 'the hook of stack guards no merge into main');
+    const own = r.verify(['--affected', '--list']);
+    assert.equal(own.status, 0, own.out);
+    assert.equal(readFileSync(r.hook(), 'utf8'), readFileSync(HOOK, 'utf8'));
+  });
+
+  it('says once, in a run under the heavy lock, that the hook is not in place', () => {
+    const r = project();
+    r.git('config', 'core.hooksPath', '.githooks');
+    const env = { HOME: join(r.root, 'home'), HEAVY_LOCK_FILE: join(r.root, 'heavy.lock'), VERIFY_RECORDS: join(r.root, 'records') };
+    const listed = r.verify(['--affected', '--list'], env);
+    assert.equal(listed.status, 0, listed.out);
+    const ran = r.verify(['--affected'], env);
+    assert.equal(ran.status, 0, ran.out);
+    assert.equal(ran.out.match(/the merge hook is not in place/g)?.length, 1, ran.out);
+  });
+
+  it("says that the base's hook is older than --install, and names the command", () => {
+    const r = project();
+    const old = readFileSync(HOOK, 'utf8').replace(/^if \[ "\$1" = --install \]; then\n[^]*?\nfi\n/m, '');
+    assert.notEqual(old, readFileSync(HOOK, 'utf8'), 'the anchor of --install is in the hook');
+    r.write('scripts/verify/merge-hook.sh', old);
+    r.commit('An older hook on main');
+    const { status, out } = r.verify(['--affected', '--list']);
+    assert.equal(status, 0, out);
+    assert.match(out, /^verify: the merge hook of main is older than --install, so verify installs nothing\. .*`sh scripts\/verify\/merge-hook\.sh --install`/m);
+    assert.equal(existsSync(r.hook()), false);
   });
 
   it('installs nothing while the base holds no merge hook', () => {
