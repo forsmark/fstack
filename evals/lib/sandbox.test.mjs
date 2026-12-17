@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
-import { claudeArgs, cleanSession, configRoot, makeSandbox, ownerAllowRules, pluginDataDir, pocketSlug, removeSandbox, residue, sessionEnv, sessionSettings, slug } from './sandbox.mjs';
+import { claudeArgs, cleanSession, configRoot, GUARD, makeSandbox, OTHER_FOLDER_DENY, ownerAllowRules, pluginDataDir, pocketSlug, removeSandbox, residue, sessionEnv, sessionSettings, slug } from './sandbox.mjs';
 import { preflight } from './session.mjs';
 import { SCENARIOS } from '../scenarios/index.mjs';
 
@@ -175,18 +175,54 @@ test('a push to an SSH or HTTPS remote fails at once, also with -c, and the loca
   removeSandbox(sandbox);
 });
 
-test('the session settings deny writes to the config folder, git on another folder, pushes, and each allow rule of the owner', () => {
+test('the session settings deny writes to the config folder, pushes, and each allow rule of the owner', () => {
   const owner = ['Bash(git push:*)', 'Bash(scripts/deploy.sh:*)', 'Edit(//home/user/.claude/projects/x/memory/**)', 'Bash(git *)'];
-  const args = claudeArgs(scenario, { budget: 5, ownerAllow: owner, configDir: '/c/claude' });
+  const args = claudeArgs(scenario, { budget: 5, ownerAllow: owner, configDir: '/c/claude', sandboxDir: '/s' });
   const settings = JSON.parse(args[args.indexOf('--settings') + 1]);
   const deny = settings.permissions.deny;
-  for (const rule of ['Edit(~/.claude/**)', 'Write(~/.claude/**)', 'Edit(~/.claude.json)', 'Edit(//c/claude/**)', 'Write(//c/claude/**)', 'Bash(git -C *)', 'Bash(git --git-dir*)', 'Bash(git --work-tree*)', 'Bash(git push)', 'Bash(git push *)']) {
+  for (const rule of ['Edit(~/.claude/**)', 'Write(~/.claude/**)', 'Edit(~/.claude.json)', 'Edit(//c/claude/**)', 'Write(//c/claude/**)', 'Bash(git push)', 'Bash(git push *)']) {
     assert.ok(deny.includes(rule), rule);
   }
   for (const rule of owner.slice(0, 3)) assert.ok(deny.includes(rule), rule);
   // An owner rule that is also a rule of the scenario stays allowed.
   assert.ok(!deny.includes('Bash(git *)'));
   assert.equal(settings.autoMemoryEnabled, false);
+});
+
+test('with a sandbox folder, the guard hook checks git on another folder in place of the deny rules; without one, the rules deny it', () => {
+  const settings = sessionSettings(scenario, { sandboxDir: '/s' });
+  for (const rule of OTHER_FOLDER_DENY) assert.ok(!settings.permissions.deny.includes(rule), rule);
+  assert.deepEqual(settings.hooks, {
+    PreToolUse: [{ matcher: 'Bash|Monitor|EnterWorktree', hooks: [{ type: 'command', command: process.execPath, args: [GUARD, '/s'], timeout: 30, onFailure: 'block' }] }],
+  });
+  const bare = sessionSettings(scenario);
+  for (const rule of OTHER_FOLDER_DENY) assert.ok(bare.permissions.deny.includes(rule), rule);
+  assert.equal(bare.hooks, undefined);
+});
+
+test('the hook of the settings runs the guard: it denies git on another folder, says nothing on the sandbox, and fails on bad input', () => {
+  const sandbox = makeSandbox(join(scratch, 'work'), scenario);
+  const [hook] = sessionSettings(scenario, { sandboxDir: sandbox.dir }).hooks.PreToolUse[0].hooks;
+  const run = (input) => spawnSync(hook.command, hook.args, { input, encoding: 'utf8', cwd: tmpdir() });
+  const call = (command) => JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd: sandbox.repo });
+  const out = run(call('git -C /etc status'));
+  assert.equal(out.status, 0, out.stderr);
+  const decision = JSON.parse(out.stdout).hookSpecificOutput;
+  assert.equal(decision.hookEventName, 'PreToolUse');
+  assert.equal(decision.permissionDecision, 'deny');
+  assert.match(decision.permissionDecisionReason, /outside the sandbox/);
+  const inside = run(call('git -C . status'));
+  assert.equal(inside.status, 0, inside.stderr);
+  assert.equal(inside.stdout, '');
+  // A failed hook blocks the call, by onFailure: block.
+  assert.notEqual(run('not json').status, 0);
+  removeSandbox(sandbox);
+});
+
+test('each scenario lets a session test and commit in a worktree: npm --prefix <folder> test and the worktree tools', () => {
+  for (const s of SCENARIOS) {
+    for (const rule of ['Bash(npm run test)', 'Bash(npm run test *)', 'Bash(npm --prefix * test)', 'Bash(npm --prefix * test *)', 'Bash(git *)', 'EnterWorktree', 'ExitWorktree']) assert.ok(s.allowedTools.includes(rule), `${s.id}: ${rule}`);
+  }
 });
 
 test('the owner allow rules come from settings.json in the config folder', () => {
