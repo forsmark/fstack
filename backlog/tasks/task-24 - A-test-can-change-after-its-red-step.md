@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@worker-24'
 created_date: '2026-12-16T10:03:05Z'
-updated_date: '2026-12-17T08:50:40Z'
+updated_date: '2026-12-17T08:56:38Z'
 labels:
   - practice
 dependencies: []
@@ -82,6 +82,12 @@ Fix round evidence (2026-12-17), after `git merge main` (e7b101b), code in 25b23
 - Items 7, 8: apply.md step 1; 'fails a trailer that names a file the commit does not change, or only removes lines from'; the whitespace test now also commits the change.
 - With 0ac698b's frozen-tests.mjs, 11 of the 27 unit tests fail, including every test of items 1 to 5; with the fix, 27 pass.
 - Checks on the clean tree at 25b232f: template suite in a scratch repo 280 pass, 0 fail; audit.test.mjs 68 pass; plugins/spec-checks/test 304 pass with the main checkout's node_modules linked in for the run and removed after; scripts/*.test.mjs 67 pass; check-repo passes; `node evals/run.mjs --dry-run --without verifier` exits 0 and prints every cut, the verifier.md cut included, as before.
+
+Last fix round (2026-12-17), code in be14c2c. Item 5 of the fix round (imports) failed the re-check: importOf mixed default, namespace and braced names in one list of local names, so a name could move between the default export and a named one and pass. This fix rests on its own tests; no further check follows.
+- Imports: importOf now returns bindings, each the imported name paired with the local one (`default as foo`, `foo as foo`, `a as foo`, `* as ns`), with its type mark. Test 'refuses an import that switches a name between the default export and a named export' covers the four cases of the re-check plus `{ a as foo }` to `{ foo }`, `* as foo` to `foo`, and `type { Foo }` to `{ Foo }`. Test 'passes an import that keeps each binding and adds more, as a lint fix merges imports' keeps `{ foo }` to `{ foo, bar }` and four more merges passing. On 25b232f's code the refusal test fails (first case: `import foo from './x';` -> `import { foo } from './x';` passed); after the fix it passes.
+- No base without a commit: test 'takes no approved version as a base that only the object store holds, as no commit holds it alone' writes the approved version with `git add`, checks the blob is in the store, commits that version plus a line, and asserts a refusal. It passes on the code; with the break that also accepts any blob that `git cat-file -e` finds, it fails (1 of 31).
+- Indented trailer line: the stray-line regex allows leading whitespace. Test 'fails an indented Red-step line that git does not read as a trailer' fails on 25b232f's code and passes now.
+- Checks on the clean tree at be14c2c: template suite in a scratch repo 284 pass, 0 fail; audit.test.mjs 68 pass; scripts/*.test.mjs 67 pass; check-repo passes; `node evals/run.mjs --dry-run --without verifier` exits 0 with every cut as before.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
