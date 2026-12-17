@@ -1,10 +1,11 @@
 ---
 id: TASK-38
 title: Some template tests leave temp folders in /tmp
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@worker-38'
 created_date: '2026-12-17T08:58:38Z'
-updated_date: '2026-12-17T09:02:47Z'
+updated_date: '2026-12-17T09:03:32Z'
 labels:
   - tests
 dependencies: []
