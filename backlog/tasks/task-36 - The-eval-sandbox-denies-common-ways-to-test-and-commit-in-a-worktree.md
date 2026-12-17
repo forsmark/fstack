@@ -1,10 +1,11 @@
 ---
 id: TASK-36
 title: The eval sandbox denies common ways to test and commit in a worktree
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@worker-36'
 created_date: '2026-12-17T07:13:21Z'
-updated_date: '2026-12-17T07:50:28Z'
+updated_date: '2026-12-17T07:51:37Z'
 labels:
   - global-claude-md
 dependencies: []
