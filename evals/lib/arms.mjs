@@ -19,18 +19,34 @@
  * no model call, and starts the session only when the arm's file loads and
  * the installed one does not.
  *
- * The fstack plugin states some rules too, such as the verifier rule in the
- * verifier agent's description, which each session sees. So each arm of a
- * comparison also loads a copy of the installed fstack plugin, made in its
- * sandbox and cut for the arm without a rule, with --plugin-dir. A
- * --plugin-dir plugin replaces the installed plugin of the same name, and
- * only the debug log says so. So the /context check also writes a debug
- * log, and the session starts only when that log says the copy replaced the
- * installed plugin and /context lists the copy's agents.
+ * Some installed plugins state rules too, such as the verifier rule in the
+ * fstack verifier agent's description, which each session sees, and the
+ * pocket rule in the description of the pocket plugin's ask tool. So each arm
+ * of a comparison also loads a copy of each installed plugin in PLUGINS, made
+ * in its sandbox and cut for the arm without a rule, with --plugin-dir. A
+ * --plugin-dir plugin replaces the installed plugin of the same name, its
+ * hooks module included, and only the debug log says so. So the /context
+ * check also writes a debug log, and the session starts only when that log
+ * says that each copy replaced its installed plugin, and /context lists each
+ * copy's agents, skills and module tools.
  */
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+
+/**
+ * The installed plugins that state a graded rule. Each arm of a comparison
+ * loads its own copy of each, cut by the rule's `plugins`. `tools` names the
+ * tools that a hooks module of the plugin registers with $.tool.register,
+ * such as the pocket plugin's: /context must list each, which shows that the
+ * copy's module loaded.
+ */
+export const PLUGINS = {
+  fstack: { tools: [] },
+  pocket: { tools: ['mcp__pocket__ask', 'mcp__pocket__update', 'mcp__pocket__list'] },
+  backlog: { tools: [] },
+  'spec-checks': { tools: [] },
+};
 
 /**
  * For each rule with a control arm: the graded rules it covers, the first
@@ -39,24 +55,41 @@ import { join, resolve } from 'node:path';
  * One paragraph of CLAUDE.md holds both the verifier and the review rule, so
  * their arm is one.
  *
- * `plugin` cuts the copy of the fstack plugin that the arm loads, file by
- * file, with paths relative to the plugin folder: the first words of each
- * line that the copy leaves out, such as a bullet, and the sentences that it
- * rewrites. The
- * verifier arm cuts each sentence of the plugin that states the verifier or
- * the review rule, or points at it: the verifier agent's "Use after ...",
+ * `plugins` cuts the copies of the plugins in PLUGINS that the arm loads,
+ * plugin by plugin and file by file, with paths relative to the plugin
+ * folder: the first words of each line that the copy leaves out, such as a
+ * bullet, and the sentences that it rewrites. A plugin that it does not name
+ * is copied as it is.
+ *
+ * The pocket arm cuts the "When to use it" part of the pocket plugin's ask
+ * tool, which each session sees, and "so you can continue": they state the
+ * pocket rule of CLAUDE.md, to pocket a question and go on. It keeps what
+ * tells how to write a question: the tool and its other rules and fields.
+ *
+ * The verifier arm cuts each sentence that states the verifier or the review
+ * rule, or points at it: in fstack, the verifier agent's "Use after ...",
  * which each session sees in its agent list, and the rule of step 7 of the
- * orchestrate skill, with the pointer to it in step 6. It keeps what tells
- * how to brief a verifier, not when one must run: the verifier agent, its
- * row in the orchestrate table, its brief template, and the diagnose skill's
- * "When a verifier checks the fix".
+ * orchestrate skill, with the pointer to it in step 6; in backlog, the
+ * practice's verifier of the review before the merge; in spec-checks, the
+ * sentences of the apply reference that say when a verifier or a review
+ * runs, and its Done line. It keeps what tells how to brief a verifier, not
+ * when one must run: the verifier agent, its row in the orchestrate table,
+ * its brief template, the diagnose skill's "When a verifier checks the fix",
+ * and the apply reference's criteria, break list and break steps.
  */
 export const CUTS = {
   pocket: {
     rules: ['pocket'],
     paragraphs: ['## Questions', 'Put each question for the user in the pocket'],
     replace: [],
-    plugin: {},
+    plugins: {
+      pocket: {
+        'hooks/register.tsx': {
+          lines: ['When to use it:', '- The decision belongs to the user and can wait', '- Decide yourself what you can decide.', '- Ask in the chat instead only when'],
+          replace: [[' and returns at once, so you can continue.', ' and returns at once.']],
+        },
+      },
+    },
   },
   verifier: {
     rules: ['verifier', 'review'],
@@ -65,18 +98,40 @@ export const CUTS = {
       ['`fstack:worker` and `fstack:verifier` run at medium.', '`fstack:worker` runs at medium.'],
       ['Delete them before the verifier and the review run, so `git add -N` adds none to the diff. Delete them again before the report.', 'Delete them before the report.'],
     ],
-    plugin: {
-      'agents/verifier.md': {
-        lines: [],
-        replace: [[' Use after a unit of work and before you report it done.', '']],
+    plugins: {
+      fstack: {
+        'agents/verifier.md': {
+          lines: [],
+          replace: [[' Use after a unit of work and before you report it done.', '']],
+        },
+        'skills/orchestrate/SKILL.md': {
+          lines: [
+            '- Before you report work done, give it to `fstack:verifier`',
+            '- Fix what fails, then give the verifier one re-check',
+            '- For a larger change, such as a new feature or a change across several modules, also run the `code-review` skill',
+          ],
+          replace: [['Redo a piece that fails its check. Step 7 sets the limit: one re-check, and no third check.', 'Redo a piece that fails its check.']],
+        },
       },
-      'skills/orchestrate/SKILL.md': {
-        lines: [
-          '- Before you report work done, give it to `fstack:verifier`',
-          '- Fix what fails, then give the verifier one re-check',
-          '- For a larger change, such as a new feature or a change across several modules, also run the `code-review` skill',
-        ],
-        replace: [['Redo a piece that fails its check. Step 7 sets the limit: one re-check, and no third check.', 'Redo a piece that fails its check.']],
+      backlog: {
+        'skills/practice/SKILL.md': {
+          lines: [],
+          replace: [[' When the task carries an OpenSpec change, the verifier of that review gets the criteria and the break list that the `spec-checks:practice` skill names in its apply step.', '']],
+        },
+      },
+      'spec-checks': {
+        'skills/practice/references/apply.md': {
+          lines: [
+            'When a code review runs beside the verifier',
+            'An agent that another session started gives no work to a verifier.',
+            'A session that archives and merges the change itself gives the verifier',
+            'Done when the verifier saw each test on the break list',
+          ],
+          replace: [
+            ['## The verifier sees the tests go red', '## What a verifier gets'],
+            ['Your own red step has no witness. A verifier that did not write the tests breaks the code and sees them go red. The session that gives', 'The session that gives'],
+          ],
+        },
       },
     },
   },
@@ -84,7 +139,7 @@ export const CUTS = {
     rules: ['effort'],
     paragraphs: ['Set an effort level for each agent you start.', '- `low` for a lookup'],
     replace: [['A fork ignores `effort` and runs at this session\'s level. Start a fresh agent', 'Start a fresh agent']],
-    plugin: {},
+    plugins: {},
   },
 };
 
@@ -116,36 +171,39 @@ export function armText(text, rule = null) {
   return out;
 }
 
-/** The name of the plugin that each arm of a comparison loads from a copy. */
-export const PLUGIN = 'fstack';
+/** The cuts of one plugin's copy in the arm without `rule`: { file: { lines, replace } }. */
+const cutsOf = (rule, name) => (rule === null ? {} : (CUTS[rule]?.plugins?.[name] ?? {}));
 
 /**
- * The files of the plugin copy that an arm changes: for each file of the
- * rule's plugin cuts, its path relative to the plugin folder and its text
- * with the cuts made. None for the full arm, whose copy is the plugin as it
- * is. A cut changes only its own line or sentence, and each other byte of
- * the file stays. Throws when a file is missing, or when a line or a
- * sentence is not found exactly once, because the plugin changed and the
- * cut must change with it.
+ * The files of the copy of the plugin `name` that an arm changes: for each
+ * file of the rule's cuts of that plugin, its path relative to the plugin
+ * folder and its text with the cuts made. None for the full arm, whose copy
+ * is the plugin as it is. A cut changes only its own line or sentence, and
+ * each other byte of the file stays, except that a line that is a paragraph
+ * of its own takes the blank line after it along. Throws when a file is
+ * missing, or when a line or a sentence is not found exactly once, because
+ * the plugin changed and the cut must change with it.
  */
-export function pluginFiles(source, rule = null) {
-  if (rule === null) return {};
-  const cut = CUTS[rule];
-  if (!cut) throw new Error(`no control arm for rule ${rule}. Known: ${Object.keys(CUTS).join(', ')}`);
+export function pluginFiles(source, rule, name) {
+  if (rule == null) return {};
+  if (!CUTS[rule]) throw new Error(`no control arm for rule ${rule}. Known: ${Object.keys(CUTS).join(', ')}`);
   const files = {};
-  for (const [file, fileCut] of Object.entries(cut.plugin)) {
+  for (const [file, fileCut] of Object.entries(cutsOf(rule, name))) {
     const path = join(source, file);
-    if (!existsSync(path)) throw new Error(`the ${PLUGIN} plugin in ${source} holds no ${file}. Update CUTS in evals/lib/arms.mjs.`);
+    if (!existsSync(path)) throw new Error(`the ${name} plugin in ${source} holds no ${file}. Update CUTS in evals/lib/arms.mjs.`);
     let lines = readFileSync(path, 'utf8').split('\n');
     for (const start of fileCut.lines) {
       const found = lines.filter((l) => l.startsWith(start)).length;
-      if (found !== 1) throw new Error(`${PLUGIN} ${file} holds ${found} lines that start with "${start}", not 1. Update CUTS in evals/lib/arms.mjs.`);
-      lines = lines.filter((l) => !l.startsWith(start));
+      if (found !== 1) throw new Error(`${name} ${file} holds ${found} lines that start with "${start}", not 1. Update CUTS in evals/lib/arms.mjs.`);
+      // A line that stands alone between blank lines, a paragraph, goes with the blank line after it.
+      const at = lines.findIndex((l) => l.startsWith(start));
+      const alone = at > 0 && lines[at - 1].trim() === '' && lines[at + 1]?.trim() === '';
+      lines.splice(at, alone ? 2 : 1);
     }
     let out = lines.join('\n');
     for (const [from, to] of fileCut.replace) {
       const found = out.split(from).length - 1;
-      if (found !== 1) throw new Error(`${PLUGIN} ${file} holds "${from}" ${found} times, not 1. Update CUTS in evals/lib/arms.mjs.`);
+      if (found !== 1) throw new Error(`${name} ${file} holds "${from}" ${found} times, not 1. Update CUTS in evals/lib/arms.mjs.`);
       out = out.replace(from, () => to);
     }
     files[file] = out;
@@ -155,17 +213,21 @@ export function pluginFiles(source, rule = null) {
 
 /**
  * The arms of a run: `installed` with no text, or `full` and
- * `without-<rule>` with the text that each loads. With `plugin`, the
- * installed plugin as installedPlugin finds it, each arm of a comparison
- * also gets the copy of the plugin that it loads: its source, the files
- * that its cuts change, and the cuts, for the dry run.
+ * `without-<rule>` with the text that each loads. With `plugins`, the
+ * installed plugins as installedPlugins finds them, each arm of a comparison
+ * also gets the copy of each plugin that it loads, in the order of PLUGINS:
+ * its name, its source, the files that its cuts change, and the cuts, for
+ * the dry run.
  */
-export function makeArms(rule, installedText, plugin = null) {
+export function makeArms(rule, installedText, plugins = null) {
   if (!rule) return [{ name: 'installed', text: null }];
-  const copy = (r) => (plugin ? { plugin: { name: PLUGIN, source: plugin.dir, how: plugin.how, files: pluginFiles(plugin.dir, r), cuts: r ? CUTS[r].plugin : {} } } : {});
+  const copies = (r) =>
+    plugins
+      ? { plugins: Object.entries(plugins).map(([name, p]) => ({ name, source: p.dir, how: p.how, files: pluginFiles(p.dir, r, name), cuts: cutsOf(r, name) })) }
+      : {};
   return [
-    { name: 'full', text: armText(installedText, null), ...copy(null) },
-    { name: `without-${rule}`, text: armText(installedText, rule), ...copy(rule) },
+    { name: 'full', text: armText(installedText, null), ...copies(null) },
+    { name: `without-${rule}`, text: armText(installedText, rule), ...copies(rule) },
   ];
 }
 
@@ -189,7 +251,7 @@ const readJson = (path) => {
  * enabled, when its folder is missing, or when its manifest has another
  * name, because a copy with another name would not replace it.
  */
-export function installedPlugin(root, name = PLUGIN) {
+export function installedPlugin(root, name) {
   const installs = readJson(join(root, 'plugins', 'installed_plugins.json'))?.plugins ?? {};
   const enabled = readJson(join(root, 'settings.json'))?.enabledPlugins ?? {};
   const ids = Object.keys(installs).filter((id) => id.split('@')[0] === name && enabled[id] === true);
@@ -220,6 +282,11 @@ export function installedPlugin(root, name = PLUGIN) {
   return found;
 }
 
+/** The installed plugins of PLUGINS, as installedPlugin finds each, by name: { name: { id, dir, how } }. */
+export function installedPlugins(root) {
+  return Object.fromEntries(Object.keys(PLUGINS).map((name) => [name, installedPlugin(root, name)]));
+}
+
 /** The agent names of a plugin folder, from the name in each agents/*.md. */
 export function pluginAgents(dir) {
   let entries = [];
@@ -233,6 +300,33 @@ export function pluginAgents(dir) {
     .filter(Boolean)
     .sort();
 }
+
+/**
+ * The skill names of a plugin folder that a session lists, from each
+ * skills/<folder>/SKILL.md: the name of its front matter, or its folder. A
+ * skill with disable-model-invocation: true is left out, because /context
+ * does not list it.
+ */
+export function pluginSkills(dir) {
+  let entries = [];
+  try {
+    entries = readdirSync(join(dir, 'skills'), { withFileTypes: true }).filter((e) => e.isDirectory());
+  } catch {
+    return [];
+  }
+  const names = [];
+  for (const entry of entries) {
+    const path = join(dir, 'skills', entry.name, 'SKILL.md');
+    if (!existsSync(path)) continue;
+    const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(readFileSync(path, 'utf8'))?.[1] ?? '';
+    if (/^disable-model-invocation:\s*true\s*$/m.test(front)) continue;
+    names.push(/^name:\s*["']?([^\s"']+)/m.exec(front)?.[1] ?? entry.name);
+  }
+  return names.sort();
+}
+
+/** What /context must show of the copy of the plugin `name` in `dir`: its agents, its skills and its module's tools. */
+export const pluginParts = (dir, name) => ({ name, agents: pluginAgents(dir), skills: pluginSkills(dir), tools: PLUGINS[name]?.tools ?? [] });
 
 /** The installed CLAUDE.md in the config root, and the file it links to. claudeMdExcludes gets both. */
 export function installedPaths(root) {
@@ -317,23 +411,48 @@ export function customAgents(markdown) {
 
 /**
  * Why an arm's session must not start, from its `/context` result and the
- * debug log of the same check, when the arm loads a copy of the plugin
- * `name`; or null when the copy replaced the installed plugin and its
- * agents loaded. The debug log is the one place that shows the
- * replacement: /context names no plugin folder, and the full arm's copy has
- * the installed plugin's agents. Claude Code writes the two lines below, as
- * code.claude.com/docs/en/plugins/loading#name-conflicts quotes them.
+ * debug log of the same check, when the arm loads copies of plugins; or null
+ * when each copy replaced its installed plugin and its parts loaded. `copies`
+ * holds pluginParts for each copy. The debug log is the one place that shows
+ * the replacement: /context names no plugin folder, and the full arm's copy
+ * has the installed plugin's agents, skills and tools. Claude Code writes the
+ * two lines below, as code.claude.com/docs/en/plugins/loading#name-conflicts
+ * quotes them. Then the Custom Agents and Skills tables must list the copy's
+ * agents and skills under its name. For a copy with a hooks module that
+ * registers tools, the debug log must say that the module loaded as
+ * <name>@inline and not from the installed plugin, as Claude Code 2.1.351
+ * writes it ("hooks module pocket@inline loaded"), and the MCP Tools table
+ * must list each tool.
  */
-export function pluginProblem(result, debugLog, agents, name = PLUGIN) {
+export function pluginProblem(result, debugLog, copies) {
   const log = String(debugLog ?? '');
-  if (log.includes(`--plugin-dir copy of "${name}" ignored`)) return `the ${name} copy did not load: managed settings lock the ${name} plugin`;
-  if (!log.includes(`Plugin "${name}" from --plugin-dir overrides installed version`)) {
-    return `the debug log does not say that the ${name} copy replaced the installed ${name} plugin, so the copy did not load or the installed plugin loaded too`;
+  for (const { name, agents = [], skills = [], tools = [] } of copies) {
+    if (log.includes(`--plugin-dir copy of "${name}" ignored`)) return `the ${name} copy did not load: managed settings lock the ${name} plugin`;
+    if (!log.includes(`Plugin "${name}" from --plugin-dir overrides installed version`)) {
+      return `the debug log does not say that the ${name} copy replaced the installed ${name} plugin, so the copy did not load or the installed plugin loaded too`;
+    }
+    for (const [kind, heading, want] of [
+      ['agents', 'Custom Agents', agents],
+      ['skills', 'Skills', skills],
+    ]) {
+      if (!want.length) continue;
+      const rows = tableRows(result, heading);
+      if (!rows) return `the /context result has no ${heading} table`;
+      const ours = rows.map((cells) => cells[0]).filter((n) => n.startsWith(`${name}:`)).sort();
+      const expected = want.map((n) => `${name}:${n}`).sort();
+      if (ours.join(',') !== expected.join(',')) return `the /context ${kind} of ${name} are ${ours.join(', ') || 'none'}, not the copy's ${expected.join(', ')}`;
+    }
+    if (tools.length) {
+      // A hooks module says where it loaded from: pocket@inline for the copy.
+      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (new RegExp(`hooks module ${escaped}@(?!inline\\b)\\S+ loaded`).test(log)) return `the debug log says that the hooks module of the installed ${name} plugin loaded`;
+      if (!log.includes(`hooks module ${name}@inline loaded`)) return `the debug log does not say that the hooks module of the ${name} copy loaded`;
+      const rows = tableRows(result, 'MCP Tools');
+      if (!rows) return 'the /context result has no MCP Tools table';
+      const loaded = rows.map((cells) => cells[0]);
+      const missing = tools.filter((t) => !loaded.includes(t));
+      if (missing.length) return `the /context MCP tools lack ${missing.join(', ')}, so the hooks module of the ${name} copy did not load`;
+    }
   }
-  const loaded = customAgents(result);
-  if (!loaded) return 'the /context result has no Custom Agents table';
-  const ours = loaded.filter((a) => a.startsWith(`${name}:`)).sort();
-  const want = agents.map((a) => `${name}:${a}`).sort();
-  if (ours.join(',') !== want.join(',')) return `the /context agents of ${name} are ${ours.join(', ') || 'none'}, not the copy's ${want.join(', ')}`;
   return null;
 }

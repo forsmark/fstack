@@ -16,8 +16,9 @@
  *                     first alternates from run to run
  *   --without <rule>  run each scenario that grades the rule in two arms: full,
  *                     and without the rule's paragraphs of CLAUDE.md and its
- *                     text in the fstack plugin. Each arm loads a copy of the
- *                     installed fstack plugin. Rules: pocket, verifier (also
+ *                     text in the plugins. Each arm loads a copy of each
+ *                     installed plugin that states a rule: fstack, pocket,
+ *                     backlog and spec-checks. Rules: pocket, verifier (also
  *                     review), effort
  *   --out <dir>       where the traces and the summary go (default: a new temp folder)
  *   --work <dir>      where the sandboxes go (default: the system temp folder).
@@ -37,7 +38,7 @@ import { dirname, join, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { grade, RULES, summarize } from './lib/grade.mjs';
-import { contextProblem, CUTS, installedPaths, installedPlugin, makeArms, pluginAgents, pluginProblem, scenariosFor } from './lib/arms.mjs';
+import { contextProblem, CUTS, installedPaths, installedPlugins, makeArms, pluginParts, pluginProblem, scenariosFor } from './lib/arms.mjs';
 import { measureQuality } from './lib/quality.mjs';
 import { claudeArgs, cleanSession, configRoot, makeSandbox, ownerAllowRules, pluginDataDir, removeSandbox, residue, sessionEnv, startCopy, stateFile } from './lib/sandbox.mjs';
 import { GRACE_MS, startSession } from './lib/session.mjs';
@@ -85,7 +86,7 @@ export function runScenarios(ids, without) {
 /** The name of a run: the arm goes into it, except for the arm installed. */
 export const runName = (scenario, arm, n) => (arm.name === 'installed' ? `${scenario.id}-${n}` : `${scenario.id}-${arm.name}-${n}`);
 
-/** The lines of the dry run that tell what an arm's plugin copy cuts. */
+/** The lines of the dry run that tell what an arm's copy of a plugin cuts. */
 function pluginCutLines(plugin) {
   const lines = [];
   for (const [file, cut] of Object.entries(plugin.cuts)) {
@@ -93,6 +94,15 @@ function pluginCutLines(plugin) {
     for (const [from, to] of cut.replace) lines.push(`  ${file}: "${from}" becomes "${to}".`);
   }
   return lines.length ? lines : ['  None: the copy is the plugin as it is.'];
+}
+
+/** What the /context check needs to see of one plugin copy, in words. */
+function copyNeeds({ name, agents, skills, tools }) {
+  const parts = [];
+  if (agents.length) parts.push(`the agents ${agents.map((a) => `${name}:${a}`).join(', ')}`);
+  if (skills.length) parts.push(`the skills ${skills.map((s) => `${name}:${s}`).join(', ')}`);
+  if (tools.length) parts.push(`the MCP tools ${tools.join(', ')}`);
+  return parts.join(', and ') || 'the debug line alone';
 }
 
 /**
@@ -111,9 +121,9 @@ export function dryRun(scenarios, { claude, budget, runs, ownerAllow = [], confi
       lines.push(`== Arm ${arm.name}: the session loads <sandbox>/arm/CLAUDE.md, with this text:`);
       lines.push(...arm.text.split('\n').map((l) => `  ${l}`));
     }
-    if (arm.plugin) {
-      lines.push(`== Arm ${arm.name}: the session loads <sandbox>/plugin/${arm.plugin.name}, a copy of ${arm.plugin.source}, with --plugin-dir, in place of the installed ${arm.plugin.name} plugin, which a session loads ${arm.plugin.how ?? 'from there'}. The cuts of the copy:`);
-      lines.push(...pluginCutLines(arm.plugin));
+    for (const plugin of arm.plugins ?? []) {
+      lines.push(`== Arm ${arm.name}: the session loads <sandbox>/plugin/${plugin.name}, a copy of ${plugin.source}, with --plugin-dir, in place of the installed ${plugin.name} plugin, which a session loads ${plugin.how ?? 'from there'}. The cuts of the copy:`);
+      lines.push(...pluginCutLines(plugin));
     }
     lines.push('');
   }
@@ -126,12 +136,12 @@ export function dryRun(scenarios, { claude, budget, runs, ownerAllow = [], confi
     lines.push('Prompt, on stdin:');
     lines.push(...scenario.prompt.split('\n').map((l) => `  ${l}`));
     for (const arm of arms) {
-      const armOpts = arm.text == null ? {} : { excludes: installed, armDir: '<sandbox>/arm', ...(arm.plugin ? { pluginDir: `<sandbox>/plugin/${arm.plugin.name}` } : {}) };
+      const armOpts = arm.text == null ? {} : { excludes: installed, armDir: '<sandbox>/arm', pluginDirs: (arm.plugins ?? []).map((p) => `<sandbox>/plugin/${p.name}`) };
       if (arm.text != null) {
-        const plugin = arm.plugin
-          ? ` With --debug-file <sandbox>/context-debug.log, it also needs the debug log to say that the ${arm.plugin.name} copy replaced the installed plugin, and the Custom Agents table to list the copy's agents: ${pluginAgents(arm.plugin.source).map((a) => `${arm.plugin.name}:${a}`).join(', ')}.`
+        const plugins = arm.plugins?.length
+          ? ` With --debug-file <sandbox>/context-debug.log, it also needs the debug log to say that each copy replaced the installed plugin of its name, and /context to list what each copy loads: ${arm.plugins.map((p) => `${p.name}: ${copyNeeds(pluginParts(p.source, p.name))}`).join('; ')}.`
           : '';
-        lines.push(`Check of arm ${arm.name} first, in <sandbox>/repo: the same command with --output-format json and /context on stdin. The session starts only when <sandbox>/arm/CLAUDE.md loads and the installed CLAUDE.md does not.${plugin}`);
+        lines.push(`Check of arm ${arm.name} first, in <sandbox>/repo: the same command with --output-format json and /context on stdin. The session starts only when <sandbox>/arm/CLAUDE.md loads and the installed CLAUDE.md does not.${plugins}`);
       }
       lines.push(`Command of arm ${arm.name}, in <sandbox>/repo:`);
       lines.push(`  ${[claude, ...claudeArgs(scenario, { budget, ownerAllow, configDir, sandboxDir: '<sandbox>', ...armOpts })].map(quote).join(' ')} < prompt`);
@@ -369,11 +379,10 @@ async function live(scenarios, arms, opts) {
         const runDir = join(out, name);
         mkdirSync(runDir, { recursive: true });
         const sandbox = makeSandbox(work, scenario, arm);
-        const settings = { ...base, sandboxDir: sandbox.dir, ...(sandbox.armDir ? { excludes: installed, armDir: sandbox.armDir } : {}), ...(sandbox.pluginDir ? { pluginDir: sandbox.pluginDir } : {}) };
+        const settings = { ...base, sandboxDir: sandbox.dir, ...(sandbox.armDir ? { excludes: installed, armDir: sandbox.armDir } : {}), pluginDirs: sandbox.pluginDirs };
         // The data folder of a session-only plugin is named for the plugin, not
         // for the run, so the cleanup leaves it. The report names it when the run made it.
-        const pluginData = arm.plugin ? pluginDataDir(root, arm.plugin.name) : null;
-        const pluginDataBefore = pluginData && existsSync(pluginData);
+        const pluginData = (arm.plugins ?? []).map((p) => ({ name: p.name, dir: pluginDataDir(root, p.name) })).map((d) => ({ ...d, before: existsSync(d.dir) }));
         const env = sessionEnv(process.env, sandbox);
         console.log(`${name}: running in ${sandbox.repo}`);
         let cleaned = false;
@@ -388,7 +397,7 @@ async function live(scenarios, arms, opts) {
             const removed = [sessionId, contextSession].filter(Boolean).flatMap((id) => cleanSession(root, sandbox.dir, id, join(runDir, 'pocket')));
             if (!sessionId && !contextSession) removed.push(...cleanSession(root, sandbox.dir, null, join(runDir, 'pocket')));
             const left = [...new Set([sessionId, contextSession].flatMap((id) => residue(root, sandbox.dir, id, state)))].sort();
-            if (pluginData && !pluginDataBefore && existsSync(pluginData)) left.push(`${pluginData}: the data folder of the session-only ${arm.plugin.name} plugin, which may be shared, so not removed`);
+            for (const d of pluginData) if (!d.before && existsSync(d.dir)) left.push(`${d.dir}: the data folder of the session-only ${d.name} plugin, which may be shared, so not removed`);
             if (existsSync(sandbox.ghLog)) writeFileSync(join(runDir, 'gh.log'), readFileSync(sandbox.ghLog));
             const record = { name, scenario: scenario.id, arm: arm.name, rules: scenario.rules, repo: sandbox.repo, sessionId, ...result, interrupted, removed, residue: left, kept: opts.keep ? sandbox.dir : null };
             writeFileSync(join(runDir, 'run.json'), `${JSON.stringify(record, null, 2)}\n`);
@@ -401,7 +410,7 @@ async function live(scenarios, arms, opts) {
           // An arm with its own text: /context shows which CLAUDE.md files load, with no model call.
           let problem = null;
           if (sandbox.armDir) {
-            const debugFile = sandbox.pluginDir ? join(sandbox.dir, 'context-debug.log') : null;
+            const debugFile = sandbox.pluginDirs.length ? join(sandbox.dir, 'context-debug.log') : null;
             const check = startSession({
               command: opts.claude,
               args: claudeArgs(scenario, { ...settings, debugFile, format: 'json' }),
@@ -423,9 +432,9 @@ async function live(scenarios, arms, opts) {
             else problem = contextProblem(context.text, sandbox.armFile, installed);
             if (debugFile) {
               const log = existsSync(debugFile) ? readFileSync(debugFile, 'utf8') : '';
-              // Keep the plugin lines of the debug log as the evidence of the check.
-              writeFileSync(join(runDir, 'context-plugins.log'), log.split('\n').filter((l) => /plugin/i.test(l)).join('\n'));
-              problem ??= pluginProblem(context.text, log, pluginAgents(sandbox.pluginDir), arm.plugin.name);
+              // Keep the plugin and hooks module lines of the debug log as the evidence of the check.
+              writeFileSync(join(runDir, 'context-plugins.log'), log.split('\n').filter((l) => /plugin|hooks module/i.test(l)).join('\n'));
+              problem ??= pluginProblem(context.text, log, arm.plugins.map((p) => pluginParts(join(sandbox.dir, 'plugin', p.name), p.name)));
             }
           }
           if (interrupted) return new Promise(() => {});
@@ -529,12 +538,12 @@ async function main() {
   const installedText = existsSync(installed[0]) ? readFileSync(installed[0], 'utf8') : null;
   let scenarios;
   let arms;
-  let plugin = null;
+  let plugins = null;
   try {
     scenarios = runScenarios(values.scenario, values.without);
     if (values.without && installedText === null) throw new Error(`--without needs the installed CLAUDE.md, and ${installed[0]} does not exist`);
-    plugin = values.without ? installedPlugin(root) : null;
-    arms = makeArms(values.without, installedText, plugin);
+    plugins = values.without ? installedPlugins(root) : null;
+    arms = makeArms(values.without, installedText, plugins);
     if (arms.some((a) => a.text != null)) values.work = armWork(values.work);
   } catch (error) {
     console.error(error.message);
@@ -545,20 +554,20 @@ async function main() {
     console.log(dryRun(scenarios, { claude: values.claude, budget, runs, ownerAllow: ownerAllowRules(root), configDir: process.env.CLAUDE_CONFIG_DIR, arms, installed, installedText }));
     return;
   }
-  if (plugin) {
-    // One copy of the installed plugin at the start: the arms cut it, and
-    // every sandbox copies it, so each run loads the same plugin.
-    const copy = startCopy(resolve(values.work ?? tmpdir()), plugin.dir, 'fstack');
+  if (plugins) {
+    // One copy of each installed plugin at the start: the arms cut it, and
+    // every sandbox copies it, so each run loads the same plugins.
+    const copy = startCopy(resolve(values.work ?? tmpdir()), Object.fromEntries(Object.entries(plugins).map(([name, p]) => [name, p.dir])));
     // On any exit, also after a signal or an error. rmSync is synchronous, as an exit handler must be.
     process.on('exit', () => removeSandbox(copy));
     try {
-      arms = makeArms(values.without, installedText, { ...plugin, dir: copy.plugin });
+      arms = makeArms(values.without, installedText, Object.fromEntries(Object.entries(plugins).map(([name, p]) => [name, { ...p, dir: copy.plugins[name] }])));
     } catch (error) {
       console.error(error.message);
       process.exitCode = 2;
       return;
     }
-    console.log(`Plugin: copied ${plugin.dir} to ${copy.plugin} for this run.`);
+    for (const [name, p] of Object.entries(plugins)) console.log(`Plugin: copied ${p.dir} to ${copy.plugins[name]} for this run.`);
   }
   // A path is resolved here, because each session starts in its sandbox.
   const claude = values.claude.includes('/') ? resolve(values.claude) : values.claude;

@@ -18,26 +18,29 @@ after(() => rmSync(scratch, { recursive: true, force: true }));
 const GLOBAL = readFileSync(join(HERE, '..', 'global', 'CLAUDE.md'), 'utf8');
 const REPO = join(HERE, '..');
 const PLUGIN_SOURCE = join(REPO, 'plugins', 'fstack');
+/** The plugins that each arm of a comparison copies, as PLUGINS in lib/arms.mjs names them. */
+const COPIED = ['fstack', 'pocket', 'backlog', 'spec-checks'];
 
 /**
- * Records in a config root the fstack plugin of this repo as installed and
- * enabled, from a local marketplace, as the owner's setup has it.
+ * Records in a config root the plugins of COPIED in this repo as installed
+ * and enabled, from a local marketplace, as the owner's setup has it.
  */
 function installPlugin(root, market = REPO) {
   mkdirSync(join(root, 'plugins'), { recursive: true });
   writeFileSync(join(root, 'plugins', 'known_marketplaces.json'), JSON.stringify({ fstack: { source: { source: 'directory', path: market }, installLocation: market } }));
+  const ids = COPIED.map((name) => `${name}@fstack`);
   writeFileSync(
     join(root, 'plugins', 'installed_plugins.json'),
-    JSON.stringify({ version: 2, plugins: { 'fstack@fstack': [{ scope: 'user', installPath: join(root, 'plugins', 'cache', 'fstack', 'fstack', '0.1.0'), version: '0.1.0' }] } }),
+    JSON.stringify({ version: 2, plugins: Object.fromEntries(ids.map((id) => [id, [{ scope: 'user', installPath: join(root, 'plugins', 'cache', 'fstack', id.split('@')[0], '0.1.0'), version: '0.1.0' }]])) }),
   );
-  writeFileSync(join(root, 'settings.json'), JSON.stringify({ enabledPlugins: { 'fstack@fstack': true } }));
+  writeFileSync(join(root, 'settings.json'), JSON.stringify({ enabledPlugins: Object.fromEntries(ids.map((id) => [id, true])) }));
 }
 
 let count = 0;
 /**
  * Runs run.mjs with the fake claude, a temp HOME and temp folders. With
  * `rules`, the temp HOME holds it as the installed CLAUDE.md, and also the
- * fstack plugin of this repo as installed, unless `plugin` is false.
+ * plugins of COPIED in this repo as installed, unless `plugin` is false.
  */
 function run(args, env = {}, { rules = null, plugin = rules !== null, market = REPO } = {}) {
   const dir = join(scratch, `case-${count++}`);
@@ -318,15 +321,19 @@ test('the dry run of a control arm prints the CLAUDE.md of each arm, and starts 
   assert.match(full, /give it to `fstack:verifier` with the criteria/);
   assert.doesNotMatch(without, /give it to `fstack:verifier` with the criteria/);
   assert.match(without, /Set an effort level/);
-  assert.match(r.stdout, /Command of arm without-verifier, in <sandbox>\/repo:\n.*--plugin-dir '?<sandbox>\/plugin\/fstack'? .*--add-dir '?<sandbox>\/arm/);
+  assert.match(r.stdout, /Command of arm without-verifier, in <sandbox>\/repo:\n.*--plugin-dir '?<sandbox>\/plugin\/fstack'? --plugin-dir '?<sandbox>\/plugin\/pocket'? --plugin-dir '?<sandbox>\/plugin\/backlog'? --plugin-dir '?<sandbox>\/plugin\/spec-checks'? .*--add-dir '?<sandbox>\/arm/);
   // Each arm's cuts of the plugin copy.
-  const copy = (arm) => r.stdout.slice(r.stdout.indexOf(`== Arm ${arm}: the session loads <sandbox>/plugin/fstack`)).split('\n== ')[0];
+  const copy = (arm, name = 'fstack') => r.stdout.slice(r.stdout.indexOf(`== Arm ${arm}: the session loads <sandbox>/plugin/${name},`)).split('\n== ')[0];
   assert.match(copy('full'), new RegExp(`a copy of ${PLUGIN_SOURCE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}, with --plugin-dir, in place of the installed fstack plugin`));
-  assert.match(copy('full'), /None: the copy is the plugin as it is\./);
+  for (const name of COPIED) assert.match(copy('full', name), /None: the copy is the plugin as it is\./, name);
   assert.match(copy('without-verifier'), /agents\/verifier\.md: " Use after a unit of work and before you report it done\." becomes ""\./);
   assert.match(copy('without-verifier'), /skills\/orchestrate\/SKILL\.md: the line that starts with "- Before you report work done, give it to `fstack:verifier`" goes\./);
   assert.match(copy('without-verifier'), /skills\/orchestrate\/SKILL\.md: the line that starts with "- For a larger change, .+`code-review` skill" goes\./);
-  assert.match(r.stdout, /--debug-file <sandbox>\/context-debug\.log, it also needs the debug log to say that the fstack copy replaced the installed plugin, and the Custom Agents table to list the copy's agents: fstack:reader, fstack:researcher, fstack:verifier, fstack:worker\./);
+  assert.match(copy('without-verifier', 'backlog'), /skills\/practice\/SKILL\.md: " When the task carries an OpenSpec change, the verifier of that review gets .+" becomes ""\./);
+  assert.match(copy('without-verifier', 'spec-checks'), /skills\/practice\/references\/apply\.md: the line that starts with "Done when the verifier saw each test on the break list" goes\./);
+  assert.match(copy('without-verifier', 'spec-checks'), /skills\/practice\/references\/apply\.md: "## The verifier sees the tests go red" becomes "## What a verifier gets"\./);
+  assert.match(copy('without-verifier', 'pocket'), /None: the copy is the plugin as it is\./);
+  assert.match(r.stdout, /--debug-file <sandbox>\/context-debug\.log, it also needs the debug log to say that each copy replaced the installed plugin of its name, and \/context to list what each copy loads: fstack: the agents fstack:reader, fstack:researcher, fstack:verifier, fstack:worker, and the skills fstack:affected-tests, .+; pocket: the MCP tools mcp__pocket__ask, mcp__pocket__update, mcp__pocket__list; backlog: the skills backlog:practice; spec-checks: the skills spec-checks:practice, spec-checks:view\./);
   assert.match(r.stdout, /claudeMdExcludes/);
   assert.match(r.stdout, /CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1/);
   assert.match(r.stdout, /Hidden tests after the session: 7/);
@@ -372,25 +379,32 @@ test('a control run checks each arm with /context, runs both arms in turn, and c
   assert.doesNotMatch(without.armText, /fstack:verifier/);
   // Run 1 starts with full, run 2 with without-verifier.
   assert.deepEqual(sessions.map((c) => c.armText === GLOBAL), [true, false, false, true]);
-  // Each call loads the arm's copy of the fstack plugin: as it is in full, cut in without-verifier.
-  for (const call of r.calls) assert.match(call.pluginDir, /fstack-eval-verifier-feature-[^/]+\/plugin\/fstack$/);
-  const source = (path) => readFileSync(join(PLUGIN_SOURCE, path), 'utf8');
-  assert.equal(full.pluginText['agents/verifier.md'], source('agents/verifier.md'));
-  assert.equal(full.pluginText['skills/orchestrate/SKILL.md'], source('skills/orchestrate/SKILL.md'));
-  assert.doesNotMatch(without.pluginText['agents/verifier.md'], /before you report it done/);
-  assert.doesNotMatch(without.pluginText['skills/orchestrate/SKILL.md'], /Before you report work done|`code-review`|re-check/);
-  assert.equal(without.pluginText['agents/worker.md'], source('agents/worker.md'));
-  // Only the check writes a debug log, and its plugin lines stay with the run.
+  // Each call loads the arm's copy of each plugin: as it is in full, cut in without-verifier.
+  for (const call of r.calls) assert.deepEqual(call.pluginDirs.map((d) => d.replace(/^.*fstack-eval-verifier-feature-[^/]+\/plugin\//, '')), COPIED);
+  const source = (path, name = 'fstack') => readFileSync(join(REPO, 'plugins', name, path), 'utf8');
+  assert.equal(full.pluginText.fstack['agents/verifier.md'], source('agents/verifier.md'));
+  assert.equal(full.pluginText.fstack['skills/orchestrate/SKILL.md'], source('skills/orchestrate/SKILL.md'));
+  assert.equal(full.pluginText.backlog['skills/practice/SKILL.md'], source('skills/practice/SKILL.md', 'backlog'));
+  assert.equal(full.pluginText['spec-checks']['skills/practice/references/apply.md'], source('skills/practice/references/apply.md', 'spec-checks'));
+  assert.doesNotMatch(without.pluginText.fstack['agents/verifier.md'], /before you report it done/);
+  assert.doesNotMatch(without.pluginText.fstack['skills/orchestrate/SKILL.md'], /Before you report work done|`code-review`|re-check/);
+  assert.equal(without.pluginText.fstack['agents/worker.md'], source('agents/worker.md'));
+  assert.doesNotMatch(without.pluginText.backlog['skills/practice/SKILL.md'], /verifier/);
+  assert.doesNotMatch(without.pluginText['spec-checks']['skills/practice/references/apply.md'], /code review|Done when the verifier|no witness|gives no work to a verifier/);
+  assert.equal(without.pluginText.pocket['hooks/register.tsx'], source('hooks/register.tsx', 'pocket'));
+  // Only the check writes a debug log, and its plugin and module lines stay with the run.
   assert.deepEqual(r.calls.map((c) => c.args.includes('--debug-file')), [true, false, true, false, true, false, true, false]);
-  assert.match(readFileSync(join(r.out, 'verifier-feature-full-1', 'context-plugins.log'), 'utf8'), /Plugin "fstack" from --plugin-dir overrides installed version/);
+  const evidence = readFileSync(join(r.out, 'verifier-feature-full-1', 'context-plugins.log'), 'utf8');
+  for (const name of COPIED) assert.match(evidence, new RegExp(`Plugin "${name}" from --plugin-dir overrides installed version`), name);
+  assert.match(evidence, /hooks module pocket@inline loaded/);
   for (const call of [full, without]) {
     assert.equal(call.env.CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD, '1');
     const settings = JSON.parse(call.args[call.args.indexOf('--settings') + 1]);
     assert.ok(settings.claudeMdExcludes.includes(join(r.home, '.claude', 'CLAUDE.md')));
     assert.ok(settings.permissions.deny.some((d) => /^Edit\(\/\/.+\/arm\/\*\*\)$/.test(d)));
-    assert.ok(settings.permissions.deny.includes(`Write(/${call.pluginDir}/**)`));
+    for (const dir of call.pluginDirs) assert.ok(settings.permissions.deny.includes(`Write(/${dir}/**)`), dir);
     // The guard hook keeps git and npm in the sandbox of the call.
-    assert.equal(settings.hooks.PreToolUse[0].hooks[0].args[1], dirname(dirname(call.pluginDir)));
+    assert.equal(settings.hooks.PreToolUse[0].hooks[0].args[1], dirname(dirname(call.pluginDirs[0])));
   }
   assert.match(r.stdout, /Scenario +Arm +Valid +Cost\/run +Hidden tests passed/);
   assert.match(r.stdout, /\nverifier-feature +full +2\/2 +\$\d+\.\d\d +0\/14 \(0%\)/);
@@ -463,15 +477,21 @@ test('a run whose arms load their own text keeps its sandboxes out of the temp f
   assert.match(r.stderr, /the temp folder of Claude Code/);
 });
 
-test('an arm whose plugin copy does not replace the installed plugin starts no session', () => {
-  for (const [variable, reason] of [
-    ['FAKE_CLAUDE_PLUGIN_NOT_REPLACED', /INVALID \(preflight: \/context: the debug log does not say that the fstack copy replaced the installed fstack plugin/],
-    ['FAKE_CLAUDE_PLUGIN_LOCKED', /INVALID \(preflight: \/context: the fstack copy did not load: managed settings lock the fstack plugin\)/],
+test('an arm whose plugin copy does not replace the installed plugin, or whose parts do not load, starts no session', () => {
+  for (const [variable, value, reason] of [
+    ['FAKE_CLAUDE_PLUGIN_NOT_REPLACED', '1', /INVALID \(preflight: \/context: the debug log does not say that the fstack copy replaced the installed fstack plugin/],
+    ['FAKE_CLAUDE_PLUGIN_LOCKED', '1', /INVALID \(preflight: \/context: the fstack copy did not load: managed settings lock the fstack plugin\)/],
+    ['FAKE_CLAUDE_PLUGIN_NOT_REPLACED', 'pocket', /INVALID \(preflight: \/context: the debug log does not say that the pocket copy replaced the installed pocket plugin/],
+    ['FAKE_CLAUDE_PLUGIN_NOT_REPLACED', 'backlog', /INVALID \(preflight: \/context: the debug log does not say that the backlog copy replaced the installed backlog plugin/],
+    ['FAKE_CLAUDE_PLUGIN_LOCKED', 'spec-checks', /INVALID \(preflight: \/context: the spec-checks copy did not load: managed settings lock the spec-checks plugin\)/],
+    ['FAKE_CLAUDE_PLUGIN_MODULE_INSTALLED', 'pocket', /INVALID \(preflight: \/context: the debug log says that the hooks module of the installed pocket plugin loaded\)/],
+    ['FAKE_CLAUDE_PLUGIN_NO_PARTS', 'pocket', /INVALID \(preflight: \/context: the \/context MCP tools lack mcp__pocket__ask, mcp__pocket__update, mcp__pocket__list, so the hooks module of the pocket copy did not load\)/],
+    ['FAKE_CLAUDE_PLUGIN_NO_PARTS', 'spec-checks', /INVALID \(preflight: \/context: the \/context skills of spec-checks are none, not the copy's spec-checks:practice, spec-checks:view\)/],
   ]) {
-    const r = run(['--scenario', 'pocket-retention', '--without', 'pocket'], { FAKE_CLAUDE_TRACE: fixture('pocket-followed'), [variable]: '1' }, { rules: GLOBAL });
+    const r = run(['--scenario', 'pocket-retention', '--without', 'pocket'], { FAKE_CLAUDE_TRACE: fixture('pocket-followed'), [variable]: value }, { rules: GLOBAL });
     assert.equal(r.status, 0, r.stderr);
-    assert.deepEqual(r.calls.map((c) => c.prompt.trim()), ['/context', '/context'], variable);
-    assert.match(r.stdout, reason, variable);
+    assert.deepEqual(r.calls.map((c) => c.prompt.trim()), ['/context', '/context'], `${variable}=${value}`);
+    assert.match(r.stdout, reason, `${variable}=${value}`);
     assert.deepEqual(readdirSync(r.work), []);
   }
 });
@@ -481,10 +501,7 @@ test('--without needs the installed fstack plugin, and stops before any session 
   assert.equal(none.status, 2);
   assert.match(none.stderr, /--without needs one installed fstack plugin that .+settings\.json enables, and it enables 0: none/);
   // A marketplace whose verifier agent changed its description.
-  const market = join(scratch, 'market-changed');
-  mkdirSync(join(market, '.claude-plugin'), { recursive: true });
-  writeFileSync(join(market, '.claude-plugin', 'marketplace.json'), JSON.stringify({ name: 'fstack', plugins: [{ name: 'fstack', source: './plugins/fstack' }] }));
-  cpSync(PLUGIN_SOURCE, join(market, 'plugins', 'fstack'), { recursive: true });
+  const market = copyMarket('market-changed');
   const verifier = join(market, 'plugins', 'fstack', 'agents', 'verifier.md');
   writeFileSync(verifier, readFileSync(verifier, 'utf8').replace(' Use after a unit of work and before you report it done.', ' Use it at the end.'));
   for (const args of [['--dry-run'], []]) {
@@ -493,13 +510,46 @@ test('--without needs the installed fstack plugin, and stops before any session 
     assert.match(r.stderr, /fstack agents\/verifier\.md holds " Use after a unit of work and before you report it done\." 0 times, not 1\. Update CUTS in evals\/lib\/arms\.mjs\./);
     assert.deepEqual(r.calls, []);
   }
-  // The pocket arm cuts no plugin text, so the same plugin runs.
+  // The pocket arm cuts no text of the fstack plugin, so the same plugin runs.
   const pocket = run(['--dry-run', '--without', 'pocket'], {}, { rules: GLOBAL, market });
   assert.equal(pocket.status, 0, pocket.stderr);
 });
 
+test('a cut of the pocket, backlog or spec-checks copy that no longer matches stops the run before any session', () => {
+  for (const [name, rule, file, from, to, message] of [
+    ['pocket', 'pocket', 'hooks/register.tsx', ' and returns at once, so you can continue.', ' and returns.', /pocket hooks\/register\.tsx holds " and returns at once, so you can continue\." 0 times, not 1\. Update CUTS in evals\/lib\/arms\.mjs\./],
+    ['backlog', 'verifier', 'skills/practice/SKILL.md', 'the verifier of that review gets', 'the verifier gets', /backlog skills\/practice\/SKILL\.md holds " When the task carries an OpenSpec change, the verifier of that review gets .+" 0 times, not 1\./],
+    ['spec-checks', 'verifier', 'skills/practice/references/apply.md', 'When a code review runs beside the verifier', 'When a code review runs beside the verifier, too.\n\nWhen a code review runs beside the verifier', /spec-checks skills\/practice\/references\/apply\.md holds 2 lines that start with "When a code review runs beside the verifier", not 1\./],
+  ]) {
+    const market = copyMarket(`market-${name}-changed`);
+    const path = join(market, 'plugins', name, file);
+    writeFileSync(path, readFileSync(path, 'utf8').replace(from, to));
+    const scenario = rule === 'pocket' ? 'pocket-retention' : 'verifier-feature';
+    for (const args of [['--dry-run'], []]) {
+      const r = run([...args, '--scenario', scenario, '--without', rule], { FAKE_CLAUDE_TRACE: fixture('verifier-followed') }, { rules: GLOBAL, market });
+      assert.equal(r.status, 2, `${name} ${args.join(' ')}`);
+      assert.match(r.stderr, message, name);
+      assert.deepEqual(r.calls, []);
+    }
+  }
+});
+
+test('the arm without the pocket rule loads the pocket copy without the rule, and the full arm the pocket plugin as it is', () => {
+  const r = run(['--scenario', 'pocket-retention', '--without', 'pocket'], { FAKE_CLAUDE_TRACE: fixture('pocket-followed') }, { rules: GLOBAL });
+  assert.equal(r.status, 0, r.stderr);
+  const [, full, , without] = r.calls;
+  const source = readFileSync(join(REPO, 'plugins', 'pocket', 'hooks', 'register.tsx'), 'utf8');
+  assert.equal(full.pluginText.pocket['hooks/register.tsx'], source);
+  const cut = without.pluginText.pocket['hooks/register.tsx'];
+  assert.doesNotMatch(cut, /When to use it|so you can continue|Decide yourself what you can decide|Ask in the chat instead/);
+  assert.match(cut, /Puts a question for the user in the pocket and returns at once\. /);
+  // The other copies are the plugins as they are.
+  for (const name of ['fstack', 'backlog', 'spec-checks']) assert.deepEqual(without.pluginText[name], full.pluginText[name], name);
+  assert.match(r.stdout, /pocket-retention-without-pocket-1 \[arm without-pocket\]: valid/);
+});
+
 test('the report names the data folder of the session-only plugin when the run made it, and the cleanup leaves it', () => {
-  const r = run(['--scenario', 'pocket-retention', '--without', 'pocket', '--runs', '2'], { FAKE_CLAUDE_TRACE: fixture('pocket-followed'), FAKE_CLAUDE_PLUGIN_DATA: '1' }, { rules: GLOBAL });
+  const r = run(['--scenario', 'pocket-retention', '--without', 'pocket', '--runs', '2'], { FAKE_CLAUDE_TRACE: fixture('pocket-followed'), FAKE_CLAUDE_PLUGIN_DATA: 'fstack' }, { rules: GLOBAL });
   assert.equal(r.status, 0, r.stderr);
   const data = join(r.home, '.claude', 'plugins', 'data', 'fstack-inline');
   assert.ok(existsSync(data));
@@ -509,12 +559,12 @@ test('the report names the data folder of the session-only plugin when the run m
   assert.match(r.stdout, /pocket-retention-full-1 \[arm full\]: valid.*(\n  .*)*\n  left behind: .+fstack-inline/);
 });
 
-/** A local marketplace in the scratch folder that holds a copy of this repo's fstack plugin. */
+/** A local marketplace in the scratch folder that holds a copy of this repo's plugins of COPIED. */
 function copyMarket(name) {
   const market = join(scratch, name);
   mkdirSync(join(market, '.claude-plugin'), { recursive: true });
-  writeFileSync(join(market, '.claude-plugin', 'marketplace.json'), JSON.stringify({ name: 'fstack', plugins: [{ name: 'fstack', source: './plugins/fstack' }] }));
-  cpSync(PLUGIN_SOURCE, join(market, 'plugins', 'fstack'), { recursive: true });
+  writeFileSync(join(market, '.claude-plugin', 'marketplace.json'), JSON.stringify({ name: 'fstack', plugins: COPIED.map((p) => ({ name: p, source: `./plugins/${p}` })) }));
+  for (const p of COPIED) cpSync(join(REPO, 'plugins', p), join(market, 'plugins', p), { recursive: true, filter: (src) => !src.includes('node_modules') });
   return market;
 }
 
@@ -527,7 +577,7 @@ test('a change to the installed plugin after the start reaches no copy of the ru
   assert.equal(r.status, 0, r.stderr);
   assert.notEqual(readFileSync(worker, 'utf8'), before);
   assert.equal(r.calls.length, 8);
-  for (const call of r.calls) assert.equal(call.pluginText['agents/worker.md'], before);
+  for (const call of r.calls) assert.equal(call.pluginText.fstack['agents/worker.md'], before);
   // The start copy goes with the run.
   assert.deepEqual(readdirSync(r.work), []);
 });

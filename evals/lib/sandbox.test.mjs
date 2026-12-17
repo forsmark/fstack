@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
-import { claudeArgs, cleanSession, configRoot, GUARD, makeSandbox, OTHER_FOLDER_DENY, ownerAllowRules, pluginDataDir, pocketSlug, removeSandbox, residue, sessionEnv, sessionSettings, slug } from './sandbox.mjs';
+import { claudeArgs, cleanSession, configRoot, GUARD, makeSandbox, OTHER_FOLDER_DENY, ownerAllowRules, pluginDataDir, pocketSlug, removeSandbox, residue, sessionEnv, sessionSettings, slug, startCopy } from './sandbox.mjs';
 import { preflight } from './session.mjs';
 import { SCENARIOS } from '../scenarios/index.mjs';
 
@@ -262,41 +262,61 @@ test('the session settings deny a push behind a global git option, such as --no-
   assert.ok(deny.includes('Bash(git * push *)'));
 });
 
-const PLUGIN = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'plugins', 'fstack');
+const PLUGINS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'plugins');
+const PLUGIN = join(PLUGINS_DIR, 'fstack');
 
-test('an arm with a plugin gets a copy of it in the sandbox, with its cut files written over the copy', () => {
+test('an arm with plugins gets a copy of each in the sandbox, with its cut files written over the copy', () => {
   const source = join(scratch, 'plugin-source');
   rmSync(source, { recursive: true, force: true });
   cpSync(PLUGIN, source, { recursive: true });
   mkdirSync(join(source, 'node_modules', 'x'), { recursive: true });
   writeFileSync(join(source, 'node_modules', 'x', 'index.js'), '');
-  const files = { 'agents/verifier.md': 'cut\n' };
-  const sandbox = makeSandbox(join(scratch, 'work'), scenario, { name: 'without-verifier', text: 'rules\n', plugin: { name: 'fstack', source, files, cuts: {} } });
-  assert.equal(sandbox.pluginDir, join(sandbox.dir, 'plugin', 'fstack'));
-  assert.equal(readFileSync(join(sandbox.pluginDir, 'agents', 'verifier.md'), 'utf8'), 'cut\n');
-  assert.equal(readFileSync(join(sandbox.pluginDir, 'agents', 'worker.md'), 'utf8'), readFileSync(join(PLUGIN, 'agents', 'worker.md'), 'utf8'));
-  assert.equal(readFileSync(join(sandbox.pluginDir, '.claude-plugin', 'plugin.json'), 'utf8'), readFileSync(join(PLUGIN, '.claude-plugin', 'plugin.json'), 'utf8'));
-  assert.ok(existsSync(join(sandbox.pluginDir, 'hooks', 'hooks.json')));
-  assert.equal(existsSync(join(sandbox.pluginDir, 'node_modules')), false);
-  // The source stays as it was.
+  const plugins = [
+    { name: 'fstack', source, files: { 'agents/verifier.md': 'cut\n' }, cuts: {} },
+    { name: 'pocket', source: join(PLUGINS_DIR, 'pocket'), files: { 'hooks/register.tsx': 'cut module\n' }, cuts: {} },
+    { name: 'backlog', source: join(PLUGINS_DIR, 'backlog'), files: {}, cuts: {} },
+  ];
+  const sandbox = makeSandbox(join(scratch, 'work'), scenario, { name: 'without-verifier', text: 'rules\n', plugins });
+  assert.deepEqual(sandbox.pluginDirs, ['fstack', 'pocket', 'backlog'].map((n) => join(sandbox.dir, 'plugin', n)));
+  const [fstack, pocket, backlog] = sandbox.pluginDirs;
+  assert.equal(readFileSync(join(fstack, 'agents', 'verifier.md'), 'utf8'), 'cut\n');
+  assert.equal(readFileSync(join(fstack, 'agents', 'worker.md'), 'utf8'), readFileSync(join(PLUGIN, 'agents', 'worker.md'), 'utf8'));
+  assert.equal(readFileSync(join(fstack, '.claude-plugin', 'plugin.json'), 'utf8'), readFileSync(join(PLUGIN, '.claude-plugin', 'plugin.json'), 'utf8'));
+  assert.ok(existsSync(join(fstack, 'hooks', 'hooks.json')));
+  assert.equal(existsSync(join(fstack, 'node_modules')), false);
+  // The pocket copy holds its module, cut, with the types it imports and its manifest.
+  assert.equal(readFileSync(join(pocket, 'hooks', 'register.tsx'), 'utf8'), 'cut module\n');
+  for (const file of ['hooks/hooks.json', 'types/index.d.ts', '.claude-plugin/plugin.json']) assert.equal(readFileSync(join(pocket, file), 'utf8'), readFileSync(join(PLUGINS_DIR, 'pocket', file), 'utf8'), file);
+  assert.equal(readFileSync(join(backlog, 'skills', 'practice', 'SKILL.md'), 'utf8'), readFileSync(join(PLUGINS_DIR, 'backlog', 'skills', 'practice', 'SKILL.md'), 'utf8'));
+  // The sources stay as they were.
   assert.equal(readFileSync(join(source, 'agents', 'verifier.md'), 'utf8'), readFileSync(join(PLUGIN, 'agents', 'verifier.md'), 'utf8'));
   removeSandbox(sandbox);
-  assert.equal(makeSandbox(join(scratch, 'work'), scenario, { name: 'full', text: 'rules\n' }).pluginDir, null);
+  assert.deepEqual(makeSandbox(join(scratch, 'work'), scenario, { name: 'full', text: 'rules\n' }).pluginDirs, []);
 });
 
-test('the command of an arm with a plugin copy loads it with --plugin-dir and denies writes to it; the check adds a debug file', () => {
-  const opts = { budget: 5, armDir: '/s/arm', pluginDir: '/s/plugin/fstack' };
+test('the command of an arm with plugin copies loads each with --plugin-dir and denies writes to each; the check adds a debug file', () => {
+  const opts = { budget: 5, armDir: '/s/arm', pluginDirs: ['/s/plugin/fstack', '/s/plugin/pocket'] };
   const session = claudeArgs(scenario, opts);
-  assert.equal(session[session.indexOf('--plugin-dir') + 1], '/s/plugin/fstack');
+  const dirs = session.flatMap((a, i) => (a === '--plugin-dir' ? [session[i + 1]] : []));
+  assert.deepEqual(dirs, ['/s/plugin/fstack', '/s/plugin/pocket']);
   assert.ok(!session.includes('--debug-file'));
   // --plugin-dir comes before the flags that take every argument after them.
-  assert.ok(session.indexOf('--plugin-dir') < session.indexOf('--add-dir'));
+  assert.ok(session.lastIndexOf('--plugin-dir') < session.indexOf('--add-dir'));
   const deny = JSON.parse(session[session.indexOf('--settings') + 1]).permissions.deny;
-  for (const rule of ['Edit(//s/plugin/fstack/**)', 'Write(//s/plugin/fstack/**)', 'Edit(//s/arm/**)']) assert.ok(deny.includes(rule), rule);
+  for (const rule of ['Edit(//s/plugin/fstack/**)', 'Write(//s/plugin/fstack/**)', 'Edit(//s/plugin/pocket/**)', 'Write(//s/plugin/pocket/**)', 'Edit(//s/arm/**)']) assert.ok(deny.includes(rule), rule);
   const check = claudeArgs(scenario, { ...opts, debugFile: '/s/context-debug.log', format: 'json' });
   assert.equal(check[check.indexOf('--debug-file') + 1], '/s/context-debug.log');
-  assert.equal(check[check.indexOf('--plugin-dir') + 1], '/s/plugin/fstack');
+  assert.deepEqual(check.flatMap((a, i) => (a === '--plugin-dir' ? [check[i + 1]] : [])), dirs);
   assert.ok(!claudeArgs(scenario, { budget: 5 }).includes('--plugin-dir'));
+});
+
+test('startCopy copies each plugin once into one start folder, by name', () => {
+  const copy = startCopy(join(scratch, 'start'), { fstack: PLUGIN, pocket: join(PLUGINS_DIR, 'pocket') });
+  assert.match(copy.dir, /fstack-eval-plugin-/);
+  assert.deepEqual(copy.plugins, { fstack: join(copy.dir, 'fstack'), pocket: join(copy.dir, 'pocket') });
+  assert.equal(readFileSync(join(copy.plugins.pocket, 'hooks', 'register.tsx'), 'utf8'), readFileSync(join(PLUGINS_DIR, 'pocket', 'hooks', 'register.tsx'), 'utf8'));
+  removeSandbox(copy);
+  assert.equal(existsSync(copy.dir), false);
 });
 
 test('the data folder of a session-only plugin is named for the plugin, not for the run', () => {

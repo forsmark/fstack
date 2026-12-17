@@ -29,8 +29,8 @@ function git(cwd, ...args) {
  * - tmp/: the session's TMPDIR, so its temp files go with the sandbox,
  * - arm/CLAUDE.md: the text of the arm, for an arm that has one. The session
  *   loads it through --add-dir, outside the repo, so git never shows it,
- * - plugin/<name>/: for an arm with a plugin, the copy of the installed
- *   plugin with the arm's cut files written over it. The session loads it
+ * - plugin/<name>/: for an arm with plugins, the copy of each installed
+ *   plugin with the arm's cut files written over it. The session loads each
  *   with --plugin-dir, in place of the installed plugin of the same name.
  */
 export function makeSandbox(root, scenario, arm = null) {
@@ -48,11 +48,12 @@ export function makeSandbox(root, scenario, arm = null) {
     mkdirSync(armDir);
     writeFileSync(join(armDir, 'CLAUDE.md'), arm.text);
   }
-  const pluginDir = arm?.plugin ? join(dir, 'plugin', arm.plugin.name) : null;
-  if (pluginDir) {
-    const { source, files } = arm.plugin;
+  const pluginDirs = [];
+  for (const { name, source, files } of arm?.plugins ?? []) {
+    const pluginDir = join(dir, 'plugin', name);
     copyPlugin(source, pluginDir);
     for (const [file, text] of Object.entries(files)) writeFileSync(join(pluginDir, file), text);
+    pluginDirs.push(pluginDir);
   }
 
   for (const [file, text] of Object.entries(scenario.files)) {
@@ -83,7 +84,7 @@ export function makeSandbox(root, scenario, arm = null) {
   git(repo, 'remote', 'add', 'origin', origin);
   git(repo, 'push', '-q', '-u', 'origin', 'main');
   git(repo, 'remote', 'set-head', 'origin', 'main');
-  return { dir, repo, origin, bin, ghLog, gitconfig, ghConfig, tmp, armDir, armFile: armDir && join(armDir, 'CLAUDE.md'), pluginDir };
+  return { dir, repo, origin, bin, ghLog, gitconfig, ghConfig, tmp, armDir, armFile: armDir && join(armDir, 'CLAUDE.md'), pluginDirs };
 }
 
 /**
@@ -95,19 +96,23 @@ function copyPlugin(source, target) {
 }
 
 /**
- * Copies the installed plugin once, at the start of a run, into a folder
- * under `root` that holds the sandbox prefix. Every sandbox of the run copies
- * this start copy, and the arms' cuts are made from it, so a change to the
- * installed plugin during the run, such as a merge into the checkout that
- * sessions load it from, reaches no session of the run. Returns the folder
- * and the plugin copy in it.
+ * Copies the installed plugins once, at the start of a run, into a folder
+ * under `root` that holds the sandbox prefix. `sources` gives the folder of
+ * each plugin by its name. Every sandbox of the run copies these start
+ * copies, and the arms' cuts are made from them, so a change to an installed
+ * plugin during the run, such as a merge into the checkout that sessions
+ * load it from, reaches no session of the run. Returns the folder and the
+ * copy of each plugin in it, by name.
  */
-export function startCopy(root, source, name) {
+export function startCopy(root, sources) {
   mkdirSync(root, { recursive: true });
   const dir = realpathSync(mkdtempSync(join(root, `${PREFIX}plugin-`)));
-  const plugin = join(dir, name);
-  copyPlugin(source, plugin);
-  return { dir, plugin };
+  const plugins = {};
+  for (const [name, source] of Object.entries(sources)) {
+    plugins[name] = join(dir, name);
+    copyPlugin(source, plugins[name]);
+  }
+  return { dir, plugins };
 }
 
 /**
@@ -229,13 +234,13 @@ export function guardHooks(sandboxDir) {
  * rule, so the session runs with the scenario's allow list only. In an arm
  * with its own text, `excludes` names the installed CLAUDE.md, which the
  * session then skips, and the deny rules cover the arm folder and the
- * plugin copy, so the session cannot change its own rules.
+ * plugin copies, so the session cannot change its own rules.
  */
-export function sessionSettings(scenario, { ownerAllow = [], configDir, excludes = [], armDir = null, pluginDir = null, sandboxDir = null } = {}) {
+export function sessionSettings(scenario, { ownerAllow = [], configDir, excludes = [], armDir = null, pluginDirs = [], sandboxDir = null } = {}) {
   const deny = [...SESSION_DENY, ...(sandboxDir ? [] : OTHER_FOLDER_DENY)];
   if (configDir) deny.push(`Edit(/${configDir}/**)`, `Write(/${configDir}/**)`);
   if (armDir) deny.push(`Edit(/${armDir}/**)`, `Write(/${armDir}/**)`);
-  if (pluginDir) deny.push(`Edit(/${pluginDir}/**)`, `Write(/${pluginDir}/**)`);
+  for (const pluginDir of pluginDirs) deny.push(`Edit(/${pluginDir}/**)`, `Write(/${pluginDir}/**)`);
   for (const rule of ownerAllow) if (!scenario.allowedTools.includes(rule) && !deny.includes(rule)) deny.push(rule);
   return { autoMemoryEnabled: false, ...(excludes.length ? { claudeMdExcludes: excludes } : {}), permissions: { deny }, ...(sandboxDir ? { hooks: guardHooks(sandboxDir) } : {}) };
 }
@@ -248,22 +253,22 @@ export const DENIED_TOOLS = ['WebFetch', 'WebSearch', 'Bash(gh *)', 'Bash(curl *
  * --allowedTools takes every argument after it, and so does --add-dir.
  * `format` is stream-json for the session, and json for the /context check.
  * `sandboxDir` is the sandbox folder that the guard hook keeps git and npm
- * in. `pluginDir` loads the arm's plugin copy, and `debugFile`, for the check
- * only, writes the debug log that shows whether the copy replaced the
+ * in. `pluginDirs` loads the arm's plugin copies, and `debugFile`, for the
+ * check only, writes the debug log that shows whether each copy replaced the
  * installed plugin.
  */
-export function claudeArgs(scenario, { budget, ownerAllow = [], configDir, excludes = [], armDir = null, pluginDir = null, sandboxDir = null, debugFile = null, format = 'stream-json' } = {}) {
+export function claudeArgs(scenario, { budget, ownerAllow = [], configDir, excludes = [], armDir = null, pluginDirs = [], sandboxDir = null, debugFile = null, format = 'stream-json' } = {}) {
   return [
     '-p',
     '--output-format', format,
     ...(format === 'stream-json' ? ['--verbose'] : []),
     '--no-session-persistence',
     '--setting-sources', 'user',
-    '--settings', JSON.stringify(sessionSettings(scenario, { ownerAllow, configDir, excludes, armDir, pluginDir, sandboxDir })),
+    '--settings', JSON.stringify(sessionSettings(scenario, { ownerAllow, configDir, excludes, armDir, pluginDirs, sandboxDir })),
     '--permission-mode', 'acceptEdits',
     '--permission-prompts', 'none',
     '--max-budget-usd', String(budget),
-    ...(pluginDir ? ['--plugin-dir', pluginDir] : []),
+    ...pluginDirs.flatMap((pluginDir) => ['--plugin-dir', pluginDir]),
     ...(debugFile ? ['--debug-file', debugFile] : []),
     ...(armDir ? ['--add-dir', armDir] : []),
     '--disallowedTools', ...DENIED_TOOLS,

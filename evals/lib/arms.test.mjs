@@ -4,13 +4,14 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { armText, contextProblem, customAgents, CUTS, tableRows, installedPaths, installedPlugin, makeArms, memoryFiles, pluginAgents, pluginFiles, pluginProblem, scenariosFor } from './arms.mjs';
+import { armText, contextProblem, customAgents, CUTS, tableRows, installedPaths, installedPlugin, installedPlugins, makeArms, memoryFiles, pluginAgents, pluginFiles, pluginParts, pluginProblem, PLUGINS, pluginSkills, scenariosFor } from './arms.mjs';
 import { RULES } from './grade.mjs';
 import { SCENARIOS } from '../scenarios/index.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const GLOBAL = readFileSync(join(REPO, 'global', 'CLAUDE.md'), 'utf8');
 const PLUGIN = join(REPO, 'plugins', 'fstack');
+const source = (name) => join(REPO, 'plugins', name);
 const scratch = mkdtempSync(join(tmpdir(), 'evals-arms-test-'));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -124,8 +125,9 @@ test('contextProblem passes only when the arm file loads and the installed one d
 /**
  * The texts of the plugin that a session can load: the description of each
  * agent, which each session sees in its agent list, and each agent body,
- * SKILL.md and reference, which an agent call or a skill loads. A cut file
- * replaces its own text.
+ * SKILL.md and reference, which an agent call or a skill loads, and each
+ * hooks module, whose tools each session sees. A cut file replaces its own
+ * text.
  */
 function loadable(dir, files = {}) {
   const texts = {};
@@ -133,49 +135,105 @@ function loadable(dir, files = {}) {
     for (const entry of readdirSync(folder, { withFileTypes: true })) {
       const path = join(rel, entry.name);
       if (entry.isDirectory()) walk(join(folder, entry.name), path);
-      else if (/^(agents\/[^/]+|skills\/[^/]+\/SKILL|skills\/[^/]+\/references\/[^/]+)\.md$/.test(path)) texts[path] = files[path] ?? readFileSync(join(dir, path), 'utf8');
+      else if (/^(agents\/[^/]+|skills\/[^/]+\/SKILL|skills\/[^/]+\/references\/[^/]+)\.md$|^hooks\/[^/.]+\.tsx?$/.test(path)) texts[path] = files[path] ?? readFileSync(join(dir, path), 'utf8');
     }
   };
   walk(dir, '');
   return texts;
 }
 
-/** Each sentence of the fstack plugin that states the verifier or the review rule, or points at it. */
-const VERIFIER_RULE = [
-  /Use after a unit of work and before you report it done/,
-  /Before you report work done, give it to `fstack:verifier`/,
-  /one re-check/,
-  /no third check/,
-  /`code-review` skill/,
-  /at the same time as the verifier/,
-];
+/**
+ * Each sentence of a plugin that states the verifier or the review rule, or
+ * points at it, by plugin: in fstack, the agent's description and step 7 of
+ * the orchestrate skill; in backlog, the verifier of the review before the
+ * merge; in spec-checks, the apply reference's sentences on when a verifier
+ * or a review runs.
+ */
+const VERIFIER_RULE = {
+  fstack: [
+    /Use after a unit of work and before you report it done/,
+    /Before you report work done, give it to `fstack:verifier`/,
+    /one re-check/,
+    /no third check/,
+    /`code-review` skill/,
+    /at the same time as the verifier/,
+  ],
+  backlog: [/the verifier of that review/],
+  'spec-checks': [
+    /The verifier sees the tests go red/,
+    /red step has no witness/,
+    /A verifier that did not write the tests/,
+    /code review runs beside the verifier/,
+    /gives no work to a verifier/,
+    /gives the verifier the work once/,
+    /Done when the verifier saw/,
+  ],
+};
 
-test('the plugin copy without the verifier rule holds no sentence that states it, and the installed plugin holds each', () => {
-  const full = Object.values(loadable(PLUGIN)).join('\n');
-  for (const sentence of VERIFIER_RULE) assert.match(full, sentence);
-  const files = pluginFiles(PLUGIN, 'verifier');
-  const without = loadable(PLUGIN, files);
-  for (const [path, text] of Object.entries(without)) for (const sentence of VERIFIER_RULE) assert.doesNotMatch(text, sentence, path);
+/** Each sentence of the pocket plugin that states the pocket rule: pocket a question, and go on. */
+const POCKET_RULE = [/When to use it/, /so you can continue/, /The decision belongs to the user and can wait/, /State what you do in the meantime and continue/, /Decide yourself what you can decide/, /Ask in the chat instead only when/];
+
+test('each plugin copy without the verifier rule holds no sentence that states it, and the installed plugin holds each', () => {
+  for (const [name, sentences] of Object.entries(VERIFIER_RULE)) {
+    const full = Object.values(loadable(source(name))).join('\n');
+    for (const sentence of sentences) assert.match(full, sentence, `${name}: ${sentence}`);
+    const without = loadable(source(name), pluginFiles(source(name), 'verifier', name));
+    for (const [path, text] of Object.entries(without)) for (const sentence of sentences) assert.doesNotMatch(text, sentence, `${name} ${path}`);
+  }
+  const fstack = loadable(PLUGIN, pluginFiles(PLUGIN, 'verifier', 'fstack'));
   // The verifier agent stays, with a description that tells what it does.
-  assert.match(without['agents/verifier.md'], /^description: Checks finished work against the brief's criteria .+ Also judges findings or claims against their sources\. Give it the work/m);
+  assert.match(fstack['agents/verifier.md'], /^description: Checks finished work against the brief's criteria .+ Also judges findings or claims against their sources\. Give it the work/m);
+  // The apply reference keeps how to brief a verifier: the criteria, the break list and the break steps.
+  const apply = loadable(source('spec-checks'), pluginFiles(source('spec-checks'), 'verifier', 'spec-checks'))['skills/practice/references/apply.md'];
+  assert.match(apply, /## What a verifier gets\n\nThe session that gives the work to a verifier, such as the `fstack:verifier` agent, commits the work first and gives the verifier:/);
+  for (const kept of [/\*\*The criteria\*\*/, /\*\*The break list\*\*/, /the verifier checks out the commit that froze its test/, /Then the verifier changes the code at the branch/]) assert.match(apply, kept);
+  // No paragraph cut leaves two blank lines behind.
+  assert.doesNotMatch(apply, /\n\n\n/);
 });
+
+test('the pocket copy without the pocket rule keeps the ask tool and how to write a question, and holds no sentence of the rule', () => {
+  const full = Object.values(loadable(source('pocket'))).join('\n');
+  for (const sentence of POCKET_RULE) assert.match(full, sentence);
+  const without = loadable(source('pocket'), pluginFiles(source('pocket'), 'pocket', 'pocket'));
+  for (const [path, text] of Object.entries(without)) for (const sentence of POCKET_RULE) assert.doesNotMatch(text, sentence, path);
+  const register = without['hooks/register.tsx'];
+  // The description starts with what the tool does, and goes on with its rules for a question.
+  assert.match(register, /const ASK_DESCRIPTION = `Puts a question for the user in the pocket and returns at once\. The user sees the count/);
+  assert.match(register, /with a note from the pocket plugin that holds the question record\.\n\nRules:\n- Write the question so the user can answer it cold/);
+  assert.match(register, /name: 'ask',\n\s+description: ASK_DESCRIPTION/);
+  // No other plugin's copy changes in the pocket arm, and no pocket text changes in the other arms.
+  for (const name of ['fstack', 'backlog', 'spec-checks']) assert.deepEqual(pluginFiles(source(name), 'pocket', name), {}, name);
+  for (const rule of ['verifier', 'effort']) assert.deepEqual(pluginFiles(source('pocket'), rule, 'pocket'), {}, rule);
+});
+
+/** The text of a file with a plugin cut made by hand: each line cut, with the blank line after a paragraph, then each sentence. */
+function cutByHand(text, fileCut) {
+  let lines = text.split('\n');
+  for (const start of fileCut.lines) {
+    const at = lines.findIndex((l) => l.startsWith(start));
+    lines.splice(at, lines[at - 1] === '' && lines[at + 1] === '' ? 2 : 1);
+  }
+  let out = lines.join('\n');
+  for (const [from, to] of fileCut.replace) out = out.replace(from, to);
+  return out;
+}
 
 test('each plugin cut changes only its own line or sentence, and every other byte of the file stays', () => {
   for (const [rule, cut] of Object.entries(CUTS)) {
-    const files = pluginFiles(PLUGIN, rule);
-    assert.deepEqual(Object.keys(files), Object.keys(cut.plugin), rule);
-    for (const [file, fileCut] of Object.entries(cut.plugin)) {
-      let expected = readFileSync(join(PLUGIN, file), 'utf8')
-        .split('\n')
-        .filter((l) => !fileCut.lines.some((start) => l.startsWith(start)))
-        .join('\n');
-      for (const [from, to] of fileCut.replace) expected = expected.replace(from, to);
-      assert.equal(files[file], expected, `${rule} ${file}`);
-      assert.notEqual(files[file], readFileSync(join(PLUGIN, file), 'utf8'), `${rule} ${file} changes`);
+    for (const name of Object.keys(cut.plugins)) assert.ok(PLUGINS[name], `${rule}: ${name} is in PLUGINS`);
+    for (const name of Object.keys(PLUGINS)) {
+      const files = pluginFiles(source(name), rule, name);
+      const cuts = cut.plugins[name] ?? {};
+      assert.deepEqual(Object.keys(files), Object.keys(cuts), `${rule} ${name}`);
+      for (const [file, fileCut] of Object.entries(cuts)) {
+        const text = readFileSync(join(source(name), file), 'utf8');
+        assert.equal(files[file], cutByHand(text, fileCut), `${rule} ${name} ${file}`);
+        assert.notEqual(files[file], text, `${rule} ${name} ${file} changes`);
+      }
     }
   }
-  assert.deepEqual(pluginFiles(PLUGIN, null), {});
-  assert.throws(() => pluginFiles(PLUGIN, 'nope'), /no control arm for rule nope/);
+  assert.deepEqual(pluginFiles(PLUGIN, null, 'fstack'), {});
+  assert.throws(() => pluginFiles(PLUGIN, 'nope', 'fstack'), /no control arm for rule nope/);
 });
 
 test('a plugin cut whose line or sentence is missing or found twice, or whose file is missing, stops the arm', () => {
@@ -184,27 +242,50 @@ test('a plugin cut whose line or sentence is missing or found twice, or whose fi
   cpSync(PLUGIN, copy, { recursive: true });
   const verifier = join(copy, 'agents', 'verifier.md');
   writeFileSync(verifier, readFileSync(verifier, 'utf8').replace('Use after a unit of work and before you report it done.', 'Use it when you like.'));
-  assert.throws(() => pluginFiles(copy, 'verifier'), /fstack agents\/verifier\.md holds " Use after a unit of work and before you report it done\." 0 times, not 1\. Update CUTS/);
+  assert.throws(() => pluginFiles(copy, 'verifier', 'fstack'), /fstack agents\/verifier\.md holds " Use after a unit of work and before you report it done\." 0 times, not 1\. Update CUTS/);
   cpSync(join(PLUGIN, 'agents', 'verifier.md'), verifier);
   const orchestrate = join(copy, 'skills', 'orchestrate', 'SKILL.md');
   const text = readFileSync(orchestrate, 'utf8');
   writeFileSync(orchestrate, `${text}\n- Fix what fails, then give the verifier one re-check, again.\n`);
-  assert.throws(() => pluginFiles(copy, 'verifier'), /fstack skills\/orchestrate\/SKILL\.md holds 2 lines that start with "- Fix what fails, then give the verifier one re-check", not 1/);
+  assert.throws(() => pluginFiles(copy, 'verifier', 'fstack'), /fstack skills\/orchestrate\/SKILL\.md holds 2 lines that start with "- Fix what fails, then give the verifier one re-check", not 1/);
   // A bullet that was reworded, so its line cut matches none.
   writeFileSync(orchestrate, text.replace('- Fix what fails, then give the verifier one re-check', '- Fix what fails, then hand the verifier one re-check'));
-  assert.throws(() => pluginFiles(copy, 'verifier'), /fstack skills\/orchestrate\/SKILL\.md holds 0 lines that start with "- Fix what fails, then give the verifier one re-check", not 1/);
+  assert.throws(() => pluginFiles(copy, 'verifier', 'fstack'), /fstack skills\/orchestrate\/SKILL\.md holds 0 lines that start with "- Fix what fails, then give the verifier one re-check", not 1/);
   rmSync(orchestrate);
-  assert.throws(() => pluginFiles(copy, 'verifier'), /the fstack plugin in .+ holds no skills\/orchestrate\/SKILL\.md\. Update CUTS/);
+  assert.throws(() => pluginFiles(copy, 'verifier', 'fstack'), /the fstack plugin in .+ holds no skills\/orchestrate\/SKILL\.md\. Update CUTS/);
 });
 
-test('makeArms gives each arm of a comparison a copy of the plugin, cut only in the arm without the rule', () => {
-  const [full, without] = makeArms('verifier', GLOBAL, { dir: PLUGIN });
-  assert.deepEqual(full.plugin, { name: 'fstack', source: PLUGIN, how: undefined, files: {}, cuts: {} });
-  assert.equal(without.plugin.source, PLUGIN);
-  assert.deepEqual(Object.keys(without.plugin.files), ['agents/verifier.md', 'skills/orchestrate/SKILL.md']);
-  assert.equal(without.plugin.cuts, CUTS.verifier.plugin);
-  assert.deepEqual(makeArms('pocket', GLOBAL, { dir: PLUGIN })[1].plugin.files, {});
-  assert.equal(makeArms(null, GLOBAL, { dir: PLUGIN })[0].plugin, undefined);
+test('a cut of the pocket, backlog or spec-checks plugin that no longer matches stops the arm with a message', () => {
+  for (const [name, rule, file, from, to, message] of [
+    ['pocket', 'pocket', 'hooks/register.tsx', 'When to use it:', 'When to call it:', /pocket hooks\/register\.tsx holds 0 lines that start with "When to use it:", not 1\. Update CUTS/],
+    ['backlog', 'verifier', 'skills/practice/SKILL.md', 'the verifier of that review gets', 'the verifier gets', /backlog skills\/practice\/SKILL\.md holds " When the task carries an OpenSpec change, the verifier of that review gets .+" 0 times, not 1\. Update CUTS/],
+    ['spec-checks', 'verifier', 'skills/practice/references/apply.md', 'Done when the verifier saw', 'Done once the verifier saw', /spec-checks skills\/practice\/references\/apply\.md holds 0 lines that start with "Done when the verifier saw each test on the break list", not 1/],
+  ]) {
+    const copy = join(scratch, `changed-${name}`);
+    rmSync(copy, { recursive: true, force: true });
+    cpSync(source(name), copy, { recursive: true, filter: (src) => !src.includes('node_modules') });
+    const path = join(copy, file);
+    writeFileSync(path, readFileSync(path, 'utf8').replace(from, to));
+    assert.throws(() => pluginFiles(copy, rule, name), message, name);
+  }
+});
+
+test('makeArms gives each arm of a comparison a copy of each plugin, cut only in the arm without the rule', () => {
+  const plugins = Object.fromEntries(Object.keys(PLUGINS).map((name) => [name, { dir: source(name), how: 'in place' }]));
+  const [full, without] = makeArms('verifier', GLOBAL, plugins);
+  assert.deepEqual(full.plugins.map((p) => p.name), ['fstack', 'pocket', 'backlog', 'spec-checks']);
+  assert.deepEqual(full.plugins[0], { name: 'fstack', source: PLUGIN, how: 'in place', files: {}, cuts: {} });
+  for (const p of full.plugins) assert.deepEqual(p.files, {}, p.name);
+  const byName = Object.fromEntries(without.plugins.map((p) => [p.name, p]));
+  assert.deepEqual(Object.keys(byName.fstack.files), ['agents/verifier.md', 'skills/orchestrate/SKILL.md']);
+  assert.equal(byName.fstack.cuts, CUTS.verifier.plugins.fstack);
+  assert.deepEqual(Object.keys(byName.backlog.files), ['skills/practice/SKILL.md']);
+  assert.deepEqual(Object.keys(byName['spec-checks'].files), ['skills/practice/references/apply.md']);
+  assert.deepEqual(byName.pocket.files, {});
+  assert.deepEqual(byName.pocket.cuts, {});
+  const pocket = Object.fromEntries(makeArms('pocket', GLOBAL, plugins)[1].plugins.map((p) => [p.name, Object.keys(p.files)]));
+  assert.deepEqual(pocket, { fstack: [], pocket: ['hooks/register.tsx'], backlog: [], 'spec-checks': [] });
+  assert.equal(makeArms(null, GLOBAL, plugins)[0].plugins, undefined);
 });
 
 /** A config root whose plugin records name the fstack plugin of `market`. */
@@ -219,24 +300,36 @@ function pluginRoot(name, { market = REPO, source = 'directory', installPath = j
 }
 
 test('installedPlugin finds the folder that a session loads: in place for a local marketplace, else the cache copy', () => {
-  const local = installedPlugin(pluginRoot('local'));
+  const local = installedPlugin(pluginRoot('local'), 'fstack');
   assert.equal(local.dir, PLUGIN);
   assert.equal(local.id, 'fstack@fstack');
   assert.match(local.how, /in place, from the local marketplace/);
   const cache = join(scratch, 'cache', 'fstack');
   rmSync(cache, { recursive: true, force: true });
   cpSync(PLUGIN, cache, { recursive: true });
-  const copied = installedPlugin(pluginRoot('github', { source: 'github', market: join(scratch, 'nowhere') }));
+  const copied = installedPlugin(pluginRoot('github', { source: 'github', market: join(scratch, 'nowhere') }), 'fstack');
   assert.equal(copied.dir, cache);
   assert.match(copied.how, /installed_plugins\.json/);
-  assert.throws(() => installedPlugin(pluginRoot('off', { enabled: false })), /needs one installed fstack plugin that .+settings\.json enables, and it enables 0: none/);
-  assert.throws(() => installedPlugin(join(scratch, 'empty')), /enables 0/);
+  assert.throws(() => installedPlugin(pluginRoot('off', { enabled: false }), 'fstack'), /needs one installed fstack plugin that .+settings\.json enables, and it enables 0: none/);
+  assert.throws(() => installedPlugin(join(scratch, 'empty'), 'fstack'), /enables 0/);
   const renamed = join(scratch, 'renamed');
   rmSync(renamed, { recursive: true, force: true });
   cpSync(PLUGIN, renamed, { recursive: true });
   writeFileSync(join(renamed, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'other' }));
-  assert.throws(() => installedPlugin(pluginRoot('renamed-root', { source: 'github', market: join(scratch, 'nowhere'), installPath: renamed })), /names the plugin other, not fstack, so a copy would not replace it/);
-  assert.throws(() => installedPlugin(pluginRoot('gone', { source: 'github', market: join(scratch, 'nowhere'), installPath: join(scratch, 'gone-cache') })), /gone-cache does not exist/);
+  assert.throws(() => installedPlugin(pluginRoot('renamed-root', { source: 'github', market: join(scratch, 'nowhere'), installPath: renamed }), 'fstack'), /names the plugin other, not fstack, so a copy would not replace it/);
+  assert.throws(() => installedPlugin(pluginRoot('gone', { source: 'github', market: join(scratch, 'nowhere'), installPath: join(scratch, 'gone-cache') }), 'fstack'), /gone-cache does not exist/);
+});
+
+test('installedPlugins finds each plugin of PLUGINS, and names one that is not installed', () => {
+  const root = pluginRoot('all');
+  const ids = Object.fromEntries(Object.keys(PLUGINS).map((name) => [`${name}@fstack`, [{ scope: 'user', installPath: join(scratch, 'cache', name), version: '0.1.0' }]]));
+  writeFileSync(join(root, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: ids }));
+  writeFileSync(join(root, 'settings.json'), JSON.stringify({ enabledPlugins: Object.fromEntries(Object.keys(ids).map((id) => [id, true])) }));
+  const found = installedPlugins(root);
+  assert.deepEqual(Object.keys(found), ['fstack', 'pocket', 'backlog', 'spec-checks']);
+  for (const [name, p] of Object.entries(found)) assert.equal(p.dir, source(name), name);
+  writeFileSync(join(root, 'settings.json'), JSON.stringify({ enabledPlugins: { ...Object.fromEntries(Object.keys(ids).map((id) => [id, true])), 'pocket@fstack': false } }));
+  assert.throws(() => installedPlugins(root), /--without needs one installed pocket plugin that .+settings\.json enables, and it enables 0: none/);
 });
 
 test('pluginAgents names the agents of a plugin folder', () => {
@@ -260,17 +353,89 @@ const AGENTS = `### Custom Agents
 const REPLACED = '2026-12-16T13:23:21.647Z [DEBUG] Plugin "fstack" from --plugin-dir overrides installed version\n';
 
 test('pluginProblem passes only when the debug log shows that the copy replaced the installed plugin and /context lists its agents', () => {
-  const agents = ['reader', 'researcher', 'verifier', 'worker'];
+  const copy = [{ name: 'fstack', agents: ['reader', 'researcher', 'verifier', 'worker'] }];
   assert.deepEqual(customAgents(AGENTS), ['fstack:reader', 'fstack:researcher', 'fstack:verifier', 'fstack:worker', 'my-agent']);
-  assert.equal(pluginProblem(AGENTS, REPLACED, agents), null);
-  assert.match(pluginProblem(AGENTS, '', agents), /the debug log does not say that the fstack copy replaced the installed fstack plugin/);
-  assert.match(pluginProblem(AGENTS, `${REPLACED}[DEBUG] --plugin-dir copy of "fstack" ignored: plugin is locked by managed settings\n`, agents), /managed settings lock the fstack plugin/);
-  assert.match(pluginProblem(AGENTS.replace('| fstack:worker | Plugin | 115 |\n', ''), REPLACED, agents), /the \/context agents of fstack are fstack:reader, fstack:researcher, fstack:verifier, not the copy's .+fstack:worker/);
-  assert.match(pluginProblem('no table', REPLACED, agents), /no Custom Agents table/);
+  assert.equal(pluginProblem(AGENTS, REPLACED, copy), null);
+  assert.match(pluginProblem(AGENTS, '', copy), /the debug log does not say that the fstack copy replaced the installed fstack plugin/);
+  assert.match(pluginProblem(AGENTS, `${REPLACED}[DEBUG] --plugin-dir copy of "fstack" ignored: plugin is locked by managed settings\n`, copy), /managed settings lock the fstack plugin/);
+  assert.match(pluginProblem(AGENTS.replace('| fstack:worker | Plugin | 115 |\n', ''), REPLACED, copy), /the \/context agents of fstack are fstack:reader, fstack:researcher, fstack:verifier, not the copy's .+fstack:worker/);
+  assert.match(pluginProblem('no table', REPLACED, copy), /no Custom Agents table/);
+});
+
+/**
+ * Parts of a /context result and its debug log as Claude Code 2.1.351 wrote
+ * them on 2026-12-17, in the check of an arm without the pocket rule that
+ * loaded the four copies.
+ */
+const PARTS = `### MCP Tools
+
+| Tool | Server | Tokens |
+|------|--------|--------|
+| mcp__context7__query-docs | context7 | 1.1k |
+| mcp__pocket__ask | pocket | 865 |
+| mcp__pocket__list | pocket | 95 |
+| mcp__pocket__update | pocket | 558 |
+
+### Custom Agents
+
+| Agent Type | Source | Tokens |
+|------------|--------|--------|
+| fstack:reader | Plugin | 110 |
+
+### Skills
+
+| Skill | Source | Tokens |
+|-------|--------|--------|
+| fstack:diagnose | Plugin (fstack) | ~90 |
+| backlog:practice | Plugin (backlog) | ~100 |
+| spec-checks:practice | Plugin (spec-checks) | ~80 |
+| spec-checks:view | Plugin (spec-checks) | ~140 |
+`;
+const LOG = ['pocket', 'spec-checks', 'fstack', 'backlog'].map((n) => `2026-12-17T09:04:20.742Z [DEBUG] Plugin "${n}" from --plugin-dir overrides installed version`).join('\n') +
+  '\n2026-12-17T09:04:20.947Z [DEBUG] hooks module pocket@inline loaded (worker, environment 1, tier user); events: session.start,tool.call\n';
+
+test('pluginProblem checks every copy: its debug line, its skills, and the module and the tools of the pocket copy', () => {
+  const copies = [
+    { name: 'fstack', agents: ['reader'], skills: ['diagnose'] },
+    { name: 'pocket', tools: PLUGINS.pocket.tools },
+    { name: 'backlog', skills: ['practice'] },
+    { name: 'spec-checks', skills: ['practice', 'view'] },
+  ];
+  assert.equal(pluginProblem(PARTS, LOG, copies), null);
+  // A copy that did not replace its installed plugin is named, whichever it is.
+  for (const name of ['pocket', 'backlog', 'spec-checks']) {
+    const log = LOG.replace(`Plugin "${name}" from --plugin-dir`, `Plugin "other" from --plugin-dir`);
+    assert.match(pluginProblem(PARTS, log, copies), new RegExp(`the debug log does not say that the ${name} copy replaced the installed ${name} plugin`), name);
+  }
+  assert.match(pluginProblem(PARTS, `${LOG}[DEBUG] --plugin-dir copy of "backlog" ignored: plugin is locked by managed settings\n`, copies), /the backlog copy did not load: managed settings lock the backlog plugin/);
+  assert.match(pluginProblem(PARTS.replace('| spec-checks:view | Plugin (spec-checks) | ~140 |\n', ''), LOG, copies), /the \/context skills of spec-checks are spec-checks:practice, not the copy's spec-checks:practice, spec-checks:view/);
+  assert.match(pluginProblem(PARTS.replace('### Skills', '### Other'), LOG, copies), /no Skills table/);
+  // The pocket module: the copy's, not the installed one's, and its tools listed.
+  assert.match(pluginProblem(PARTS, LOG.replace('pocket@inline', 'pocket@fstack'), copies), /the hooks module of the installed pocket plugin loaded/);
+  assert.match(pluginProblem(PARTS, LOG.replace('hooks module pocket@inline loaded', 'hooks module skins@x loaded'), copies), /does not say that the hooks module of the pocket copy loaded/);
+  assert.match(pluginProblem(PARTS.replace('| mcp__pocket__list | pocket | 95 |\n', ''), LOG, copies), /the \/context MCP tools lack mcp__pocket__list, so the hooks module of the pocket copy did not load/);
+  assert.match(pluginProblem(PARTS.replace('### MCP Tools', '### MCP Tools (deferred)'), LOG, copies), /no MCP Tools table/);
+});
+
+test('pluginSkills names the skills that a session lists, and pluginParts what /context must show of a copy', () => {
+  assert.deepEqual(pluginSkills(PLUGIN), ['affected-tests', 'design-loop', 'diagnose', 'grill', 'handoff', 'humanize', 'orchestrate', 'writing-for-agents']);
+  assert.deepEqual(pluginSkills(source('backlog')), ['practice']);
+  assert.deepEqual(pluginSkills(source('spec-checks')), ['practice', 'view']);
+  assert.deepEqual(pluginSkills(source('pocket')), []);
+  assert.deepEqual(pluginParts(source('pocket'), 'pocket'), { name: 'pocket', agents: [], skills: [], tools: ['mcp__pocket__ask', 'mcp__pocket__update', 'mcp__pocket__list'] });
+  assert.deepEqual(pluginParts(source('backlog'), 'backlog'), { name: 'backlog', agents: [], skills: ['practice'], tools: [] });
+});
+
+test('PLUGINS names the plugins of this marketplace that state a rule, and the tools that the pocket module registers', () => {
+  const market = JSON.parse(readFileSync(join(REPO, '.claude-plugin', 'marketplace.json'), 'utf8')).plugins.map((p) => p.name);
+  for (const name of Object.keys(PLUGINS)) assert.ok(market.includes(name), name);
+  const register = readFileSync(join(source('pocket'), 'hooks', 'register.tsx'), 'utf8');
+  const registered = [...register.matchAll(/\$\.tool\.register\(\{\s*name: '(\w+)'/g)].map((m) => `mcp__pocket__${m[1]}`);
+  assert.deepEqual(registered.sort(), [...PLUGINS.pocket.tools].sort());
 });
 
 test('installedPlugin takes only a user-scope install, which a --setting-sources user session loads', () => {
-  assert.throws(() => installedPlugin(pluginRoot('project-scope', { scope: 'project' })), /needs a user-scope install of fstack@fstack, and installed_plugins\.json holds none/);
+  assert.throws(() => installedPlugin(pluginRoot('project-scope', { scope: 'project' }), 'fstack'), /needs a user-scope install of fstack@fstack, and installed_plugins\.json holds none/);
 });
 
 test('installedPlugin resolves a bare source name under metadata.pluginRoot, and a ./ source from the marketplace root', () => {
@@ -280,11 +445,11 @@ test('installedPlugin resolves a bare source name under metadata.pluginRoot, and
   cpSync(PLUGIN, join(market, 'stack', 'fstack'), { recursive: true });
   const catalog = (source) => writeFileSync(join(market, '.claude-plugin', 'marketplace.json'), JSON.stringify({ name: 'fstack', metadata: { pluginRoot: './stack' }, plugins: [{ name: 'fstack', source }] }));
   catalog('fstack');
-  assert.equal(installedPlugin(pluginRoot('bare', { market })).dir, join(market, 'stack', 'fstack'));
+  assert.equal(installedPlugin(pluginRoot('bare', { market }), 'fstack').dir, join(market, 'stack', 'fstack'));
   // pluginRoot has no effect on a source that starts with ./
   cpSync(PLUGIN, join(market, 'fstack'), { recursive: true });
   catalog('./fstack');
-  assert.equal(installedPlugin(pluginRoot('dotted', { market })).dir, join(market, 'fstack'));
+  assert.equal(installedPlugin(pluginRoot('dotted', { market }), 'fstack').dir, join(market, 'fstack'));
 });
 
 test('tableRows matches the heading as a whole line, and starts the rows after the separator row', () => {
