@@ -1,10 +1,11 @@
 ---
 id: TASK-39
 title: The audit cannot name the version of most affected-tests templates
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@worker-39'
 created_date: '2026-12-17T08:58:38Z'
-updated_date: '2026-12-17T09:02:47Z'
+updated_date: '2026-12-17T09:59:05Z'
 labels:
   - practice
 dependencies:
