@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@worker-37'
 created_date: '2026-12-16T10:14:30Z'
-updated_date: '2026-12-17T08:02:35Z'
+updated_date: '2026-12-17T08:05:43Z'
 labels:
   - practice
 dependencies:
@@ -20,9 +20,9 @@ The AGENTS.md template of new-project (line 14) and the affected-tests skill (SK
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 By default, heavy-lock takes one lock for the whole machine, at a path that does not depend on the project, so the heavy jobs of two projects wait for each other.
-- [ ] #2 HEAVY_LOCK_FILE still sets another path.
-- [ ] #3 A test runs a job from each of two project folders and shows that the second waits for the first.
+- [x] #1 By default, heavy-lock takes one lock for the whole machine, at a path that does not depend on the project, so the heavy jobs of two projects wait for each other.
+- [x] #2 HEAVY_LOCK_FILE still sets another path.
+- [x] #3 A test runs a job from each of two project folders and shows that the second waits for the first.
 - [ ] #4 The AGENTS.md template of new-project and the affected-tests skill match what the code does.
 <!-- AC:END -->
 
@@ -30,4 +30,10 @@ The AGENTS.md template of new-project (line 14) and the affected-tests skill (SK
 
 <!-- SECTION:NOTES:BEGIN -->
 Owner decision 2026-12-17 (pocket Q51): whole machine, so the code changes to match the text.
+
+AC1: heavy-lock.mjs:87-92 sets the default lock to ${homedir()}/.cache/fstack-heavy-lock/heavy.lock, a path that names the practice and not the project; header heavy-lock.mjs:19-33 says why, and openLock (heavy-lock.mjs:262) makes the folder 700 and file 600 and refuses a folder or file that another user owns or can write, or a link. Tests: heavy-lock.test.mjs:578 (two projects share it), :614 (modes), :673 (four refusals), :489 (unsafeReason, another owner). Template suite in a scratch repo: 235 pass, 0 fail.
+
+AC2: LOCK_FILE = process.env.HEAVY_LOCK_FILE ?? MACHINE_LOCK_FILE (heavy-lock.mjs:92); openLock opens that path as before. heavy-lock.test.mjs:629 runs with HEAVY_LOCK_FILE and a temp HOME: the lock at that path is held while the job runs, and no ~/.cache/fstack-heavy-lock is made. The older suites that set HEAVY_LOCK_FILE (the heavy-lock command, a job that cannot start, a job that a signal ends) still pass.
+
+AC3: heavy-lock.test.mjs:578 'makes a job of a second project wait for the job of the first' copies heavy-lock.mjs into two git repos, project-a and project-b, with HOME at a temp folder, and shows that the second job waits ('another heavy job holds <temp HOME>/.cache/fstack-heavy-lock/heavy.lock') and runs only after the first ended. On the code of main it fails: 'the second job did not wait for the first: it ended with 1. Its stderr: (none)'. On the new code it passes.
 <!-- SECTION:NOTES:END -->
