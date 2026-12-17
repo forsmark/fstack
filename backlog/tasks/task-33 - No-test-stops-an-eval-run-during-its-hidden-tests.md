@@ -1,10 +1,11 @@
 ---
 id: TASK-33
 title: No test stops an eval run during its hidden tests
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@worker-33'
 created_date: '2026-12-16T10:51:24Z'
-updated_date: '2026-12-17T07:50:27Z'
+updated_date: '2026-12-17T08:27:44Z'
 labels:
   - global-claude-md
 dependencies: []
