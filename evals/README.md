@@ -287,7 +287,7 @@ the plugins as they are. The arm without a rule cuts its text:
 
 | `--without` | What the plugin copies cut |
 | --- | --- |
-| `pocket` | In the pocket plugin's `hooks/register.tsx`, the "When to use it" part of the `ask` tool's description: its heading and its three bullets, which say to pocket a decision that can wait and go on, to decide the rest, and to ask in the chat only when work cannot go on. In the same description, "so you can continue". |
+| `pocket` | In the pocket plugin's `hooks/register.tsx`, the "When to use it" part of the `ask` tool's description: its heading and its three bullets, which say to pocket a decision that can wait and go on, to decide the rest, and to ask in the chat only when work cannot go on. In the same description, "so you can continue". In the three texts on the `meanwhile` field, the Rules bullet, the field's description and the message for a missing field, "your default", so each says only that the field holds what you do until the answer comes. |
 | `verifier` | In fstack's `agents/verifier.md`, the sentence "Use after a unit of work and before you report it done." In fstack's `skills/orchestrate/SKILL.md`, the three bullets of step 7 that state the verifier, re-check and review rule, and "Step 7 sets the limit: one re-check, and no third check." in step 6. In backlog's `skills/practice/SKILL.md`, "When the task carries an OpenSpec change, the verifier of that review gets the criteria and the break list ...". In spec-checks' `skills/practice/references/apply.md`, the section's heading "The verifier sees the tests go red", which becomes "What a verifier gets", its first two sentences, "When a code review runs beside the verifier ...", "An agent that another session started gives no work to a verifier ...", "A session that archives and merges the change itself ..." and the Done line. |
 | `effort` | Nothing yet. The orchestrate skill and the agent descriptions state effort levels too. |
 
@@ -302,8 +302,9 @@ reference or hooks module of a cut copy holds a sentence of the rule, and
 that the installed plugin holds each. `CUTS` in `lib/arms.mjs` gives the
 plugin cuts by plugin and by file: the first words of each line that goes,
 such as a bullet, and each sentence with the text that replaces it. Every
-other byte of the file stays, except that a line that is a paragraph of its
-own takes the blank line after it along. When a line or a sentence is
+other byte of the file stays, except that lines that make a paragraph of
+their own take the blank line after it along. Each line cut is judged on
+the source file, so the order of the cuts changes nothing. When a line or a sentence is
 missing or found twice, or a file is missing, the run stops before any
 session, with a message that names the plugin, the file and the cut, as for
 CLAUDE.md. The dry run prints each copy's cuts.
@@ -334,7 +335,10 @@ plugin needs its `node_modules` in a session: spec-checks holds only
 TypeScript there, for its own tests. The harness copies the start copies to
 `<sandbox>/plugin/<name>` for each run, and writes the cut files over them,
 so every run of both arms loads the plugins as they were at the start. The
-start copies go when the harness exits, also after SIGINT or SIGTERM.
+start copies go when the harness exits, also after SIGINT or SIGTERM. A
+start copy that fails, such as on a link to nothing, removes its folder,
+and the run stops before any session with `could not copy the installed
+plugins`.
 
 The session loads each copy with its own `--plugin-dir`. A `--plugin-dir`
 plugin whose manifest name matches an installed plugin replaces it, with no
@@ -371,13 +375,18 @@ Before each session of an arm, the harness runs the same command with
 must list the arm's file and not the installed one. For each plugin copy,
 the debug log must say that the copy replaced the installed plugin, and
 must not say that managed settings ignored the copy. Then `/context` must
-list what each copy loads: the Custom Agents table the copy's agents, such
-as `fstack:verifier`, the Skills table its skills, such as
-`backlog:practice` and `spec-checks:view`, and the MCP Tools table the tools
+show what each copy loads. The Custom Agents table must list the copy's
+agents, such as `fstack:verifier`. The Skills table must list no skill under
+the copy's name that the copy lacks, such as `backlog:practice` or
+`spec-checks:view`, which would have come from the installed plugin. It need
+not list each of the copy's skills, because Claude Code leaves skills out of
+the listing when they pass its character budget, so the debug line, not the
+listing, is what shows that the copy loaded. For a copy whose
+`hooks/hooks.json` names a module, as the pocket plugin's does, the debug
+log must say `hooks module <name>@inline loaded`, and no `hooks module
+<name>@` line of another origin. The MCP Tools table must list the tools
 that the pocket module registers, `mcp__pocket__ask`, `mcp__pocket__update`
-and `mcp__pocket__list`. For the pocket copy, the debug log must also say
-`hooks module pocket@inline loaded`, and no `hooks module pocket@` line of
-another origin. Otherwise the run is invalid and no session starts.
+and `mcp__pocket__list`. Otherwise the run is invalid and no session starts.
 `/context` names no plugin folder, and the full arm's copies have the
 installed plugins' agents, skills and tools, so the debug log is what tells
 a copy from the installed plugin. The plugin and hooks module lines of the

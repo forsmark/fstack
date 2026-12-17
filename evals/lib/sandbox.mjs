@@ -102,15 +102,22 @@ function copyPlugin(source, target) {
  * copies, and the arms' cuts are made from them, so a change to an installed
  * plugin during the run, such as a merge into the checkout that sessions
  * load it from, reaches no session of the run. Returns the folder and the
- * copy of each plugin in it, by name.
+ * copy of each plugin in it, by name. A copy that fails removes the folder
+ * and throws.
  */
 export function startCopy(root, sources) {
   mkdirSync(root, { recursive: true });
   const dir = realpathSync(mkdtempSync(join(root, `${PREFIX}plugin-`)));
   const plugins = {};
-  for (const [name, source] of Object.entries(sources)) {
-    plugins[name] = join(dir, name);
-    copyPlugin(source, plugins[name]);
+  try {
+    for (const [name, source] of Object.entries(sources)) {
+      plugins[name] = join(dir, name);
+      copyPlugin(source, plugins[name]);
+    }
+  } catch (error) {
+    // A copy that fails, such as on a dangling link, leaves no folder behind.
+    rmSync(dir, { recursive: true, force: true });
+    throw error;
   }
   return { dir, plugins };
 }

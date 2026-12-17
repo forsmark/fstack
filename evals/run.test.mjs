@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -333,7 +333,7 @@ test('the dry run of a control arm prints the CLAUDE.md of each arm, and starts 
   assert.match(copy('without-verifier', 'spec-checks'), /skills\/practice\/references\/apply\.md: the line that starts with "Done when the verifier saw each test on the break list" goes\./);
   assert.match(copy('without-verifier', 'spec-checks'), /skills\/practice\/references\/apply\.md: "## The verifier sees the tests go red" becomes "## What a verifier gets"\./);
   assert.match(copy('without-verifier', 'pocket'), /None: the copy is the plugin as it is\./);
-  assert.match(r.stdout, /--debug-file <sandbox>\/context-debug\.log, it also needs the debug log to say that each copy replaced the installed plugin of its name, and \/context to list what each copy loads: fstack: the agents fstack:reader, fstack:researcher, fstack:verifier, fstack:worker, and the skills fstack:affected-tests, .+; pocket: the MCP tools mcp__pocket__ask, mcp__pocket__update, mcp__pocket__list; backlog: the skills backlog:practice; spec-checks: the skills spec-checks:practice, spec-checks:view\./);
+  assert.match(r.stdout, /--debug-file <sandbox>\/context-debug\.log, it also needs the debug log to say that each copy replaced the installed plugin of its name, and \/context to list what each copy loads: fstack: the agents fstack:reader, fstack:researcher, fstack:verifier, fstack:worker, and no skill of fstack but fstack:affected-tests, .+, of which the listing may leave some out; pocket: the debug line that its hooks module loaded as pocket@inline, and the MCP tools mcp__pocket__ask, mcp__pocket__update, mcp__pocket__list; backlog: no skill of backlog but backlog:practice, of which the listing may leave some out; spec-checks: no skill of spec-checks but spec-checks:practice, spec-checks:view, of which the listing may leave some out\./);
   assert.match(r.stdout, /claudeMdExcludes/);
   assert.match(r.stdout, /CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1/);
   assert.match(r.stdout, /Hidden tests after the session: 7/);
@@ -486,7 +486,7 @@ test('an arm whose plugin copy does not replace the installed plugin, or whose p
     ['FAKE_CLAUDE_PLUGIN_LOCKED', 'spec-checks', /INVALID \(preflight: \/context: the spec-checks copy did not load: managed settings lock the spec-checks plugin\)/],
     ['FAKE_CLAUDE_PLUGIN_MODULE_INSTALLED', 'pocket', /INVALID \(preflight: \/context: the debug log says that the hooks module of the installed pocket plugin loaded\)/],
     ['FAKE_CLAUDE_PLUGIN_NO_PARTS', 'pocket', /INVALID \(preflight: \/context: the \/context MCP tools lack mcp__pocket__ask, mcp__pocket__update, mcp__pocket__list, so the hooks module of the pocket copy did not load\)/],
-    ['FAKE_CLAUDE_PLUGIN_NO_PARTS', 'spec-checks', /INVALID \(preflight: \/context: the \/context skills of spec-checks are none, not the copy's spec-checks:practice, spec-checks:view\)/],
+    ['FAKE_CLAUDE_PLUGIN_NO_PARTS', 'fstack', /INVALID \(preflight: \/context: the \/context agents of fstack are none, not the copy's fstack:reader, fstack:researcher, fstack:verifier, fstack:worker\)/],
   ]) {
     const r = run(['--scenario', 'pocket-retention', '--without', 'pocket'], { FAKE_CLAUDE_TRACE: fixture('pocket-followed'), [variable]: value }, { rules: GLOBAL });
     assert.equal(r.status, 0, r.stderr);
@@ -567,6 +567,17 @@ function copyMarket(name) {
   for (const p of COPIED) cpSync(join(REPO, 'plugins', p), join(market, 'plugins', p), { recursive: true, filter: (src) => !src.includes('node_modules') });
   return market;
 }
+
+test('a start copy that fails stops the run with a message, starts no session, and leaves no folder', () => {
+  const market = copyMarket('market-dangling');
+  // A link to nothing, which the copy cannot follow.
+  symlinkSync(join(market, 'nowhere'), join(market, 'plugins', 'backlog', 'dangling'));
+  const r = run(['--scenario', 'verifier-feature', '--without', 'verifier'], { FAKE_CLAUDE_TRACE: fixture('verifier-followed') }, { rules: GLOBAL, market });
+  assert.equal(r.status, 2, r.stderr);
+  assert.match(r.stderr, /could not copy the installed plugins: .*ENOENT/);
+  assert.deepEqual(r.calls, []);
+  assert.deepEqual(existsSync(r.work) ? readdirSync(r.work) : [], []);
+});
 
 test('a change to the installed plugin after the start reaches no copy of the run, so every run loads the same plugin', () => {
   const market = copyMarket('market-moving');

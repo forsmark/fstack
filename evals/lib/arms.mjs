@@ -38,8 +38,8 @@ import { join, resolve } from 'node:path';
  * The installed plugins that state a graded rule. Each arm of a comparison
  * loads its own copy of each, cut by the rule's `plugins`. `tools` names the
  * tools that a hooks module of the plugin registers with $.tool.register,
- * such as the pocket plugin's: /context must list each, which shows that the
- * copy's module loaded.
+ * such as the pocket plugin's, which the MCP Tools table of /context must
+ * list. Whether a copy has a module comes from its hooks/hooks.json.
  */
 export const PLUGINS = {
   fstack: { tools: [] },
@@ -62,8 +62,9 @@ export const PLUGINS = {
  * is copied as it is.
  *
  * The pocket arm cuts the "When to use it" part of the pocket plugin's ask
- * tool, which each session sees, and "so you can continue": they state the
- * pocket rule of CLAUDE.md, to pocket a question and go on. It keeps what
+ * tool, which each session sees, "so you can continue", and "your default"
+ * from the three texts on the meanwhile field: they state the pocket rule of
+ * CLAUDE.md, to pocket a question and go on with your default. It keeps what
  * tells how to write a question: the tool and its other rules and fields.
  *
  * The verifier arm cuts each sentence that states the verifier or the review
@@ -86,7 +87,12 @@ export const CUTS = {
       pocket: {
         'hooks/register.tsx': {
           lines: ['When to use it:', '- The decision belongs to the user and can wait', '- Decide yourself what you can decide.', '- Ask in the chat instead only when'],
-          replace: [[' and returns at once, so you can continue.', ' and returns at once.']],
+          replace: [
+            [' and returns at once, so you can continue.', ' and returns at once.'],
+            ['until the answer comes: your default, or "I wait".', 'until the answer comes.'],
+            ['until the answer comes: your default, or "I wait"\' },', 'until the answer comes\' },'],
+            ['is required: your default, or "I wait"\' }', 'is required: what you do until the answer comes\' }'],
+          ],
         },
       },
     },
@@ -179,8 +185,9 @@ const cutsOf = (rule, name) => (rule === null ? {} : (CUTS[rule]?.plugins?.[name
  * file of the rule's cuts of that plugin, its path relative to the plugin
  * folder and its text with the cuts made. None for the full arm, whose copy
  * is the plugin as it is. A cut changes only its own line or sentence, and
- * each other byte of the file stays, except that a line that is a paragraph
- * of its own takes the blank line after it along. Throws when a file is
+ * each other byte of the file stays, except that lines that make a paragraph
+ * of their own take the blank line after it along. Each cut is judged on the
+ * source, so the order of the cuts does not matter. Throws when a file is
  * missing, or when a line or a sentence is not found exactly once, because
  * the plugin changed and the cut must change with it.
  */
@@ -191,15 +198,24 @@ export function pluginFiles(source, rule, name) {
   for (const [file, fileCut] of Object.entries(cutsOf(rule, name))) {
     const path = join(source, file);
     if (!existsSync(path)) throw new Error(`the ${name} plugin in ${source} holds no ${file}. Update CUTS in evals/lib/arms.mjs.`);
-    let lines = readFileSync(path, 'utf8').split('\n');
+    const original = readFileSync(path, 'utf8').split('\n');
+    // Each cut is judged on the source, not on what earlier cuts left, so their order does not matter.
+    const cut = new Set();
     for (const start of fileCut.lines) {
-      const found = lines.filter((l) => l.startsWith(start)).length;
+      const found = original.filter((l) => l.startsWith(start)).length;
       if (found !== 1) throw new Error(`${name} ${file} holds ${found} lines that start with "${start}", not 1. Update CUTS in evals/lib/arms.mjs.`);
-      // A line that stands alone between blank lines, a paragraph, goes with the blank line after it.
-      const at = lines.findIndex((l) => l.startsWith(start));
-      const alone = at > 0 && lines[at - 1].trim() === '' && lines[at + 1]?.trim() === '';
-      lines.splice(at, alone ? 2 : 1);
+      cut.add(original.findIndex((l) => l.startsWith(start)));
     }
+    // A run of cut lines that is a paragraph of its own, between blank lines, goes with the blank line after it.
+    const blank = (i) => original[i] !== undefined && original[i].trim() === '';
+    const gone = new Set(cut);
+    for (const at of cut) {
+      if (cut.has(at - 1)) continue;
+      let end = at;
+      while (cut.has(end + 1)) end += 1;
+      if (at > 0 && blank(at - 1) && blank(end + 1)) gone.add(end + 1);
+    }
+    const lines = original.filter((_, i) => !gone.has(i));
     let out = lines.join('\n');
     for (const [from, to] of fileCut.replace) {
       const found = out.split(from).length - 1;
@@ -325,8 +341,18 @@ export function pluginSkills(dir) {
   return names.sort();
 }
 
-/** What /context must show of the copy of the plugin `name` in `dir`: its agents, its skills and its module's tools. */
-export const pluginParts = (dir, name) => ({ name, agents: pluginAgents(dir), skills: pluginSkills(dir), tools: PLUGINS[name]?.tools ?? [] });
+/** Whether a plugin folder has a hooks module: a `modules` list in its hooks/hooks.json. */
+export function pluginModule(dir) {
+  const modules = readJson(join(dir, 'hooks', 'hooks.json'))?.modules;
+  return Array.isArray(modules) && modules.length > 0;
+}
+
+/**
+ * What the /context check must see of the copy of the plugin `name` in
+ * `dir`: its agents, its skills, whether it has a hooks module, and the
+ * tools that the module registers.
+ */
+export const pluginParts = (dir, name) => ({ name, agents: pluginAgents(dir), skills: pluginSkills(dir), module: pluginModule(dir), tools: PLUGINS[name]?.tools ?? [] });
 
 /** The installed CLAUDE.md in the config root, and the file it links to. claudeMdExcludes gets both. */
 export function installedPaths(root) {
@@ -417,36 +443,45 @@ export function customAgents(markdown) {
  * the replacement: /context names no plugin folder, and the full arm's copy
  * has the installed plugin's agents, skills and tools. Claude Code writes the
  * two lines below, as code.claude.com/docs/en/plugins/loading#name-conflicts
- * quotes them. Then the Custom Agents and Skills tables must list the copy's
- * agents and skills under its name. For a copy with a hooks module that
- * registers tools, the debug log must say that the module loaded as
- * <name>@inline and not from the installed plugin, as Claude Code 2.1.351
- * writes it ("hooks module pocket@inline loaded"), and the MCP Tools table
- * must list each tool.
+ * quotes them. Then:
+ * - the Custom Agents table must list the copy's agents under its name,
+ * - each skill that the Skills table lists under its name must be the copy's.
+ *   The table may list fewer, because Claude Code leaves skills out of the
+ *   listing past its character budget, so a copy that loaded may show only
+ *   some. A listed skill that the copy lacks came from the installed plugin,
+ * - for a copy whose hooks/hooks.json names a module, the debug log must say
+ *   that the module loaded as <name>@inline and not from the installed
+ *   plugin, as Claude Code 2.1.351 writes it ("hooks module pocket@inline
+ *   loaded"),
+ * - the MCP Tools table must list each tool that PLUGINS names for it.
  */
 export function pluginProblem(result, debugLog, copies) {
   const log = String(debugLog ?? '');
-  for (const { name, agents = [], skills = [], tools = [] } of copies) {
+  for (const { name, agents = [], skills = [], module = false, tools = [] } of copies) {
     if (log.includes(`--plugin-dir copy of "${name}" ignored`)) return `the ${name} copy did not load: managed settings lock the ${name} plugin`;
     if (!log.includes(`Plugin "${name}" from --plugin-dir overrides installed version`)) {
       return `the debug log does not say that the ${name} copy replaced the installed ${name} plugin, so the copy did not load or the installed plugin loaded too`;
     }
-    for (const [kind, heading, want] of [
-      ['agents', 'Custom Agents', agents],
-      ['skills', 'Skills', skills],
-    ]) {
-      if (!want.length) continue;
-      const rows = tableRows(result, heading);
-      if (!rows) return `the /context result has no ${heading} table`;
-      const ours = rows.map((cells) => cells[0]).filter((n) => n.startsWith(`${name}:`)).sort();
-      const expected = want.map((n) => `${name}:${n}`).sort();
-      if (ours.join(',') !== expected.join(',')) return `the /context ${kind} of ${name} are ${ours.join(', ') || 'none'}, not the copy's ${expected.join(', ')}`;
+    const listed = (heading) => tableRows(result, heading)?.map((cells) => cells[0]).filter((n) => n.startsWith(`${name}:`)).sort() ?? null;
+    if (agents.length) {
+      const ours = listed('Custom Agents');
+      if (!ours) return 'the /context result has no Custom Agents table';
+      const expected = agents.map((n) => `${name}:${n}`).sort();
+      if (ours.join(',') !== expected.join(',')) return `the /context agents of ${name} are ${ours.join(', ') || 'none'}, not the copy's ${expected.join(', ')}`;
     }
-    if (tools.length) {
+    if (skills.length) {
+      const ours = listed('Skills');
+      if (!ours) return 'the /context result has no Skills table';
+      const foreign = ours.filter((n) => !skills.includes(n.slice(name.length + 1)));
+      if (foreign.length) return `the /context skills of ${name} hold ${foreign.join(', ')}, which the copy lacks, so the installed ${name} plugin loaded`;
+    }
+    if (module) {
       // A hooks module says where it loaded from: pocket@inline for the copy.
       const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       if (new RegExp(`hooks module ${escaped}@(?!inline\\b)\\S+ loaded`).test(log)) return `the debug log says that the hooks module of the installed ${name} plugin loaded`;
       if (!log.includes(`hooks module ${name}@inline loaded`)) return `the debug log does not say that the hooks module of the ${name} copy loaded`;
+    }
+    if (tools.length) {
       const rows = tableRows(result, 'MCP Tools');
       if (!rows) return 'the /context result has no MCP Tools table';
       const loaded = rows.map((cells) => cells[0]);

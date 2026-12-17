@@ -97,10 +97,11 @@ function pluginCutLines(plugin) {
 }
 
 /** What the /context check needs to see of one plugin copy, in words. */
-function copyNeeds({ name, agents, skills, tools }) {
+function copyNeeds({ name, agents, skills, module, tools }) {
   const parts = [];
   if (agents.length) parts.push(`the agents ${agents.map((a) => `${name}:${a}`).join(', ')}`);
-  if (skills.length) parts.push(`the skills ${skills.map((s) => `${name}:${s}`).join(', ')}`);
+  if (skills.length) parts.push(`no skill of ${name} but ${skills.map((s) => `${name}:${s}`).join(', ')}, of which the listing may leave some out`);
+  if (module) parts.push(`the debug line that its hooks module loaded as ${name}@inline`);
   if (tools.length) parts.push(`the MCP tools ${tools.join(', ')}`);
   return parts.join(', and ') || 'the debug line alone';
 }
@@ -557,7 +558,15 @@ async function main() {
   if (plugins) {
     // One copy of each installed plugin at the start: the arms cut it, and
     // every sandbox copies it, so each run loads the same plugins.
-    const copy = startCopy(resolve(values.work ?? tmpdir()), Object.fromEntries(Object.entries(plugins).map(([name, p]) => [name, p.dir])));
+    let copy;
+    try {
+      // startCopy removes its folder when a copy fails.
+      copy = startCopy(resolve(values.work ?? tmpdir()), Object.fromEntries(Object.entries(plugins).map(([name, p]) => [name, p.dir])));
+    } catch (error) {
+      console.error(`could not copy the installed plugins: ${error.message}`);
+      process.exitCode = 2;
+      return;
+    }
     // On any exit, also after a signal or an error. rmSync is synchronous, as an exit handler must be.
     process.on('exit', () => removeSandbox(copy));
     try {

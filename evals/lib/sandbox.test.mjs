@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -317,6 +317,16 @@ test('startCopy copies each plugin once into one start folder, by name', () => {
   assert.equal(readFileSync(join(copy.plugins.pocket, 'hooks', 'register.tsx'), 'utf8'), readFileSync(join(PLUGINS_DIR, 'pocket', 'hooks', 'register.tsx'), 'utf8'));
   removeSandbox(copy);
   assert.equal(existsSync(copy.dir), false);
+});
+
+test('a start copy that fails removes its folder before it throws', () => {
+  const root = join(scratch, 'start-fail');
+  const broken = join(scratch, 'plugin-dangling');
+  rmSync(broken, { recursive: true, force: true });
+  cpSync(join(PLUGINS_DIR, 'backlog'), broken, { recursive: true });
+  symlinkSync(join(scratch, 'nowhere'), join(broken, 'dangling'));
+  assert.throws(() => startCopy(root, { fstack: PLUGIN, backlog: broken }), /ENOENT/);
+  assert.deepEqual(readdirSync(root), []);
 });
 
 test('the data folder of a session-only plugin is named for the plugin, not for the run', () => {

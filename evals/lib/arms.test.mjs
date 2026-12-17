@@ -171,7 +171,7 @@ const VERIFIER_RULE = {
 };
 
 /** Each sentence of the pocket plugin that states the pocket rule: pocket a question, and go on. */
-const POCKET_RULE = [/When to use it/, /so you can continue/, /The decision belongs to the user and can wait/, /State what you do in the meantime and continue/, /Decide yourself what you can decide/, /Ask in the chat instead only when/];
+const POCKET_RULE = [/When to use it/, /so you can continue/, /your default/, /The decision belongs to the user and can wait/, /State what you do in the meantime and continue/, /Decide yourself what you can decide/, /Ask in the chat instead only when/];
 
 test('each plugin copy without the verifier rule holds no sentence that states it, and the installed plugin holds each', () => {
   for (const [name, sentences] of Object.entries(VERIFIER_RULE)) {
@@ -206,19 +206,7 @@ test('the pocket copy without the pocket rule keeps the ask tool and how to writ
   for (const rule of ['verifier', 'effort']) assert.deepEqual(pluginFiles(source('pocket'), rule, 'pocket'), {}, rule);
 });
 
-/** The text of a file with a plugin cut made by hand: each line cut, with the blank line after a paragraph, then each sentence. */
-function cutByHand(text, fileCut) {
-  let lines = text.split('\n');
-  for (const start of fileCut.lines) {
-    const at = lines.findIndex((l) => l.startsWith(start));
-    lines.splice(at, lines[at - 1] === '' && lines[at + 1] === '' ? 2 : 1);
-  }
-  let out = lines.join('\n');
-  for (const [from, to] of fileCut.replace) out = out.replace(from, to);
-  return out;
-}
-
-test('each plugin cut changes only its own line or sentence, and every other byte of the file stays', () => {
+test('each plugin cut changes its file, removes each line it names, and leaves no two blank lines where the source had none', () => {
   for (const [rule, cut] of Object.entries(CUTS)) {
     for (const name of Object.keys(cut.plugins)) assert.ok(PLUGINS[name], `${rule}: ${name} is in PLUGINS`);
     for (const name of Object.keys(PLUGINS)) {
@@ -227,13 +215,78 @@ test('each plugin cut changes only its own line or sentence, and every other byt
       assert.deepEqual(Object.keys(files), Object.keys(cuts), `${rule} ${name}`);
       for (const [file, fileCut] of Object.entries(cuts)) {
         const text = readFileSync(join(source(name), file), 'utf8');
-        assert.equal(files[file], cutByHand(text, fileCut), `${rule} ${name} ${file}`);
         assert.notEqual(files[file], text, `${rule} ${name} ${file} changes`);
+        for (const start of fileCut.lines) assert.ok(!files[file].split('\n').some((l) => l.startsWith(start)), `${rule} ${name} ${file}: ${start}`);
+        if (!text.includes('\n\n\n')) assert.ok(!files[file].includes('\n\n\n'), `${rule} ${name} ${file} holds two blank lines in a row`);
       }
     }
   }
   assert.deepEqual(pluginFiles(PLUGIN, null, 'fstack'), {});
   assert.throws(() => pluginFiles(PLUGIN, 'nope', 'fstack'), /no control arm for rule nope/);
+});
+
+test('the cut apply reference and pocket module are the texts written out here', () => {
+  const apply = pluginFiles(source('spec-checks'), 'verifier', 'spec-checks')['skills/practice/references/apply.md'];
+  const section = apply.slice(apply.indexOf('## What a verifier gets'));
+  assert.equal(
+    section,
+    `## What a verifier gets
+
+The session that gives the work to a verifier, such as the \`fstack:verifier\` agent, commits the work first and gives the verifier:
+
+- **The criteria**: each scenario of the change's delta specs, with its steps as the spec writes them, and each acceptance criterion of the task that carries the change. After the archive, the delta specs are in the change's folder under \`openspec/changes/archive/\`.
+- **The break list**: each scenario that the change adds or changes and that has a test entry in the coverage map, with that test and the commit that froze it. A scenario counts as added or changed when the main spec at the base has no scenario of that name under that requirement, or gives it other steps. A scenario that a MODIFIED requirement only repeats stays off the list. \`git log --format='%h %s%n%(trailers:key=Red-step,valueonly)' <base>..<branch>\` lists each red step with the test files it froze.
+
+For each scenario on the break list, the verifier checks out the commit that froze its test in a throwaway worktree, runs the test alone, and sees it go red on its assertion. A test with no such commit, or one that does not go red there, fails its criterion: nothing shows that it went red before its code.
+
+Then the verifier changes the code at the branch in a throwaway worktree, so that the scenario no longer holds for the input its test uses. The test must go red on its assertion. A test that stays green does not check its scenario, and its criterion fails. Fix the test, so that it goes red on the break and passes on the code. That fix changes a frozen test, so it needs the owner's approval.
+`,
+  );
+  const register = pluginFiles(source('pocket'), 'pocket', 'pocket')['hooks/register.tsx'];
+  const ask = register.slice(register.indexOf('const ASK_DESCRIPTION'), register.indexOf('const UPDATE_DESCRIPTION'));
+  assert.equal(
+    ask,
+    `const ASK_DESCRIPTION = \`Puts a question for the user in the pocket and returns at once. The user sees the count of open questions above the prompt and answers when ready. The answer arrives later as a user message that starts with "Pocket answer <id>", with a note from the pocket plugin that holds the question record.
+
+Rules:
+- Write the question so the user can answer it cold: one sentence in "question", and in "context" a few self-contained lines on what led to it.
+- Give 2 to 4 options where you can. Say what each leads to, and mark the one you recommend.
+- "meanwhile" says what you do until the answer comes.
+- urgency "blocks" means work stops until the answer. Use it rarely. The user gets a notification.
+- Do not repeat a pocketed question in later messages. The pocket shows it.
+- While the pocket holds open questions, end each status message to the user with one line: "Pocket: <n> open". The phone and the web show no other sign that questions wait.
+- When events make a question moot, or the user answers it in the chat, withdraw it with mcp__pocket__update.
+- Main session only. A subagent returns its question to its caller.\`
+
+`,
+  );
+  assert.match(register, /meanwhile: \{ type: 'string', description: 'What you do until the answer comes' \},/);
+  assert.match(register, /\{ deny: 'pocket: "meanwhile" is required: what you do until the answer comes' \}/);
+});
+
+test('a line cut is judged on the source, so the order of the cuts changes neither the text nor whether the arm stops', () => {
+  const copy = join(scratch, 'plugin-order');
+  rmSync(copy, { recursive: true, force: true });
+  cpSync(source('pocket'), copy, { recursive: true });
+  const file = join(copy, 'hooks', 'register.tsx');
+  // A paragraph of two cut lines between other paragraphs, and a second line that starts with "When".
+  writeFileSync(file, 'one\n\nWhen to use it:\nWhen events change\n\ntwo\n');
+  const fileCut = CUTS.pocket.plugins.pocket['hooks/register.tsx'];
+  const saved = { ...fileCut };
+  try {
+    fileCut.replace = [];
+    for (const lines of [['When to use it:', 'When events change'], ['When events change', 'When to use it:']]) {
+      fileCut.lines = lines;
+      assert.equal(pluginFiles(copy, 'pocket', 'pocket')['hooks/register.tsx'], 'one\n\ntwo\n', lines.join(' then '));
+    }
+    // "When" starts two lines of the source, whichever cut runs first.
+    for (const lines of [['When to use it:', 'When'], ['When', 'When to use it:']]) {
+      fileCut.lines = lines;
+      assert.throws(() => pluginFiles(copy, 'pocket', 'pocket'), /pocket hooks\/register\.tsx holds 2 lines that start with "When", not 1/, lines.join(' then '));
+    }
+  } finally {
+    Object.assign(fileCut, saved);
+  }
 });
 
 test('a plugin cut whose line or sentence is missing or found twice, or whose file is missing, stops the arm', () => {
@@ -397,7 +450,7 @@ const LOG = ['pocket', 'spec-checks', 'fstack', 'backlog'].map((n) => `2026-12-1
 test('pluginProblem checks every copy: its debug line, its skills, and the module and the tools of the pocket copy', () => {
   const copies = [
     { name: 'fstack', agents: ['reader'], skills: ['diagnose'] },
-    { name: 'pocket', tools: PLUGINS.pocket.tools },
+    { name: 'pocket', module: true, tools: PLUGINS.pocket.tools },
     { name: 'backlog', skills: ['practice'] },
     { name: 'spec-checks', skills: ['practice', 'view'] },
   ];
@@ -408,7 +461,7 @@ test('pluginProblem checks every copy: its debug line, its skills, and the modul
     assert.match(pluginProblem(PARTS, log, copies), new RegExp(`the debug log does not say that the ${name} copy replaced the installed ${name} plugin`), name);
   }
   assert.match(pluginProblem(PARTS, `${LOG}[DEBUG] --plugin-dir copy of "backlog" ignored: plugin is locked by managed settings\n`, copies), /the backlog copy did not load: managed settings lock the backlog plugin/);
-  assert.match(pluginProblem(PARTS.replace('| spec-checks:view | Plugin (spec-checks) | ~140 |\n', ''), LOG, copies), /the \/context skills of spec-checks are spec-checks:practice, not the copy's spec-checks:practice, spec-checks:view/);
+  assert.match(pluginProblem(PARTS.replace('| spec-checks:view |', '| spec-checks:other |'), LOG, copies), /the \/context skills of spec-checks hold spec-checks:other, which the copy lacks/);
   assert.match(pluginProblem(PARTS.replace('### Skills', '### Other'), LOG, copies), /no Skills table/);
   // The pocket module: the copy's, not the installed one's, and its tools listed.
   assert.match(pluginProblem(PARTS, LOG.replace('pocket@inline', 'pocket@fstack'), copies), /the hooks module of the installed pocket plugin loaded/);
@@ -417,13 +470,30 @@ test('pluginProblem checks every copy: its debug line, its skills, and the modul
   assert.match(pluginProblem(PARTS.replace('### MCP Tools', '### MCP Tools (deferred)'), LOG, copies), /no MCP Tools table/);
 });
 
+test('pluginProblem checks the module of any copy whose hooks.json names one, also with no tools, and takes a Skills listing that the budget cut short', () => {
+  const log = `[DEBUG] Plugin "mods" from --plugin-dir overrides installed version\n`;
+  const copy = [{ name: 'mods', module: true }];
+  assert.match(pluginProblem(PARTS, log, copy), /the debug log does not say that the hooks module of the mods copy loaded/);
+  assert.match(pluginProblem(PARTS, `${log}[DEBUG] hooks module mods@inline loaded\n[DEBUG] hooks module mods@market loaded\n`, copy), /the hooks module of the installed mods plugin loaded/);
+  assert.equal(pluginProblem(PARTS, `${log}[DEBUG] hooks module mods@inline loaded (worker)\n`, copy), null);
+  // Claude Code can leave skills out of the listing past its character budget: fewer listed skills pass.
+  const skills = [{ name: 'spec-checks', skills: ['practice', 'view'] }];
+  const replaced = '[DEBUG] Plugin "spec-checks" from --plugin-dir overrides installed version\n';
+  assert.equal(pluginProblem(PARTS.replace('| spec-checks:view | Plugin (spec-checks) | ~140 |\n', ''), replaced, skills), null);
+  assert.equal(pluginProblem(PARTS.replace(/\| spec-checks:\w+ \| Plugin \(spec-checks\) \| ~\d+ \|\n/g, ''), replaced, skills), null);
+  // A listed skill that the copy lacks came from the installed plugin.
+  assert.match(pluginProblem(PARTS.replace('| spec-checks:view |', '| spec-checks:sweep |'), replaced, skills), /the \/context skills of spec-checks hold spec-checks:sweep, which the copy lacks, so the installed spec-checks plugin loaded/);
+});
+
 test('pluginSkills names the skills that a session lists, and pluginParts what /context must show of a copy', () => {
   assert.deepEqual(pluginSkills(PLUGIN), ['affected-tests', 'design-loop', 'diagnose', 'grill', 'handoff', 'humanize', 'orchestrate', 'writing-for-agents']);
   assert.deepEqual(pluginSkills(source('backlog')), ['practice']);
   assert.deepEqual(pluginSkills(source('spec-checks')), ['practice', 'view']);
   assert.deepEqual(pluginSkills(source('pocket')), []);
-  assert.deepEqual(pluginParts(source('pocket'), 'pocket'), { name: 'pocket', agents: [], skills: [], tools: ['mcp__pocket__ask', 'mcp__pocket__update', 'mcp__pocket__list'] });
-  assert.deepEqual(pluginParts(source('backlog'), 'backlog'), { name: 'backlog', agents: [], skills: ['practice'], tools: [] });
+  assert.deepEqual(pluginParts(source('pocket'), 'pocket'), { name: 'pocket', agents: [], skills: [], module: true, tools: ['mcp__pocket__ask', 'mcp__pocket__update', 'mcp__pocket__list'] });
+  assert.deepEqual(pluginParts(source('backlog'), 'backlog'), { name: 'backlog', agents: [], skills: ['practice'], module: false, tools: [] });
+  // fstack's hooks.json holds command hooks, not a module.
+  assert.equal(pluginParts(PLUGIN, 'fstack').module, false);
 });
 
 test('PLUGINS names the plugins of this marketplace that state a rule, and the tools that the pocket module registers', () => {
