@@ -124,7 +124,7 @@ The project's `.claude/settings.json` holds ask rules for the approvals file, `E
 - A file in a workspace package runs that package and every package that depends on it.
 - With PROJECTS set, a file in a folder of PROJECTS runs the projects that its entry names. See [Test projects without a package.json](#test-projects-without-a-packagejson).
 - A file in the scripts folder runs the script tests. That folder is no workspace package, so the workspace's runner never sees its tests.
-- A file that NO_TESTS matches runs nothing. The defaults are docs, e2e and Markdown at the root.
+- A file that NO_TESTS matches runs nothing. The defaults are `docs/`, `e2e/`, `.claude/`, `backlog/` and Markdown at the root. Each task branch of the backlog practice commits its task file under `backlog/`, so that file alone runs no test.
 - Any other file, such as the lockfile or a shared config, runs everything.
 - An entry in EXTRA_TESTS adds the tests that read a file outside their own package.
 

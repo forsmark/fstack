@@ -8,7 +8,7 @@
  * line: the fstack audit reads it to tell this copy from an older one. The
  * line is a hash of the template's code, without its comments. When you merge
  * in a newer template, take its line too.
- * fstack template a62fe1064f4e
+ * fstack template 9c99a68bd46f
  */
 
 /**
@@ -77,6 +77,8 @@ export const NO_TESTS = [
   // e2e tests choose their own tests. See references/playwright.md in the skill.
   'e2e/',
   '.claude/',
+  // The tasks of Backlog.md. Each task branch commits its task file.
+  'backlog/',
   // Markdown files at the root, such as README.md.
   /^[^/]+\.md$/,
 ];
