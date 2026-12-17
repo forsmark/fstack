@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@worker-24'
 created_date: '2026-12-16T10:03:05Z'
-updated_date: '2026-12-17T08:38:18Z'
+updated_date: '2026-12-17T08:50:40Z'
 labels:
   - practice
 dependencies: []
@@ -47,6 +47,17 @@ Build:
 - [x] templates/verify/frozen-tests.mjs and its test; verify.mjs runs it; record.test.mjs end-to-end tests; protected-configs.txt and guardPaths protect it
 - [x] affected-tests SKILL.md and README.md
 - [x] new-project SKILL.md and templates/AGENTS.md; update-project SKILL.md, audit.mjs and audit.test.mjs; fstack template lines
+
+Fix round after the verifier and the review (2026-12-17):
+
+- [x] A Red-step line that a blank line parts from the other trailers is no trailer. redSteps() also reads each commit's message for such lines, and verify fails on them (unmarked, not-a-trailer) with how to reword the commit. The docs show the trailer block and `git log -1 --format='%(trailers:key=Red-step,valueonly)'`.
+- [x] A last line without a newline that a later line brings back with one counts as unchanged.
+- [x] Approvals, choice: a committed approved version is the new base of the file. Its frozen lines are the red step's lines that it kept, mapped through the diff, and the lines that replaced them. Later additions pass; a change of those lines needs a new approval. An approved version that no commit since the red step holds stays an exact-hash approval. Why: it fixes the common case (the next scenario adds a test to an approved file) with a diff that git already gives, and the owner still sees every change of a frozen line.
+- [x] A trailer that names a folder or no file of its commit is unmarked (no-file); hunks() starts anew at each `diff --git` line.
+- [x] Imports, choice: code, not docs. A frozen one-line import that the diff replaces with an import from the same module naming each of its names counts as unchanged. Why: ESLint's no-duplicate-imports and import/no-duplicates --fix merge imports into the frozen line, and an agent cannot avoid that by hand; adding names to an import changes no assertion. A multi-line import, or any other module, still counts.
+- [x] verifier.md runs each break-list test at the commit that froze it; briefs.md names that commit in the break list.
+- [x] apply.md step 1 covers a change of a test frozen earlier on the branch, and a red step that only deletes lines.
+- [x] A committed whitespace-only change is refused, in the test.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -61,6 +72,16 @@ AC2: templates/verify/frozen-tests.mjs, run by verify.mjs before any command in 
 AC3: apply.md:89 puts on the break list each test with the commit that froze it and gives the git log command that lists red steps; apply.md:93 has the verifier check out that commit in a throwaway worktree and see the test go red on its assertion, and fails a test with no such commit; apply.md:101 'Done when the verifier saw each test on the break list go red at the commit that froze it, and on the break.' The verify list also names each frozen test with its red commit.
 
 AC4: new-project copies the templates, so verify runs the check; templates/verify/protected-configs.txt:65 and guardPaths protect scripts/verify/frozen-tests.mjs; new-project/templates/AGENTS.md:28 has the section 'Frozen tests'; new-project/SKILL.md:155 says so. audit.mjs:681 adds the 'frozen-tests' check, :48 the rule 'rule-frozen-tests', :732 adds the file to VERIFY_RUNS, and templateCheck reports the missing files. audit.test.mjs 'a repo without the frozen-test check misses it' and 'a verify.mjs that names the frozen-test check only in a comment does not run it' fail on main's audit.mjs and pass now; the audit suite has 68 pass.
+
+Fix round evidence (2026-12-17), after `git merge main` (e7b101b), code in 25b232f:
+- Item 1: frozen-tests.test.mjs 'fails a Red-step line that git does not read as a trailer, and says how to fix the commit' and 'freezes a Red-step line in one block with the other trailers'; apply.md step 3, new-project/templates/AGENTS.md 'Frozen tests' and affected-tests/SKILL.md 'The red step' show the block and the check command.
+- Item 2: 'passes a test added below a frozen last line that had no newline at the end'; 'marks a removed last line without a newline, and starts each file anew'.
+- Item 3: 'takes a committed approved version as the new base, so later tests added to the file pass' and 'refuses a change of another frozen line after the approved version'.
+- Item 4: 'fails a trailer that names a folder, or a path that is no file of the red step, with a clear message' and 'fails a trailer with a typo, as it names no file of the commit'.
+- Item 5: 'passes a frozen import that a later import from the same module widens, as a lint fix merges them' (also refuses a dropped name and another module).
+- Items 7, 8: apply.md step 1; 'fails a trailer that names a file the commit does not change, or only removes lines from'; the whitespace test now also commits the change.
+- With 0ac698b's frozen-tests.mjs, 11 of the 27 unit tests fail, including every test of items 1 to 5; with the fix, 27 pass.
+- Checks on the clean tree at 25b232f: template suite in a scratch repo 280 pass, 0 fail; audit.test.mjs 68 pass; plugins/spec-checks/test 304 pass with the main checkout's node_modules linked in for the run and removed after; scripts/*.test.mjs 67 pass; check-repo passes; `node evals/run.mjs --dry-run --without verifier` exits 0 and prints every cut, the verifier.md cut included, as before.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
@@ -70,5 +91,5 @@ The red step of the apply practice now commits the test with its stub code and a
 
 Checks on the clean tree: the template suite in a scratch repo, 271 pass; audit.test.mjs, 68 pass; plugins/spec-checks/test, 304 pass with the main checkout's node_modules (the worktree has none, and 16 TypeScript tests fail there for that reason only); scripts/*.test.mjs, 67 pass; check-repo passes; the eval dry run prints every cut, and none cuts apply.md.
 
-Follow-up: plugins/fstack/agents/verifier.md still says to break the code only; it could name the run at the commit that froze each test. The freeze does not see added lines that change a test, such as an early return, nor a helper outside the red step's lines; only the review sees them.
+Fix round: a Red-step line that is no trailer and a trailer that names no file now fail verify; a last line without a newline and a one-line import that only gains names count as unchanged; a committed approved version is the file's new base; verifier.md and briefs.md name the commit that froze each break-list test. Follow-up: the freeze does not see added lines that change a test, such as an early return, nor a helper outside the red step's lines; only the review sees them.
 <!-- SECTION:FINAL_SUMMARY:END -->
