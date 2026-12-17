@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@worker-33'
 created_date: '2026-12-16T10:51:24Z'
-updated_date: '2026-12-17T08:31:03Z'
+updated_date: '2026-12-17T08:41:35Z'
 labels:
   - global-claude-md
 dependencies: []
@@ -33,6 +33,10 @@ AC1: evals/run.test.mjs:284 sends SIGINT and evals/run.test.mjs:286 sends SIGTER
 AC2: each test checks the exit code, 130 or 143 (evals/run.test.mjs:258), that the runner, the test file and the purge process are gone (evals/run.test.mjs:261, ps stat, a zombie counts as ended), that run.json records the signal (evals/run.test.mjs:265) and grades as invalid 'stopped by <signal>' (evals/run.test.mjs:267), that it holds no hidden-test score, that the sandbox is gone and that run 2 never started. A finally kills each known pid that still runs, by its pid.
 Breaks, each turned both new tests red, then reverted: (A) quality.mjs kills only the runner, not its group: 'hidden-test process <pid> is left'; (B) run.mjs stop() no longer aborts the hidden tests: 'hidden-test process <pid> is left'; (C) run.json records interrupted: null: strictEqual fails; (D) the harness exits 0 on a signal: exit code assert fails. After each, ps showed no test process left.
 Checks on the clean tree at 36e8c47: node --test "evals/**/*.test.mjs" three times in a row: 144 tests, 144 pass, 0 fail each time (7.3 s, 7.3 s, 8.3 s); node scripts/check-repo.mjs: every rule passes, exit 0; ps afterwards: no fstack-eval, __quality__, purge.mjs, fake-claude or run.mjs process.
+
+Fix round, 2026-12-17: the verifier found that with break 4 (purge.mjs never writes the marker) the finally sent SIGKILL to run.mjs alone, so run.mjs could not stop its detached hidden-test group, and that group stayed. The finally of stopDuringHiddenTests (evals/run.test.mjs) now collects every descendant of run.mjs from ps -A -o pid=,ppid= (Linux and macOS) before any kill. It sends run.mjs SIGTERM and waits for its exit, on an unref'd 10 s bound, and then sends SIGKILL, by pid, to each known process that still runs. Commit 2c07e4c.
+Evidence in a scratch copy, with break 4 and a purge that also ignores SIGTERM, so it outlives the 30 s spawnSync timeout of the hidden test: with the old finally (36e8c47), both tests failed with 'timed out after 30000 ms waiting for the hidden tests to start', and ps right after node --test exited showed two groups each of node --test __quality__/purge.test.mjs, its child, and node src/purge.mjs (killed by pid afterwards). With the new finally, both tests failed the same way, and ps right after the exit showed no __quality__/purge.test.mjs and no src/purge.mjs. The same held with run.mjs also ignoring the signal (onSignal returns at once): no hidden-test process was left.
+Checks on the clean tree at 2c07e4c: node --test "evals/**/*.test.mjs" three times in a row: 144 tests, 144 pass, 0 fail each time (17.0 s, 16.2 s, 13.6 s, with a load average of 20 from other sessions); node scripts/check-repo.mjs: every rule passes, exit 0; ps afterwards: no __quality__/purge.test.mjs, src/purge.mjs or task-33 evals process.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
