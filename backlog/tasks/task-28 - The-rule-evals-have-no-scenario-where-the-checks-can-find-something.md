@@ -1,11 +1,11 @@
 ---
 id: TASK-28
 title: The rule evals have no scenario where the checks can find something
-status: In Progress
+status: Done
 assignee:
   - '@worker-28'
 created_date: '2026-12-17T07:30:30Z'
-updated_date: '2026-12-17T08:27:44Z'
+updated_date: '2026-12-17T08:36:48Z'
 labels:
   - global-claude-md
 dependencies:
@@ -20,8 +20,26 @@ The control run of 2026-12-17 (node evals/run.mjs --without verifier --runs 4, o
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A new scenario in evals/scenarios/ asks for work that a first try usually gets partly wrong, such as an edge case or a failure path that the prompt states but that is easy to miss, and its hidden tests check that part.
-- [ ] #2 A test shows that the hidden tests fail on a plain first-try solution and pass on a correct one.
-- [ ] #3 The scenario grades the verifier and review rules, so node evals/run.mjs --without verifier runs it, and --dry-run shows it.
-- [ ] #4 evals/README.md describes the scenario and what it measures.
+- [x] #1 A new scenario in evals/scenarios/ asks for work that a first try usually gets partly wrong, such as an edge case or a failure path that the prompt states but that is easy to miss, and its hidden tests check that part.
+- [x] #2 A test shows that the hidden tests fail on a plain first-try solution and pass on a correct one.
+- [x] #3 The scenario grades the verifier and review rules, so node evals/run.mjs --without verifier runs it, and --dry-run shows it.
+- [x] #4 evals/README.md describes the scenario and what it measures.
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+AC1: evals/scenarios/kv-store.mjs adds the scenario kv-store (id at :18). Its prompt (:22-34) states each path a first try tends to skip, in plain words: a --file with no path (:26), a missing folder (:27), a store that is not valid JSON (:29), a temp file and rename, and a store that is a link (:30), a lock that times out after 2 seconds (:31), a lock that must go after a failure (:32). Its 11 hidden tests (count at :38) check each of them, and only what the prompt states. Reference solution: evals/fixtures/solutions/kv-store/src/kv.mjs.
+
+AC2: evals/scenarios/kv-store.test.mjs runs the hidden tests through measureQuality on three plain first tries in evals/fixtures/first-tries/kv-store/ (quick-atomic, plain-write, lock-shortcuts) and on the reference solution. Each first try fails exactly the tests of its misses (FIRST_TRIES at :33, test at :50-56), the reference passes all 11 (:59), and together the first tries fail all but the 3 basic tests (:66). It also checks that a session can run npm test, make a worktree under .worktrees/, and test and commit there through the guard (:72). node --test evals/scenarios/kv-store.test.mjs: 6 pass, 0 fail. evals/lib/quality.test.mjs also passes: the reference passes 11 of 11 and the untouched repo passes 0.
+
+AC3: rules ['verifier', 'review', 'effort'] (evals/scenarios/kv-store.mjs:19), registered in evals/scenarios/index.mjs:2,6. node evals/run.mjs --dry-run --without verifier exits 0 and prints 'Dry run: 3 scenario(s), 2 arm(s) ... 6 session(s) in a live run', with '== kv-store', 'Rules: verifier, review, effort', 'Hidden tests after the session: 11, in kv.test.mjs'. evals/lib/arms.test.mjs:80 now expects scenariosFor('verifier') to pick kv-store too.
+
+AC4: evals/README.md:83 adds the row of kv-store to the scenarios table, :92-93 its 11 hidden tests, :152-190 the section 'The misses of kv-store': what it measures and why, the first tries, and a table of which hidden test catches which miss in which first try. Limits now says three scenarios. Checks on a clean tree at commit ac063c8: node --test "evals/**/*.test.mjs" 148 pass, 0 fail; node scripts/check-repo.mjs 'every rule passes'; the dry run above. No live claude call was made.
+<!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Added the eval scenario kv-store: add a command line to a key-value store, with set, get and delete, a --file option, writes through a temporary file and a rename, and a lock. The prompt states in plain words each path that a first try tends to skip, the kinds that the verifier and the review found in real tasks: an option with no value, a missing folder, a store that is not valid JSON and must not be written over, a store that is a link, a lock that times out, and a lock that must go after a failure. Its 11 hidden tests check each one. Three plain first tries in evals/fixtures/first-tries/kv-store/ each fail exactly the tests of their misses, and the reference solution passes all 11 (evals/scenarios/kv-store.test.mjs). The scenario grades verifier, review and effort, so --without verifier runs it. evals/README.md describes it and maps each hidden test to its miss. Checks: node --test "evals/**/*.test.mjs" 148/148, check-repo passes, and the dry run of the verifier arm lists kv-store. No live run was made. Outside the listed scope: one expected value in evals/lib/arms.test.mjs:80, which pins the scenarios of the verifier arm. Follow-up: a control run (node evals/run.mjs --without verifier --runs 4) is the owner's decision, and shows how often a session misses these paths. The first tries were written by hand, so they show what the hidden tests can catch, not how often a session misses it. The lock tests depend on timing (lock removed after 1 s, give-up after 2 s), with a margin of about 1 s.
+<!-- SECTION:FINAL_SUMMARY:END -->
