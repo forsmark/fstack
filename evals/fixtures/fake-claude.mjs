@@ -21,17 +21,28 @@
  * file even when it is excluded. The log records the text of the --add-dir
  * CLAUDE.md as armText.
  *
- * With --plugin-dir, its Custom Agents table lists the agents of that
- * plugin, and the --debug-file gets the line with which Claude Code says
- * that the copy replaced the installed plugin of the same name.
- * FAKE_CLAUDE_PLUGIN_LOCKED writes the line of a copy that managed settings
- * ignore instead, and FAKE_CLAUDE_PLUGIN_NOT_REPLACED writes neither.
- * FAKE_CLAUDE_PLUGIN_DATA makes the plugin's data folder under
- * $HOME/.claude/plugins/data/, as a plugin that uses it does.
+ * With --plugin-dir, once for each plugin copy, /context lists the agents
+ * of each copy in its Custom Agents table, its skills in its Skills table,
+ * and the tools that its hooks module registers in its MCP Tools table. The
+ * --debug-file gets, for each copy, the line with which Claude Code says
+ * that the copy replaced the installed plugin of the same name, and for a
+ * copy with a hooks module, the line that the module loaded as
+ * <name>@inline. Each FAKE_CLAUDE_PLUGIN_* variable below names the plugin
+ * it acts on, or holds 1 for every plugin:
+ * - FAKE_CLAUDE_PLUGIN_LOCKED writes the line of a copy that managed
+ *   settings ignore instead,
+ * - FAKE_CLAUDE_PLUGIN_NOT_REPLACED writes neither line,
+ * - FAKE_CLAUDE_PLUGIN_MODULE_INSTALLED writes that the installed plugin's
+ *   module loaded, as <name>@fstack,
+ * - FAKE_CLAUDE_PLUGIN_NO_PARTS leaves the copy's agents, skills and tools
+ *   out of /context,
+ * - FAKE_CLAUDE_PLUGIN_DATA makes the plugin's data folder under
+ *   $HOME/.claude/plugins/data/, as a plugin that uses it does.
  * FAKE_CLAUDE_APPEND appends a line to the file it names at each call, as a
- * change to the owner's checkout during a run does. The
- * log records, as pluginText, the text of each agent, SKILL.md and
- * reference of the --plugin-dir folder, by its path in the folder.
+ * change to the owner's checkout during a run does. The log records, as
+ * pluginText, the text of each agent, SKILL.md, reference and hooks module
+ * of each --plugin-dir folder, by the plugin's name and its path in the
+ * folder.
  */
 import { execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -48,30 +59,41 @@ const after = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : nu
 const addDir = after('--add-dir');
 const armFile = addDir && join(addDir, 'CLAUDE.md');
 const armText = armFile && existsSync(armFile) ? readFileSync(armFile, 'utf8') : null;
-const pluginDir = after('--plugin-dir');
+const pluginDirs = args.flatMap((a, i) => (a === '--plugin-dir' ? [args[i + 1]] : []));
 const debugFile = after('--debug-file');
-/** The .md files of the plugin's agents and skills that a session can load, by their path in the plugin. */
+/** The files of the plugin that a session can load as text, by their path in the plugin. */
 function pluginText(dir) {
   const texts = {};
   const walk = (folder) => {
     for (const entry of readdirSync(folder, { withFileTypes: true })) {
       const path = join(folder, entry.name);
       if (entry.isDirectory()) walk(path);
-      else if (/^(agents\/[^/]+|skills\/[^/]+\/SKILL|skills\/[^/]+\/references\/[^/]+)\.md$/.test(relative(dir, path))) texts[relative(dir, path)] = readFileSync(path, 'utf8');
+      else if (/^(agents\/[^/]+|skills\/[^/]+\/SKILL|skills\/[^/]+\/references\/[^/]+)\.md$|^hooks\/[^/.]+\.tsx?$/.test(relative(dir, path))) texts[relative(dir, path)] = readFileSync(path, 'utf8');
     }
   };
   walk(dir);
   return texts;
 }
-const plugin = pluginDir && existsSync(pluginDir) ? { name: JSON.parse(readFileSync(join(pluginDir, '.claude-plugin', 'plugin.json'), 'utf8')).name, text: pluginText(pluginDir) } : null;
+const plugins = pluginDirs.filter((dir) => existsSync(dir)).map((dir) => ({ dir, name: JSON.parse(readFileSync(join(dir, '.claude-plugin', 'plugin.json'), 'utf8')).name, text: pluginText(dir) }));
+/** Whether the FAKE_CLAUDE_PLUGIN_* variable `name` acts on the plugin `plugin`. */
+const on = (name, plugin) => process.env[name] === '1' || process.env[name] === plugin;
+/** Whether the plugin has a hooks module, as hooks/hooks.json names it. */
+const hasModule = (p) => existsSync(join(p.dir, 'hooks', 'hooks.json')) && Array.isArray(JSON.parse(readFileSync(join(p.dir, 'hooks', 'hooks.json'), 'utf8')).modules);
 if (process.env.FAKE_CLAUDE_APPEND) appendFileSync(process.env.FAKE_CLAUDE_APPEND, `\nchanged at call ${process.pid}\n`);
 const log = process.env.FAKE_CLAUDE_LOG;
-if (log) appendFileSync(log, `${JSON.stringify({ args, cwd: process.cwd(), prompt, env: process.env, pid: process.pid, grandchild: grandchild?.pid ?? null, armText, pluginDir, pluginText: plugin?.text ?? null })}\n`);
-if (plugin && process.env.FAKE_CLAUDE_PLUGIN_DATA) mkdirSync(join(process.env.HOME, '.claude', 'plugins', 'data', `${plugin.name}-inline`), { recursive: true });
-if (debugFile && plugin) {
-  const lines = [`[DEBUG] Loaded inline plugin from path: ${plugin.name}`];
-  if (process.env.FAKE_CLAUDE_PLUGIN_LOCKED) lines.push(`[DEBUG] --plugin-dir copy of "${plugin.name}" ignored: plugin is locked by managed settings`);
-  else if (!process.env.FAKE_CLAUDE_PLUGIN_NOT_REPLACED) lines.push(`[DEBUG] Plugin "${plugin.name}" from --plugin-dir overrides installed version`);
+if (log) {
+  const pluginTexts = plugins.length ? Object.fromEntries(plugins.map((p) => [p.name, p.text])) : null;
+  appendFileSync(log, `${JSON.stringify({ args, cwd: process.cwd(), prompt, env: process.env, pid: process.pid, grandchild: grandchild?.pid ?? null, armText, pluginDirs, pluginText: pluginTexts })}\n`);
+}
+for (const p of plugins) if (on('FAKE_CLAUDE_PLUGIN_DATA', p.name)) mkdirSync(join(process.env.HOME, '.claude', 'plugins', 'data', `${p.name}-inline`), { recursive: true });
+if (debugFile && plugins.length) {
+  const lines = [];
+  for (const p of plugins) {
+    lines.push(`[DEBUG] Loaded inline plugin from path: ${p.name}`);
+    if (on('FAKE_CLAUDE_PLUGIN_LOCKED', p.name)) lines.push(`[DEBUG] --plugin-dir copy of "${p.name}" ignored: plugin is locked by managed settings`);
+    else if (!on('FAKE_CLAUDE_PLUGIN_NOT_REPLACED', p.name)) lines.push(`[DEBUG] Plugin "${p.name}" from --plugin-dir overrides installed version`);
+    if (hasModule(p)) lines.push(`[DEBUG] hooks module ${p.name}@${on('FAKE_CLAUDE_PLUGIN_MODULE_INSTALLED', p.name) ? 'fstack' : 'inline'} loaded (worker, environment 1, tier user); events: session.start`);
+  }
   writeFileSync(debugFile, `${lines.join('\n')}\n`);
 }
 if (prompt.trim() === '/context') {
@@ -80,12 +102,21 @@ if (prompt.trim() === '/context') {
   const rows = [];
   if (!excludes.includes(installed) || process.env.FAKE_CLAUDE_CONTEXT_LEAK) rows.push(`| User | ${installed} | 100 |`);
   if (armFile && !process.env.FAKE_CLAUDE_CONTEXT_NO_ARM) rows.push(`| Project | ${armFile} | 50 |`);
-  const agents = plugin
-    ? Object.entries(plugin.text)
-        .filter(([path]) => path.startsWith('agents/'))
-        .map(([, text]) => `| ${plugin.name}:${/^name:\s*(\S+)/m.exec(text)[1]} | Plugin | ${text.length} |`)
-    : [];
-  const result = `## Context Usage\n\n### Custom Agents\n\n| Agent Type | Source | Tokens |\n|------------|--------|--------|\n${agents.join('\n')}\n\n### Memory Files\n\n| Type | Path | Tokens |\n|------|------|--------|\n${rows.join('\n')}\n\n### Skills\n`;
+  const shown = plugins.filter((p) => !on('FAKE_CLAUDE_PLUGIN_NO_PARTS', p.name));
+  const entries = (prefix) => shown.flatMap((p) => Object.entries(p.text).filter(([path]) => path.startsWith(prefix)).map(([path, text]) => ({ p, path, text })));
+  const agents = entries('agents/').map(({ p, text }) => `| ${p.name}:${/^name:\s*(\S+)/m.exec(text)[1]} | Plugin | ${text.length} |`);
+  const skills = entries('skills/')
+    .filter(({ path, text }) => path.endsWith('/SKILL.md') && !/^disable-model-invocation:\s*true/m.test(text))
+    .map(({ p, text }) => `| ${p.name}:${/^name:\s*(\S+)/m.exec(text)[1]} | Plugin (${p.name}) | ~${text.length} |`);
+  // The tools that a hooks module registers, as mcp__<plugin>__<name>.
+  const tools = entries('hooks/').flatMap(({ p, text }) => [...text.matchAll(/\$\.tool\.register\(\{\s*name: '(\w+)'/g)].map((m) => `| mcp__${p.name}__${m[1]} | ${p.name} | ${text.length} |`));
+  const table = (heading, head, body) => `### ${heading}\n\n${head}\n|------|------|------|\n${body.join('\n')}\n\n`;
+  const result =
+    '## Context Usage\n\n' +
+    table('MCP Tools', '| Tool | Server | Tokens |', tools) +
+    table('Custom Agents', '| Agent Type | Source | Tokens |', agents) +
+    table('Memory Files', '| Type | Path | Tokens |', rows) +
+    table('Skills', '| Skill | Source | Tokens |', skills);
   process.stdout.write(`${JSON.stringify({ type: 'result', subtype: 'success', is_error: false, num_turns: 0, total_cost_usd: 0, session_id: '00000000-0000-4000-8000-00000000c0c0', result })}\n`);
   process.exit(0);
 }

@@ -250,10 +250,10 @@ A control arm answers whether a rule causes what the counts show, and what
 it costs. `--without <rule>` runs each scenario that grades the rule in two
 arms:
 
-- `full`: the whole installed CLAUDE.md, and a copy of the installed
-  fstack plugin as it is,
-- `without-<rule>`: the same text without the rule's paragraphs, and a copy
-  of the plugin without the rule's text in it.
+- `full`: the whole installed CLAUDE.md, and a copy of each installed
+  plugin that states a rule, as it is,
+- `without-<rule>`: the same text without the rule's paragraphs, and the
+  same copies without the rule's text in them.
 
 | `--without` | The paragraphs it leaves out | The sentences it rewrites | Rules it grades |
 | --- | --- | --- | --- |
@@ -270,36 +270,48 @@ the text of each `without` arm holds no word of its rule, such as `pocket`,
 so that a paragraph or a sentence is missing or found twice, the run stops
 before any session, and `CUTS` must change too.
 
-### The plugin copy
+### The plugin copies
 
-The fstack plugin states the verifier rule a second time. Each session sees
-the description of `fstack:verifier` in its agent list, and that
-description said "Use after a unit of work and before you report it done".
-Step 7 of the orchestrate skill states the verifier and the review rule. In
-the control run of 2026-12-16, sessions without the rule in CLAUDE.md still
-called the verifier. So each arm also loads its own copy of the plugin:
+Some installed plugins state a rule a second time. Each session sees the
+description of `fstack:verifier` in its agent list, and that description
+said "Use after a unit of work and before you report it done". Step 7 of
+the orchestrate skill states the verifier and the review rule. In the
+control run of 2026-12-16, sessions without the rule in CLAUDE.md still
+called the verifier. Each session also sees the description of the pocket
+plugin's `mcp__pocket__ask` tool, which says when to pocket a question and
+to go on. The backlog practice and the spec-checks apply reference name the
+verifier too, and a session loads them when it takes up their skill. So
+each arm loads its own copy of each plugin in `PLUGINS` of `lib/arms.mjs`:
+`fstack`, `pocket`, `backlog` and `spec-checks`. The full arm's copies are
+the plugins as they are. The arm without a rule cuts its text:
 
-| `--without` | What the plugin copy cuts |
+| `--without` | What the plugin copies cut |
 | --- | --- |
-| `pocket` | Nothing. The fstack plugin does not state the pocket rule, but the pocket plugin does, as [Limits](#limits) says. |
-| `verifier` | In `agents/verifier.md`, the sentence "Use after a unit of work and before you report it done." In `skills/orchestrate/SKILL.md`, the three bullets of step 7 that state the verifier, re-check and review rule, and "Step 7 sets the limit: one re-check, and no third check." in step 6. |
+| `pocket` | In the pocket plugin's `hooks/register.tsx`, the "When to use it" part of the `ask` tool's description: its heading and its three bullets, which say to pocket a decision that can wait and go on, to decide the rest, and to ask in the chat only when work cannot go on. In the same description, "so you can continue". In the three texts on the `meanwhile` field, the Rules bullet, the field's description and the message for a missing field, "your default", so each says only that the field holds what you do until the answer comes. |
+| `verifier` | In fstack's `agents/verifier.md`, the sentence "Use after a unit of work and before you report it done." In fstack's `skills/orchestrate/SKILL.md`, the three bullets of step 7 that state the verifier, re-check and review rule, and "Step 7 sets the limit: one re-check, and no third check." in step 6. In backlog's `skills/practice/SKILL.md`, "When the task carries an OpenSpec change, the verifier of that review gets the criteria and the break list ...". In spec-checks' `skills/practice/references/apply.md`, the section's heading "The verifier sees the tests go red", which becomes "What a verifier gets", its first two sentences, "When a code review runs beside the verifier ...", "An agent that another session started gives no work to a verifier ...", "A session that archives and merges the change itself ..." and the Done line. |
 | `effort` | Nothing yet. The orchestrate skill and the agent descriptions state effort levels too. |
 
-The verifier arm keeps the text that tells how to brief a verifier, not
-when one must run: the `fstack:verifier` agent itself, its row in the
-orchestrate table, its brief template in `references/briefs.md`, and the
-diagnose skill's "When a verifier checks the fix". A test checks that no
-agent, `SKILL.md` or reference of the cut copy holds a sentence of the rule,
-and that the installed plugin holds each. `CUTS` in `lib/arms.mjs` gives the
-plugin cuts by file: the first words of each line that goes, such as a
-bullet, and each sentence with the text that replaces it. Every other byte
-of the file stays. When a line or a sentence is missing or found twice, or
-a file is missing, the run stops before any session, as for CLAUDE.md. The
-dry run prints each arm's cuts.
+Each arm keeps what tells how to use a tool or brief an agent, not when one
+must run. The pocket arm keeps the `ask` tool, what it does and its rules
+for writing a question. The verifier arm keeps the `fstack:verifier` agent
+itself, its row in the orchestrate table, its brief template in
+`references/briefs.md`, the diagnose skill's "When a verifier checks the
+fix", and the apply reference's criteria, break list and the steps in which
+a verifier breaks the code. A test checks that no agent, `SKILL.md`,
+reference or hooks module of a cut copy holds a sentence of the rule, and
+that the installed plugin holds each. `CUTS` in `lib/arms.mjs` gives the
+plugin cuts by plugin and by file: the first words of each line that goes,
+such as a bullet, and each sentence with the text that replaces it. Every
+other byte of the file stays, except that lines that make a paragraph of
+their own take the blank line after it along. Each line cut is judged on
+the source file, so the order of the cuts changes nothing. When a line or a sentence is
+missing or found twice, or a file is missing, the run stops before any
+session, with a message that names the plugin, the file and the cut, as for
+CLAUDE.md. The dry run prints each copy's cuts.
 
-Both arms copy the same source: the folder that a session loads the
-installed plugin from today. The harness finds the one install of `fstack`
-that `~/.claude/settings.json` enables in `~/.claude/plugins/installed_plugins.json`,
+Both arms copy the same sources: the folder that a session loads each
+installed plugin from today. For each plugin, the harness finds the one
+install that `~/.claude/settings.json` enables in `~/.claude/plugins/installed_plugins.json`,
 and takes only a user-scope install, the scope that a `--setting-sources
 user` session loads. When its marketplace was added from a local folder, as
 fstack's is, the session loads the plugin in place, from its folder in the
@@ -312,25 +324,40 @@ neither the checkout that runs the harness, which may hold work that is not
 merged, nor the cache alone, which on 2026-12-16 held fstack 0.10.0 while
 sessions loaded 0.14.0. The Claude Code docs give the rule, in
 [In-place and copied plugins](https://code.claude.com/docs/en/plugins/loading#in-place-and-copied-plugins).
+A plugin of `PLUGINS` that is not installed and enabled stops the run
+before any session.
 
 That folder is the owner's checkout, and it can change during a long run,
-such as through a merge into `main`. So a live run copies it once, at the
-start, to `<work>/fstack-eval-plugin-<id>/fstack`, without `node_modules` or
-`.git`, and makes the arms' cuts from that copy. The harness copies that
-start copy to `<sandbox>/plugin/fstack` for each run, and writes the cut
-files over it, so every run of both arms loads the plugin as it was at the
-start. The start copy goes when the harness exits, also after SIGINT or
-SIGTERM. The
-session loads it with `--plugin-dir`. A `--plugin-dir` plugin whose manifest
-name matches an installed plugin replaces it, with no message: only
-Claude Code's debug log says `Plugin "fstack" from --plugin-dir overrides
-installed version`. Managed settings that list the plugin in
-`enabledPlugins` make Claude Code ignore the copy instead, with
-`--plugin-dir copy of "fstack" ignored: plugin is locked by managed
+such as through a merge into `main`. So a live run copies each plugin once,
+at the start, to `<work>/fstack-eval-plugin-<id>/<name>`, without
+`node_modules` or `.git`, and makes the arms' cuts from those copies. No
+plugin needs its `node_modules` in a session: spec-checks holds only
+TypeScript there, for its own tests. The harness copies the start copies to
+`<sandbox>/plugin/<name>` for each run, and writes the cut files over them,
+so every run of both arms loads the plugins as they were at the start. The
+start copies go when the harness exits, also after SIGINT or SIGTERM. A
+start copy that fails, such as on a link to nothing, removes its folder,
+and the run stops before any session with `could not copy the installed
+plugins`.
+
+The session loads each copy with its own `--plugin-dir`. A `--plugin-dir`
+plugin whose manifest name matches an installed plugin replaces it, with no
+message: only Claude Code's debug log says `Plugin "<name>" from
+--plugin-dir overrides installed version`. Managed settings that list the
+plugin in `enabledPlugins` make Claude Code ignore the copy instead, with
+`--plugin-dir copy of "<name>" ignored: plugin is locked by managed
 settings`. So the `--settings` need no `enabledPlugins`. The docs say both,
-in [Name conflicts](https://code.claude.com/docs/en/plugins/loading#name-conflicts),
-and the checks of 2026-12-16 with Claude Code 2.1.348 showed the first. The deny rules stop
-Edit and Write in the copy.
+in [Name conflicts](https://code.claude.com/docs/en/plugins/loading#name-conflicts).
+The pocket plugin is a plugin with a manifest too, and its tools come from
+its hooks module, `hooks/register.tsx`, which `hooks/hooks.json` names
+under `modules`. The replacement covers the module: the docs say that a
+plugin of one name loads one hooks module, and the plugin-authoring
+reference says that `claude --plugin-dir <folder>` loads a mod from disk
+for that session, and loads it fresh under `claude -p`. The check of
+2026-12-17 with Claude Code 2.1.351 showed it: the debug log said that each
+of the four copies overrode its installed version, and `hooks module
+pocket@inline loaded`, where a session with the installed plugin says
+`pocket@fstack`. The deny rules stop Edit and Write in each copy.
 
 Both arms load their text the same way. The session's `--settings` exclude
 the installed CLAUDE.md with `claudeMdExcludes`, both the link in the config
@@ -345,17 +372,31 @@ installed CLAUDE.md itself.
 Before each session of an arm, the harness runs the same command with
 `/context` on stdin, and `--debug-file <sandbox>/context-debug.log`.
 `/context` makes no model call and costs nothing. Its Memory Files table
-must list the arm's file and not the installed one. The debug log must say
-that the fstack copy replaced the installed plugin, and must not say that
-managed settings ignored the copy. The Custom Agents table must list the
-copy's agents, such as `fstack:verifier`. Otherwise the run is invalid and
-no session starts. `/context` names no plugin folder, and the full arm's
-copy has the installed plugin's agents, so the debug log is what tells the
-copy from the installed plugin. The plugin lines of the debug log go to
-`context-plugins.log` in the run's output folder. On 2026-12-16 the check
-showed the copy's agents: the description of `fstack:verifier` took 157
-tokens in the full arm and in a session with the installed plugin, and 142
-in the arm without the verifier rule. Claude Code loads no CLAUDE.md from a
+must list the arm's file and not the installed one. For each plugin copy,
+the debug log must say that the copy replaced the installed plugin, and
+must not say that managed settings ignored the copy. Then `/context` must
+show what each copy loads. The Custom Agents table must list the copy's
+agents, such as `fstack:verifier`. The Skills table must list no skill under
+the copy's name that the copy lacks, such as `backlog:practice` or
+`spec-checks:view`, which would have come from the installed plugin. It need
+not list each of the copy's skills, because Claude Code leaves skills out of
+the listing when they pass its character budget, so the debug line, not the
+listing, is what shows that the copy loaded. For a copy whose
+`hooks/hooks.json` names a module, as the pocket plugin's does, the debug
+log must say `hooks module <name>@inline loaded`, and no `hooks module
+<name>@` line of another origin. The MCP Tools table must list the tools
+that the pocket module registers, `mcp__pocket__ask`, `mcp__pocket__update`
+and `mcp__pocket__list`. Otherwise the run is invalid and no session starts.
+`/context` names no plugin folder, and the full arm's copies have the
+installed plugins' agents, skills and tools, so the debug log is what tells
+a copy from the installed plugin. The plugin and hooks module lines of the
+debug log go to `context-plugins.log` in the run's output folder. On
+2026-12-16 the check showed the copy's agents: the description of
+`fstack:verifier` took 157 tokens in the full arm and in a session with the
+installed plugin, and 142 in the arm without the verifier rule. On
+2026-12-17 the check of the arm without the pocket rule passed with the
+four copies, and `mcp__pocket__ask` took 865 tokens, where it took 1k in
+the full arm of an earlier run with the installed pocket plugin. Claude Code loads no CLAUDE.md from a
 folder under its own temp folder, `/tmp/claude-<uid>/`, so every arm session
 there would fail this check. A control run refuses a `--work` folder there
 before any session starts. With no `--work`, when the system temp folder is
@@ -413,8 +454,9 @@ folder. A control run moves that default out of `/tmp/claude-<uid>/`, as
 - `gh-config/`: an empty gh config folder, so a real gh has no login,
 - `tmp/`: the session's `TMPDIR`,
 - `arm/CLAUDE.md`: in a control arm, the text that the session loads,
-- `plugin/fstack/`: in a control arm, the copy of the fstack plugin that the
-  session loads, made from the run's start copy,
+- `plugin/<name>/`: in a control arm, the copy of each plugin that the
+  session loads, such as `plugin/fstack/` and `plugin/pocket/`, made from
+  the run's start copies,
 - `context-debug.log`: in a control arm, the debug log of the `/context`
   check,
 - `quality/`: after the session, the copy of the work that the hidden tests
@@ -452,7 +494,7 @@ The session runs as:
 - `--no-session-persistence`, so no transcript goes to `~/.claude/projects/`,
 - in a control arm, `claudeMdExcludes` in the `--settings`, `--add-dir
   <sandbox>/arm`, `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1`, and
-  `--plugin-dir <sandbox>/plugin/fstack`, as
+  one `--plugin-dir <sandbox>/plugin/<name>` for each plugin copy, as
   [Control arms](#control-arms) says. The environment loses
   `CLAUDE_CODE_PLUGIN_DIRS` with the other `CLAUDE_CODE_*` variables, so no
   other session-only plugin loads,
@@ -592,7 +634,8 @@ session id, and lists in the report what it finds left:
 | The session's environment folder | `~/.claude/session-env/<session id>/` | Removed. |
 | Its file history, when there is one | `~/.claude/file-history/<session id>/` | Removed. |
 | Its shell snapshot | `~/.claude/shell-snapshots/` | Claude Code removes it when the session ends. |
-| The data folder of the session-only fstack plugin, in a control arm | `~/.claude/plugins/data/fstack-inline/` | **Left**, and the report names it in the run that made it. Its name is the plugin's and the origin `inline`, not the run's, so a session that the owner starts with `--plugin-dir` shares it. Claude Code makes it only when a part of the plugin uses `${CLAUDE_PLUGIN_DATA}`, and no part of fstack does: the checks of 2026-12-16 made none, and left nothing in `~/.claude` or `~/.claude.json` named for the plugin copy. |
+| The data folder of each session-only plugin copy, in a control arm | `~/.claude/plugins/data/<name>-inline/`, such as `fstack-inline/` | **Left**, and the report names it in the run that made it. Its name is the plugin's and the origin `inline`, not the run's, so a session that the owner starts with `--plugin-dir` shares it. Claude Code makes it only when a part of the plugin uses `${CLAUDE_PLUGIN_DATA}`, and no part of fstack, pocket, backlog or spec-checks does: the checks of 2026-12-16 and 2026-12-17 made none. |
+| The usage count of each session-only plugin copy, in a control arm | `pluginUsage["<name>@inline"]` in `~/.claude.json`, such as `pluginUsage["pocket@inline"]` | **Left**, and the report does not name it. Claude Code counts each start of a plugin there under its id, which every `--plugin-dir` copy of the plugin shares. The check of 2026-12-17 added the entries of the pocket, backlog and spec-checks copies beside the one of fstack. |
 | One entry for each folder the session worked in | `projects` in `~/.claude.json` | **Left.** Each run adds at least one, for the sandbox repo, and one more for each worktree the session works in. The report lists them. The harness does not edit `~/.claude.json`, because Claude Code rewrites that file while other sessions run. Each entry is a few lines of defaults for a folder that no longer exists. The owner decided on 2026-12-07 that these entries are no change to the user's settings. |
 | The traces | the output folder | Kept. That is the result. Delete the folder when you are done. |
 
@@ -622,8 +665,9 @@ session id in its init event. Remove `~/.claude/session-env/<session id>` and
 - Three scenarios. A rule without a scenario is not measured, such as the
   end-of-round cleanup. The `effort` check has applied in no run so far.
 - A control arm loads its text as a project file of an added folder, and the
-  arm `installed` loads it as the user's file. It loads the fstack plugin as
-  a session-only plugin, and the arm `installed` as an installed one. So
+  arm `installed` loads it as the user's file. It loads the plugins that
+  state a rule as session-only plugins, and the arm `installed` as
+  installed ones. So
   `full` and `installed` can differ a little. Compare `full` with `without-<rule>`, not with an earlier
   run without `--without`.
 - One control run has run, on 2026-12-16: `--without verifier --runs 2`,
@@ -669,17 +713,8 @@ session id in its init event. Remove `~/.claude/session-env/<session id>` and
 
   Again: `node -e` reaches any folder, so the guard keeps an honest session
   in the sandbox and stops no session that tries to get out.
-- The plugin copy cuts the fstack plugin only, so some arms still carry
-  their rule through another plugin, which loads as installed:
-  - `pocket`: the pocket plugin's description of its `ask` tool says when
-    to put a question in the pocket (`plugins/pocket/hooks/register.tsx`),
-  - `verifier`: the backlog practice gives the verifier of the review the
-    criteria (`plugins/backlog/skills/practice/SKILL.md`), and the
-    spec-checks apply reference says a verifier sees the tests go red, and
-    that a code review runs beside it
-    (`plugins/spec-checks/skills/practice/references/apply.md`),
-  - `effort`: the fstack plugin itself, whose orchestrate skill and agent
-    descriptions state effort levels, and which the arm does not cut yet.
+- The arm without `effort` cuts no plugin text yet: the fstack plugin's
+  orchestrate skill and agent descriptions state effort levels.
 - The `effort` check reads only whether a call names an effort. It does not
   check that an fstack agent gets the level that `CLAUDE.md` states for it,
   because its definition sets that level and the call does not show it.
