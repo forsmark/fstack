@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@worker-24'
 created_date: '2026-12-16T10:03:05Z'
-updated_date: '2026-12-17T08:30:19Z'
+updated_date: '2026-12-17T08:38:09Z'
 labels:
   - practice
 dependencies: []
@@ -22,10 +22,10 @@ The spec-checks apply practice builds each scenario in three steps: its test, th
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The apply practice has the agent commit each scenario's test with its stub code at the red step, and that commit freezes the test
-- [ ] #2 The affected verify fails when a branch changes a frozen test, unless the owner approved the change, and its output names the test
-- [ ] #3 The verifier sees each test on the break list go red at the commit that froze it
-- [ ] #4 new-project sets the check up, and the update-project audit reports a repo that lacks it
+- [x] #1 The apply practice has the agent commit each scenario's test with its stub code at the red step, and that commit freezes the test
+- [x] #2 The affected verify fails when a branch changes a frozen test, unless the owner approved the change, and its output names the test
+- [x] #3 The verifier sees each test on the break list go red at the commit that froze it
+- [x] #4 new-project sets the check up, and the update-project audit reports a repo that lacks it
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -53,4 +53,12 @@ Build:
 
 <!-- SECTION:NOTES:BEGIN -->
 Owner decision on 2026-12-16: make this a task, with the check in the affected verify only. Not chosen: a PreToolUse hook that denies an Edit or Write of a frozen test at once; a draft; nothing. Related: DRAFT-7 (test configs can loosen a test run) and TASK-16 (the config guard before a merge).
+
+AC1: plugins/spec-checks/skills/practice/references/apply.md:23-38: step 3 commits the test with its stub code and a 'Red-step: <path>' trailer for each test file; that commit freezes the lines it added or changed; later commits only add lines; a change needs the owner's approval.
+
+AC2: templates/verify/frozen-tests.mjs, run by verify.mjs before any command in the full and the affected run. End-to-end tests in templates/verify/record.test.mjs:707 (edited frozen line: list and run exit 1, the output names the test, the commit and the line, and the run passes after the approval line), :741 (removed test file: exit 1, 'removed, not approved', approval hash 'deleted'), :756 (a later red step that only adds an import line and a test: passes with no approval, 'unchanged'). With main's verify.mjs in the scratch repo, all three fail (status 0 for the first two, no frozen-test line for the third); with the branch's they pass. Unit tests: templates/verify/frozen-tests.test.mjs, 18 pass. Template suite in a scratch repo: 271 pass, 0 fail (250 on main).
+
+AC3: apply.md:89 puts on the break list each test with the commit that froze it and gives the git log command that lists red steps; apply.md:93 has the verifier check out that commit in a throwaway worktree and see the test go red on its assertion, and fails a test with no such commit; apply.md:101 'Done when the verifier saw each test on the break list go red at the commit that froze it, and on the break.' The verify list also names each frozen test with its red commit.
+
+AC4: new-project copies the templates, so verify runs the check; templates/verify/protected-configs.txt:65 and guardPaths protect scripts/verify/frozen-tests.mjs; new-project/templates/AGENTS.md:28 has the section 'Frozen tests'; new-project/SKILL.md:155 says so. audit.mjs:681 adds the 'frozen-tests' check, :48 the rule 'rule-frozen-tests', :732 adds the file to VERIFY_RUNS, and templateCheck reports the missing files. audit.test.mjs 'a repo without the frozen-test check misses it' and 'a verify.mjs that names the frozen-test check only in a comment does not run it' fail on main's audit.mjs and pass now; the audit suite has 68 pass.
 <!-- SECTION:NOTES:END -->
