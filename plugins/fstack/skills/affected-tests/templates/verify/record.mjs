@@ -29,7 +29,7 @@ import {
 import { join } from 'node:path';
 import { CACHE_DIR } from '../heavy-lock.mjs';
 
-/** Beside the heavy lock, so every worktree and session shares the records. */
+/** Under this project's folder in ~/.cache, so every worktree and session of the project shares the records. */
 export const RECORDS_DIR = process.env.VERIFY_RECORDS ?? `${CACHE_DIR}/verified`;
 
 const MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000;

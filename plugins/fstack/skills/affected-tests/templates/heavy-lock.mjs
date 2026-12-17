@@ -16,9 +16,20 @@
  * nesting cannot deadlock: verify can start a heavy script, and a person can
  * still wrap a job in `flock` on this file by hand.
  *
- * The lock is a file under ~/.cache/<name>/, where <name> is the folder name
- * of the main checkout. Every worktree of the repository shares it.
- * HEAVY_LOCK_FILE sets another path, for example one that several projects share.
+ * The lock covers the whole machine: one lock for every project of this user,
+ * at ~/.cache/fstack-heavy-lock/heavy.lock. The folder names the practice and
+ * not the project, so the heavy jobs of two projects wait for each other, as
+ * do those of the worktrees of one project. HEAVY_LOCK_FILE sets another path.
+ *
+ * The lock decides whether any heavy job of this user runs, so only this user
+ * may control its folder and file. heavy-lock makes the folder with mode 700
+ * when it is missing, and the file with mode 600. It refuses, and runs
+ * nothing, when the folder or the file belongs to another user or another user
+ * can write it, or when either is a link. Such a user could replace the lock
+ * file, hold the lock to stop every heavy job, or point the path at another
+ * file. A path that HEAVY_LOCK_FILE sets is the person's own choice: heavy-lock
+ * makes its folder when missing and opens the file as it is, so a lock file of
+ * another user works there.
  *
  * It needs `flock` from util-linux, and reads /proc to find a holder above it.
  * Without `flock` it warns and runs the job with no lock.
@@ -38,6 +49,8 @@ import { spawnSync } from 'node:child_process';
 import {
   closeSync,
   constants,
+  fstatSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readdirSync,
@@ -64,10 +77,19 @@ export function projectName(cwd = HERE) {
   return basename(common) === '.git' ? basename(dirname(common)) : basename(common, '.git');
 }
 
-/** The folder this project's lock and verify records live in. Not under TMPDIR: every session must share it. */
+/**
+ * The folder this project's verify records live in. Every worktree of the
+ * project shares it. Not under TMPDIR: every session must share it.
+ */
 export const CACHE_DIR = `${homedir()}/.cache/${projectName()}`;
 
-export const LOCK_FILE = process.env.HEAVY_LOCK_FILE ?? `${CACHE_DIR}/heavy.lock`;
+/** The folder of the machine-wide lock. It names the practice, not the project, so every project shares it. */
+export const LOCK_DIR = `${homedir()}/.cache/fstack-heavy-lock`;
+
+/** The machine-wide lock, which every project of this user shares. */
+export const MACHINE_LOCK_FILE = `${LOCK_DIR}/heavy.lock`;
+
+export const LOCK_FILE = process.env.HEAVY_LOCK_FILE ?? MACHINE_LOCK_FILE;
 
 /** Set on a job that runs under the lock, so the jobs it starts know. */
 export const HELD = 'HEAVY_LOCK_HELD';
@@ -213,6 +235,71 @@ export function heldAbove(env = process.env, lockFile = LOCK_FILE, sys = SYSTEM)
   }
 }
 
+const uid = () => process.getuid?.() ?? null;
+
+/**
+ * Why the stat `stat` of the lock's folder or file is not safe for the
+ * machine-wide lock, or undefined when it is. `kind` is 'folder' or 'file'.
+ * `me` is this user's uid, and null where the system has none, such as on
+ * Windows, which leaves only the kind to check.
+ */
+export function unsafeReason(stat, kind, me = uid()) {
+  if (kind === 'folder' ? !stat.isDirectory() : !stat.isFile()) {
+    return stat.isSymbolicLink() ? 'is a link' : `is no ${kind === 'folder' ? 'folder' : 'regular file'}`;
+  }
+  if (me === null) return undefined;
+  if (stat.uid !== me) return `belongs to another user, uid ${stat.uid}`;
+  if ((stat.mode & 0o022) !== 0) return 'can be written by other users';
+  return undefined;
+}
+
+/** The lstat of `path`, or undefined when nothing is there. */
+function lstatOrNothing(path) {
+  try {
+    return lstatSync(path);
+  } catch (error) {
+    if (error.code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
+/**
+ * Open the lock file, and return its file descriptor. A path from
+ * HEAVY_LOCK_FILE opens as it is. The machine-wide lock opens only when this
+ * user alone controls its folder and file, as the header says. Throws an
+ * error whose message says why it did not open.
+ */
+function openLock() {
+  if (LOCK_FILE !== MACHINE_LOCK_FILE) {
+    mkdirSync(dirname(LOCK_FILE), { recursive: true });
+    // Read access is enough for flock, so a lock file of another user works.
+    return openSync(LOCK_FILE, constants.O_RDONLY | constants.O_CREAT);
+  }
+  // lstat first, so a link where the folder belongs, also one to a missing
+  // folder, is named as a link and not as an error of mkdir.
+  let stat = lstatOrNothing(LOCK_DIR);
+  if (!stat) {
+    mkdirSync(LOCK_DIR, { recursive: true, mode: 0o700 });
+    stat = lstatSync(LOCK_DIR);
+  }
+  const folder = unsafeReason(stat, 'folder');
+  if (folder) throw new Error(`the folder ${LOCK_DIR} ${folder}`);
+  let fd;
+  try {
+    // O_NOFOLLOW: a link in place of the file fails, and creates no file where it points.
+    fd = openSync(LOCK_FILE, constants.O_RDONLY | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
+  } catch (error) {
+    if (error.code === 'ELOOP') throw new Error('it is a link');
+    throw error;
+  }
+  const file = unsafeReason(fstatSync(fd), 'file');
+  if (file) {
+    closeSync(fd);
+    throw new Error(`it ${file}`);
+  }
+  return fd;
+}
+
 function say(message) {
   console.error(`heavy-lock: ${message}`);
 }
@@ -284,11 +371,12 @@ export function underLock(command, args) {
   if (probe) return notStarted(`flock to take the lock for the job ${job}`, probe);
   let fd;
   try {
-    mkdirSync(dirname(LOCK_FILE), { recursive: true });
-    // Read access is enough for flock, so a lock file of another user works.
-    fd = openSync(LOCK_FILE, constants.O_RDONLY | constants.O_CREAT);
+    fd = openLock();
   } catch (error) {
-    say(`could not open ${LOCK_FILE}: ${error.message}. Nothing ran.`);
+    const fix = LOCK_FILE === MACHINE_LOCK_FILE
+      ? ' Only this user may own and write the folder and the file of the machine-wide lock. Fix them, or set HEAVY_LOCK_FILE.'
+      : '';
+    say(`could not open ${LOCK_FILE}: ${error.message}. Nothing ran.${fix}`);
     return 1;
   }
   try {

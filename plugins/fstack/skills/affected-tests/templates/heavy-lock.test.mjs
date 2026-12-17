@@ -3,6 +3,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -26,6 +27,7 @@ import {
   lockHolders,
   parentPid,
   projectName,
+  unsafeReason,
 } from './heavy-lock.mjs';
 
 const MODULE = join(dirname(fileURLToPath(import.meta.url)), 'heavy-lock.mjs');
@@ -361,7 +363,8 @@ describe('the heavy-lock command', { skip: spawnSync('flock', ['--version']).err
   const dir = suiteFolder('heavy-lock-cli-');
   const lock = join(dir, 'heavy.lock');
   // No HELD from a verify that runs these tests, so the command takes its own lock.
-  const env = { ...process.env, [HELD]: '', HEAVY_LOCK_FILE: lock };
+  // HOME in the suite folder, so a run that ignored HEAVY_LOCK_FILE could not reach the user's real lock.
+  const env = { ...process.env, [HELD]: '', HEAVY_LOCK_FILE: lock, HOME: join(dir, 'home') };
   const heavyLock = (args, extra = {}) =>
     spawnSync('node', [MODULE, ...args], { env: { ...env, ...extra }, encoding: 'utf8' });
 
@@ -484,6 +487,214 @@ describe('the heavy-lock command', { skip: spawnSync('flock', ['--version']).err
   }
 });
 
+describe('unsafeReason', () => {
+  const me = 1000;
+  const stat = (kind, fields = {}) => ({
+    isDirectory: () => kind === 'folder',
+    isFile: () => kind === 'file',
+    isSymbolicLink: () => kind === 'link',
+    uid: me,
+    mode: 0o700,
+    ...fields,
+  });
+
+  it('is undefined for a folder or file of this user that no other user can write', () => {
+    assert.equal(unsafeReason(stat('folder'), 'folder', me), undefined);
+    assert.equal(unsafeReason(stat('file', { mode: 0o644 }), 'file', me), undefined);
+  });
+
+  it('names another owner, a mode that lets others write, a link and the wrong kind', () => {
+    assert.equal(unsafeReason(stat('folder', { uid: 0 }), 'folder', me), 'belongs to another user, uid 0');
+    assert.equal(unsafeReason(stat('file', { mode: 0o620 }), 'file', me), 'can be written by other users');
+    assert.equal(unsafeReason(stat('folder', { mode: 0o702 }), 'folder', me), 'can be written by other users');
+    assert.equal(unsafeReason(stat('link'), 'folder', me), 'is a link');
+    assert.equal(unsafeReason(stat('file'), 'folder', me), 'is no folder');
+    assert.equal(unsafeReason(stat('folder'), 'file', me), 'is no regular file');
+  });
+
+  it('checks only the kind where the system has no uid', () => {
+    assert.equal(unsafeReason(stat('folder', { uid: 0, mode: 0o777 }), 'folder', null), undefined);
+    assert.equal(unsafeReason(stat('link'), 'folder', null), 'is a link');
+  });
+});
+
+describe('the machine-wide lock', { skip: spawnSync('flock', ['--version']).error && 'flock was not found' }, () => {
+  const dir = suiteFolder('heavy-lock-machine-');
+  /**
+   * The environment of a run with HOME at `home` in the suite folder, so no
+   * test takes the real lock under the user's ~/.cache. It names no
+   * HEAVY_LOCK_FILE, no HELD from a verify that runs these tests, and no git
+   * variable that points git at another repository.
+   */
+  const envAt = (home) => ({
+    ...Object.fromEntries(
+      Object.entries(process.env).filter(([name]) => name !== 'HEAVY_LOCK_FILE' && !name.startsWith('GIT_')),
+    ),
+    HOME: join(dir, home),
+    [HELD]: '',
+  });
+  const machineLock = (home) => join(dir, home, '.cache', 'fstack-heavy-lock', 'heavy.lock');
+  const run = (home, args, extra = {}, script = MODULE) =>
+    spawnSync(process.execPath, [script, ...args], { env: { ...envAt(home), ...extra }, encoding: 'utf8' });
+
+  /** A git repository named `name`, with a copy of heavy-lock.mjs in its scripts folder, as a project has. */
+  function project(name) {
+    const scripts = join(dir, name, 'scripts');
+    mkdirSync(scripts, { recursive: true });
+    const init = spawnSync('git', ['init', '-q', join(dir, name)], { env: envAt('home'), encoding: 'utf8' });
+    if (init.status !== 0) throw new Error(init.stderr);
+    copyFileSync(MODULE, join(scripts, 'heavy-lock.mjs'));
+    return join(scripts, 'heavy-lock.mjs');
+  }
+
+  /** Starts `script` with `args` in the background, and keeps its stderr and its end. */
+  function start(script, args, extra = {}) {
+    const child = spawn(process.execPath, [script, ...args], {
+      env: { ...envAt('home'), ...extra },
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
+    const job = { child, stderr: '', ended: undefined };
+    child.stderr.on('data', (chunk) => (job.stderr += chunk));
+    child.once('exit', (code, signal) => (job.ended = signal ?? code));
+    job.closed = new Promise((resolve) => child.once('close', (code, signal) => resolve(signal ?? code)));
+    job.stop = () => {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    };
+    return job;
+  }
+
+  /** Waits until `done()` is true. Fails with `failure` when `job` ends first, or after 10 s. */
+  async function until(done, job, failure) {
+    const deadline = Date.now() + 10_000;
+    while (!done()) {
+      if (job.ended !== undefined) {
+        const status = await job.closed;
+        assert.fail(`${failure}: it ended with ${status}. Its stderr: ${job.stderr.trim() || '(none)'}`);
+      }
+      if (Date.now() > deadline) assert.fail(`${failure} within 10 s. Its stderr: ${job.stderr.trim() || '(none)'}`);
+      await sleep(20);
+    }
+  }
+
+  it('makes a job of a second project wait for the job of the first', async () => {
+    const first = project('project-a');
+    const second = project('project-b');
+    // Two projects, so a lock per project would be two locks.
+    assert.equal(projectName(dirname(first)), 'project-a');
+    assert.equal(projectName(dirname(second)), 'project-b');
+    const go = join(dir, 'go');
+    const startedA = join(dir, 'started-a');
+    const endedA = join(dir, 'ended-a');
+    const ranB = join(dir, 'ran-b');
+    // The first job ends when the test writes `go`, and not after a time that a busy machine can outrun.
+    // It also ends when the test folder is gone, or after 30 s, so a test that fails leaves no job behind.
+    const jobA =
+      `touch ${startedA}; i=0; ` +
+      `while [ ! -e ${go} ] && [ -d ${dir} ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i + 1)); done; touch ${endedA}`;
+    const a = start(first, ['sh', '-c', jobA]);
+    let b;
+    try {
+      await until(() => existsSync(startedA), a, 'the first job did not start');
+      // The second job marks that it ran, and fails when it runs before the first ended.
+      b = start(second, ['sh', '-c', `[ -e ${endedA} ] && touch ${ranB}`], { HEAVY_LOCK_WAIT_SECONDS: '30' });
+      await until(() => b.stderr.includes('Waiting for it'), b, 'the second job did not wait for the first');
+      assert.ok(b.stderr.includes(`another heavy job holds ${machineLock('home')}.`), b.stderr);
+      assert.equal(existsSync(ranB), false, 'the second job ran while the first held the lock');
+      writeFileSync(go, '');
+      assert.equal(await a.closed, 0, a.stderr);
+      assert.equal(await b.closed, 0, b.stderr);
+      assert.equal(existsSync(ranB), true, 'the second job did not run after the first ended');
+    } finally {
+      writeFileSync(go, '');
+      a.stop();
+      b?.stop();
+      await Promise.all([a.closed, b?.closed]);
+    }
+  });
+
+  it('makes its folder with mode 700 and its file with mode 600, also under a umask that lets others write', () => {
+    const result = run('home-new', ['true']);
+    assert.equal(result.status, 0, result.stderr);
+    // spawnSync cannot set a umask, so a shell sets it for a second home.
+    const loose = spawnSync('sh', ['-c', 'umask 000; exec "$0" "$@"', process.execPath, MODULE, 'true'], {
+      env: envAt('home-umask'),
+      encoding: 'utf8',
+    });
+    assert.equal(loose.status, 0, loose.stderr);
+    for (const home of ['home-new', 'home-umask']) {
+      assert.equal(statSync(dirname(machineLock(home))).mode & 0o777, 0o700, home);
+      assert.equal(statSync(machineLock(home)).mode & 0o777, 0o600, home);
+    }
+  });
+
+  it('takes the path of HEAVY_LOCK_FILE instead, and makes no machine-wide lock', () => {
+    const own = join(dir, 'own.lock');
+    const result = run('home-own', ['sh', '-c', `flock --nonblock ${own} true; echo $?`], { HEAVY_LOCK_FILE: own });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), '1', 'the lock at HEAVY_LOCK_FILE was free while the job ran');
+    assert.equal(existsSync(dirname(machineLock('home-own'))), false);
+  });
+
+  for (const [what, prepare, reason] of [
+    [
+      'a folder that other users can write',
+      (folder) => {
+        mkdirSync(folder, { recursive: true });
+        chmodSync(folder, 0o777);
+      },
+      `the folder FOLDER can be written by other users`,
+    ],
+    [
+      'a folder that is a link',
+      (folder) => {
+        const real = `${folder}-real`;
+        mkdirSync(real, { recursive: true, mode: 0o700 });
+        symlinkSync(real, folder);
+      },
+      `the folder FOLDER is a link`,
+    ],
+    [
+      'a folder that is a link to a missing folder, and makes no folder where it points',
+      (folder) => {
+        mkdirSync(dirname(folder), { recursive: true });
+        symlinkSync(`${folder}-target`, folder);
+      },
+      `the folder FOLDER is a link`,
+    ],
+    [
+      'a lock file that other users can write',
+      (folder) => {
+        mkdirSync(folder, { recursive: true, mode: 0o700 });
+        writeFileSync(join(folder, 'heavy.lock'), '');
+        chmodSync(join(folder, 'heavy.lock'), 0o666);
+      },
+      'it can be written by other users',
+    ],
+    [
+      'a lock file that is a link, and creates no file where it points',
+      (folder) => {
+        mkdirSync(folder, { recursive: true, mode: 0o700 });
+        symlinkSync(`${folder}-target`, join(folder, 'heavy.lock'));
+      },
+      'it is a link',
+    ],
+  ]) {
+    it(`refuses ${what}, and runs nothing`, () => {
+      const home = `home-${randomUUID().slice(0, 8)}`;
+      const folder = dirname(machineLock(home));
+      prepare(folder);
+      const marker = join(dir, home, 'ran');
+      const result = run(home, ['sh', '-c', `touch ${marker}`]);
+      assert.equal(result.status, 1, result.stderr);
+      const said = `heavy-lock: could not open ${machineLock(home)}: ${reason.replace('FOLDER', folder)}. Nothing ran.`;
+      assert.ok(result.stderr.includes(said), result.stderr);
+      assert.match(result.stderr, /Fix them, or set HEAVY_LOCK_FILE\./);
+      assert.equal(existsSync(marker), false);
+      assert.equal(existsSync(`${folder}-target`), false);
+    });
+  }
+});
+
 describe('a job that cannot start', { skip: spawnSync('flock', ['--version']).error && 'flock was not found' }, () => {
   const dir = suiteFolder('heavy-lock-start-');
   const lock = join(dir, 'heavy.lock');
@@ -497,7 +708,8 @@ describe('a job that cannot start', { skip: spawnSync('flock', ['--version']).er
     symlinkSync(flockPath, join(onlyFlock, 'flock'));
     mkdirSync(empty);
   });
-  const env = { ...process.env, [HELD]: '', HEAVY_LOCK_FILE: lock };
+  // HOME in the suite folder, so a run that ignored HEAVY_LOCK_FILE could not reach the user's real lock.
+  const env = { ...process.env, [HELD]: '', HEAVY_LOCK_FILE: lock, HOME: join(dir, 'home') };
   /** Runs the command with an absolute node, so PATH can leave out everything else. */
   const heavyLock = (args, extra = {}) =>
     spawnSync(process.execPath, [MODULE, ...args], { env: { ...env, ...extra }, encoding: 'utf8' });
@@ -558,7 +770,8 @@ describe('a job that a signal ends', { skip: spawnSync('flock', ['--version']).e
   const lock = join(dir, 'heavy.lock');
   const empty = join(dir, 'empty');
   before(() => mkdirSync(empty));
-  const env = { ...process.env, [HELD]: '', HEAVY_LOCK_FILE: lock };
+  // HOME in the suite folder, so a run that ignored HEAVY_LOCK_FILE could not reach the user's real lock.
+  const env = { ...process.env, [HELD]: '', HEAVY_LOCK_FILE: lock, HOME: join(dir, 'home') };
   const heavyLock = (args, extra = {}) =>
     spawnSync(process.execPath, [MODULE, ...args], { env: { ...env, ...extra }, encoding: 'utf8' });
   /** A job that ends itself with `signal`, so no test waits for a kill from outside. */
