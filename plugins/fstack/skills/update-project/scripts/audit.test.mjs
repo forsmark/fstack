@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { after, test } from 'node:test';
-import { AFFECTED_TEMPLATES, NEW_PROJECT_TEMPLATES, audit, compareVersions, definitionOfDone, designLoopSection, fingerprint, fingerprintIn, format, hasTestRunner, mergeStyle, moduleNames, oneTestCommand, pluginEnabled, testTitles, withoutComments, withoutFormatting } from './audit.mjs';
+import { AFFECTED_TEMPLATES, MERGE_HOOK, NEW_PROJECT_TEMPLATES, audit, compareVersions, definitionOfDone, designLoopSection, fingerprint, fingerprintIn, format, hasTestRunner, mergeStyle, moduleNames, oneTestCommand, pluginEnabled, testTitles, withoutComments, withoutFormatting } from './audit.mjs';
+
+// git and the audit run with no global or system config of the developer, such as a core.hooksPath.
+process.env.GIT_CONFIG_GLOBAL = '/dev/null';
+process.env.GIT_CONFIG_NOSYSTEM = '1';
 
 const scratch = mkdtempSync(join(tmpdir(), 'update-project-'));
 after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -63,7 +67,18 @@ function fullRepo(vendored = '0.3.0') {
   cpSync(AFFECTED_TEMPLATES, join(dir, 'scripts'), { recursive: true });
   write(dir, '.claude/settings.json', readFileSync(join(NEW_PROJECT_TEMPLATES, 'settings.json'), 'utf8'));
   write(dir, 'backlog/config.yml', 'remote_operations: false\ndefinition_of_done:\n  - "`node scripts/verify.mjs --affected` passes"\n');
+  installHook(dir);
   return dir;
+}
+
+/** Installs the merge hook in a repo with the command in the hook's header. */
+function installHook(dir) {
+  const command = readFileSync(MERGE_HOOK, 'utf8')
+    .split('\n')
+    .filter((line) => /^# {3}/.test(line))
+    .map((line) => line.slice('#   '.length))
+    .join('\n');
+  execFileSync('sh', ['-c', command], { cwd: dir });
 }
 
 test('compareVersions orders by each number', () => {
@@ -268,10 +283,43 @@ test('a verify.mjs that names the check only in a comment does not run it', () =
   assert.equal(states(result, 'affected-tests')['protected-configs'], 'missing');
 });
 
-test('AGENTS.md without the check before a merge misses that rule', () => {
+test('AGENTS.md without the merge hook misses the rule on the check before a merge', () => {
   const dir = fullRepo();
-  edit(dir, 'AGENTS.md', (text) => text.replace(/^.*protected-configs\.mjs --branch.*\n/m, ''));
+  assert.equal(states(audit(dir, env()), 'agent-files')['rule-config-merge'], 'ok');
+  edit(dir, 'AGENTS.md', (text) => text.replace(/^.*merge-hook\.sh.*\n/gm, ''));
   assert.equal(states(audit(dir, env()), 'agent-files')['rule-config-merge'], 'missing');
+});
+
+test('AGENTS.md that keeps the check by hand before a merge has the rule too', () => {
+  const dir = fullRepo();
+  edit(dir, 'AGENTS.md', (text) =>
+    text.replace(/^.*merge-hook\.sh.*\n/gm, '').replace('## Protected configs\n', '## Protected configs\n\n- Before each `git merge`, the session that merges runs `node scripts/verify/protected-configs.mjs --branch <branch>` in the main checkout.\n'),
+  );
+  assert.equal(states(audit(dir, env()), 'agent-files')['rule-config-merge'], 'ok');
+});
+
+test('a clone without the merge hook misses it, and an older, a foreign or a skipped hook is a gap too', () => {
+  const dir = fullRepo();
+  const hook = join(dir, '.git/hooks/prepare-commit-msg');
+  const state = () => affectedCheck(audit(dir, env()), 'merge-hook');
+  assert.equal(state().state, 'ok');
+  rmSync(hook);
+  assert.equal(state().state, 'missing');
+  assert.match(state().detail, /no merge hook/);
+  installHook(dir);
+  chmodSync(hook, 0o644);
+  assert.equal(state().state, 'missing');
+  assert.match(state().detail, /not executable/);
+  chmodSync(hook, 0o755);
+  writeFileSync(hook, readFileSync(MERGE_HOOK, 'utf8').replace('merge hook: checks the merge', 'merge hook: checked the merge'));
+  assert.equal(state().state, 'old');
+  writeFileSync(hook, '#!/bin/sh\nexec commitizen-hook "$@"\n');
+  assert.equal(state().state, 'differs');
+  assert.match(state().detail, /hook of its own/);
+  installHook(dir);
+  execFileSync('git', ['config', 'core.hooksPath', '.husky'], { cwd: dir });
+  assert.equal(state().state, 'differs');
+  assert.match(state().detail, /core\.hooksPath sends git to \.husky/);
 });
 
 test('AGENTS.md without the command for one test misses that rule', () => {
@@ -410,6 +458,10 @@ test('the protected configs must cover verify, the guard and the modules that ve
   listed(`${list.replace(/^scripts\/heavy-lock\.mjs\n/m, '')}scripts/heavy-lock.mjs version\n`);
   assert.equal(state().state, 'missing');
   assert.match(state().detail, /does not protect scripts\/heavy-lock\.mjs,/);
+  // A list from before the merge hook leaves its source open.
+  listed(list.replace(/^scripts\/verify\/merge-hook\.sh\n/m, ''));
+  assert.equal(state().state, 'missing');
+  assert.match(state().detail, /does not protect scripts\/verify\/merge-hook\.sh,/);
   // A glob covers them too.
   listed(`${list.replace(/^scripts\/heavy-lock\.mjs\n/m, '').replace(/^scripts\/verify\/record\.mjs\n/m, '')}scripts/**/*.mjs\n`);
   assert.equal(state().state, 'ok');

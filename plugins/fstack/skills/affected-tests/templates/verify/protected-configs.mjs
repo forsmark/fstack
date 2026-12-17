@@ -10,9 +10,13 @@
  *   node scripts/verify/protected-configs.mjs --branch <branch> [--base <ref>]
  *
  * checks a branch from a clean checkout of the base, with the base's copy of
- * this code and of the list. The base defaults to HEAD. The session that
- * merges runs it before each `git merge`, also when a pass record exists: the
- * branch's own verify runs the branch's own code, and a branch can change it.
+ * this code and of the list. The base defaults to HEAD. It runs before each
+ * merge, also when a pass record exists: the branch's own verify runs the
+ * branch's own code, and a branch can change it. The merge hook,
+ * verify/merge-hook.sh, runs it on each merge commit in the main checkout,
+ * from a copy of HEAD's file outside the checkout, with
+ * `--as scripts/verify/protected-configs.mjs`: a copy that `--as` names runs
+ * only when its text equals the base's copy at that path.
  * It exits 0 when the branch passes, 1 when it changes a protected config
  * without approval, and 2 when it cannot check, such as when a git command
  * that it needs fails, when the check itself throws, or when the branch forked
@@ -75,8 +79,9 @@ const HERE = dirname(fileURLToPath(import.meta.url));
  * in `folder`: the list, the approvals, this module, and verify.mjs with
  * heavy-lock.mjs in the folder above. record.mjs beside this module counts too:
  * verify.mjs runs it and heavy-lock.mjs before any check, so the list protects
- * them. A file among them never counts as a config of the repo, so a new
- * project that holds them still adds its first configs without approval.
+ * them. So does merge-hook.sh, the merge hook that runs this check. A file
+ * among them never counts as a config of the repo, so a new project that holds
+ * them still adds its first configs without approval.
  */
 export function guardPaths(root, folder = HERE) {
   const from = (file) => relative(root, join(folder, file)).split('\\').join('/');
@@ -89,6 +94,7 @@ export function guardPaths(root, folder = HERE) {
       from('../verify.mjs'),
       from('../heavy-lock.mjs'),
       from('record.mjs'),
+      from('merge-hook.sh'),
     ],
   };
 }
@@ -518,7 +524,13 @@ function checkBranch(args) {
     return fail(`${branchRef} is the checked-out HEAD or the base. Run it in the main checkout, on the base, before the merge.`);
   }
   // This file must be the base's copy, so the code that checks is code the branch did not change.
-  const self = relative(realpathSync(root), realpathSync(fileURLToPath(import.meta.url))).split('\\').join('/');
+  // `--as` names the path of the base's copy for a copy outside the checkout, such as the one that
+  // the merge hook takes from HEAD: its text must equal that copy's, and the list beside that copy counts.
+  // merge-hook.sh finds the next call in HEAD's copy to tell a copy that takes --as from an older one.
+  const as = valueOf('--as');
+  const asGiven = args.some((arg) => arg === '--as' || arg.startsWith('--as='));
+  if (asGiven && (!as || as.startsWith('--'))) return fail('--as needs the path of the check, such as --as scripts/verify/protected-configs.mjs.');
+  const self = as ?? relative(realpathSync(root), realpathSync(fileURLToPath(import.meta.url))).split('\\').join('/');
   const atBase = self.startsWith('../') ? null : textAt(root, baseCommit, self);
   if (atBase === null) {
     // A copy that the base does not hold, such as a worktree's, could be any code. The base's own copy decides.
@@ -533,7 +545,8 @@ function checkBranch(args) {
   }
   const mergeBase = gitOrNone(root, ['merge-base', baseCommit, commit])?.trim();
   if (!mergeBase) return fail(`${branchRef} has no common commit with ${baseRef}.`);
-  const paths = guardPaths(realpathSync(root), dirname(realpathSync(fileURLToPath(import.meta.url))));
+  const folder = as ? join(realpathSync(root), dirname(as)) : dirname(realpathSync(fileURLToPath(import.meta.url)));
+  const paths = guardPaths(realpathSync(root), folder);
   // HEAD by a name that a merge can take: the checked-out branch, or the short commit when HEAD is detached.
   const headName = head ? gitOrNone(root, ['symbolic-ref', '--short', '--quiet', 'HEAD'])?.trim() || head.slice(0, 12) : null;
   const baseName = baseRef === 'HEAD' ? headName : baseRef;

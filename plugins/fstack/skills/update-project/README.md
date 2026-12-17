@@ -14,8 +14,9 @@ the practice, part by part: the agent files, the ignored files, OpenSpec, the
 spec checks, affected tests and Backlog.md. It also reports the stack, but
 never changes it. A project opts in to the design loop of the
 [design-loop](../design-loop/README.md) skill, so the audit checks that part
-only in a repo whose `AGENTS.md` has the section "Design loop". The affected-tests part covers the protected configs, and
-the ask rules in `.claude/settings.json` that guard their approvals.
+only in a repo whose `AGENTS.md` has the section "Design loop". The affected-tests part covers the protected configs, the
+ask rules in `.claude/settings.json` that guard their approvals, and the merge
+hook that each clone installs.
 
 `/fstack:update-project` asks which parts to adopt. It adopts each one on the
 branch `chore/fstack-update`, with one commit per part, and adds to the repo's

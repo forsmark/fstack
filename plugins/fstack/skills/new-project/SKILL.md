@@ -13,7 +13,7 @@ The result:
 
 ```
 <project>/
-  .git/                     branch main, one commit
+  .git/                     branch main, one commit, and the merge hook
   .gitignore
   AGENTS.md                 what the project is, commands, the OpenSpec rule, merges, words,
                             and the design loop when the owner opts in
@@ -137,7 +137,20 @@ mkdir -p .claude
 cp ${CLAUDE_SKILL_DIR}/templates/settings.json .claude/settings.json
 ```
 
-verify now checks the protected configs: it fails when a branch changes a lint, format or compiler config, `.gitignore`, which Prettier reads, the vendored spec-checks CLI, the `checks`, `extra` and `baseRefs` keys of `openspec/checks.json`, or the guard itself with `scripts/heavy-lock.mjs` and `scripts/verify/record.mjs`, without the owner's approval. The CLI, `openspec/checks.json`, `.gitignore` and the guard's files count as no config, so they leave the first configs open. An edit of `.gitignore` still waits for the owner. Leave `scripts/verify/protected-configs.txt` as it is. The repo has no config yet, so the first stack change adds its configs as first configs. The `AGENTS.md` template already holds the rule on approvals, and the rule that the session that merges runs `node scripts/verify/protected-configs.mjs --branch <branch>` before each merge.
+Then install the merge hook, so each merge into `main` runs the protected-config check of `main` by itself:
+
+```bash
+if [ -n "$(git config core.hooksPath)" ]; then
+  echo "core.hooksPath is set, so git reads no hook from the repo's own hooks folder. Ask the owner." >&2; false
+else
+  hooks="$(git rev-parse --git-common-dir)/hooks" && mkdir -p "$hooks" &&
+    cp scripts/verify/merge-hook.sh "$hooks/prepare-commit-msg" && chmod +x "$hooks/prepare-commit-msg"
+fi
+```
+
+A new repo has no `core.hooksPath`, so the command installs the hook. git keeps hooks out of a clone, so a fresh clone installs the hook again with the same command, from the header of `scripts/verify/merge-hook.sh`. `AGENTS.md` says so.
+
+verify now checks the protected configs: it fails when a branch changes a lint, format or compiler config, `.gitignore`, which Prettier reads, the vendored spec-checks CLI, the `checks`, `extra` and `baseRefs` keys of `openspec/checks.json`, or the guard itself with `scripts/heavy-lock.mjs` and `scripts/verify/record.mjs`, without the owner's approval. The CLI, `openspec/checks.json`, `.gitignore` and the guard's files count as no config, so they leave the first configs open. An edit of `.gitignore` still waits for the owner. Leave `scripts/verify/protected-configs.txt` as it is. The repo has no config yet, so the first stack change adds its configs as first configs. The `AGENTS.md` template already holds the rule on approvals, and the rule on the merge hook, which runs `node scripts/verify/protected-configs.mjs --branch <branch>` with the code of `main` before each merge commit.
 
 Leave CONFIG in `scripts/verify.mjs` as it is. Its base is `main`, for local merges. Keep the spec checks out of `CONFIG.checks`: verify finds the CLI that step 7 vendored, and runs `node tools/spec-checks/bin/spec-checks verify` by itself, after `CONFIG.checks` and before the tests, in the full and the affected run. It fails when `openspec/checks.json` exists and the CLI does not. AGENTS.md also lists the spec checks as their own command. The first OpenSpec change fills in the lint, typecheck and test commands, because the stack does not exist yet. Until then the full `verify.mjs` runs the spec checks and stops at the test step.
 
@@ -150,6 +163,7 @@ node tools/spec-checks/bin/spec-checks verify
 node --test "scripts/**/*.test.mjs"
 openspec validate --specs --strict
 backlog doctor
+cmp scripts/verify/merge-hook.sh "$(git rev-parse --git-common-dir)/hooks/prepare-commit-msg"
 ```
 
 The spec checks say "no base" until `main` has a commit. Step 10 makes the first one, so that is expected.

@@ -43,7 +43,8 @@ const AGENT_RULES = [
   { id: 'rule-worktrees', what: 'worktrees go in .claude/worktrees/', test: /\.claude\/worktrees/ },
   // rule-merges is read with namesMerges in agentFilesPart.
   { id: 'rule-config-approvals', what: 'only the session that talks with the owner approves a protected config change', test: /config-approvals/ },
-  { id: 'rule-config-merge', what: 'the session that merges checks the protected configs from the base first', test: /protected-configs\.mjs --branch/ },
+  // The merge hook, or, in a repo whose hooks cannot hold it, the session that merges runs the check by hand.
+  { id: 'rule-config-merge', what: 'each merge runs the protected-config check of the base, through the merge hook or by hand', test: /merge-hook\.sh|protected-configs\.mjs --branch/ },
   { id: 'rule-word-checks', what: 'a word that conflicts with the glossary, or is vague, goes to the owner', test: /propose one exact term/ },
   { id: 'rule-glossary-content', what: 'the glossary holds only domain words, each defined in one or two sentences', test: /general programming terms/ },
   { id: 'rule-characters', what: 'invisible characters are written as braced escapes', test: /braced escape|\\u\{/ },
@@ -682,6 +683,7 @@ function affectedTestsPart(repo) {
   const ignores = gitignoreProtectedCheck(repo);
   if (ignores) checks.push(ignores);
   checks.push(askRuleCheck(repo));
+  checks.push(mergeHookCheck(repo));
   const base = /^\s*base:\s*['"]([^'"]+)['"]/m.exec(verify);
   checks.push(baseCheck('scripts/verify.mjs', base ? base[1] : null, mergeStyle(agentText(repo))));
   return checks;
@@ -706,10 +708,10 @@ export const VENDORED_CLI = 'tools/spec-checks/bin/spec-checks';
 export const SPEC_CHECKS_KEYS = ['checks', 'extra', 'baseRefs'];
 
 /**
- * The files that verify runs before any check, and the guard. An early exit in
- * one of them passes verify with no check run, so the list protects each as a
- * whole file. verify/affected.mjs stays open, because agents add EXTRA_TESTS
- * entries there.
+ * The files that verify runs before any check, and the guard with the source
+ * of the merge hook. An early exit in one of them passes verify or the merge
+ * hook with no check run, so the list protects each as a whole file.
+ * verify/affected.mjs stays open, because agents add EXTRA_TESTS entries there.
  */
 export const VERIFY_RUNS = [
   'scripts/verify.mjs',
@@ -717,6 +719,7 @@ export const VERIFY_RUNS = [
   'scripts/verify/record.mjs',
   'scripts/verify/protected-configs.mjs',
   'scripts/verify/protected-configs.txt',
+  'scripts/verify/merge-hook.sh',
 ];
 
 /**
@@ -759,7 +762,7 @@ function verifyProtectedCheck(repo) {
   const open = VERIFY_RUNS.filter((path) => protectionOf(list, path)?.keys.length !== 0);
   return open.length === 0
     ? check('verify-protected', 'ok', 'scripts/verify/protected-configs.txt protects verify, the guard and the modules that verify runs')
-    : check('verify-protected', 'missing', `scripts/verify/protected-configs.txt does not protect ${open.join(', ')}, so a branch can make verify exit 0 with no check run`);
+    : check('verify-protected', 'missing', `scripts/verify/protected-configs.txt does not protect ${open.join(', ')}, so a branch can make verify or the merge hook that a clone installs exit 0 with no check run`);
 }
 
 /** A root and a nested .gitignore: the list must protect both as whole files. */
@@ -781,6 +784,34 @@ function gitignoreProtectedCheck(repo) {
   return open.length === 0
     ? check('gitignore-protected', 'ok', 'scripts/verify/protected-configs.txt protects .gitignore at any depth, which Prettier reads')
     : check('gitignore-protected', 'missing', `scripts/verify/protected-configs.txt does not protect ${open.join(', ')}, so a branch can turn the format check off for a file by listing it there, as Prettier skips each file that .gitignore lists`);
+}
+
+/** The template of the merge hook, which each clone installs as its prepare-commit-msg hook. */
+export const MERGE_HOOK = join(AFFECTED_TEMPLATES, 'verify', 'merge-hook.sh');
+
+/**
+ * Whether git runs the merge hook before a merge commit in this clone: the
+ * repo's own hooks folder holds the template as prepare-commit-msg, and the
+ * file is executable. git keeps hooks out of a clone, so each clone installs
+ * it. core.hooksPath moves the hooks to another folder, and a versioned one
+ * would let the merged branch's copy of the hook run.
+ */
+function mergeHookCheck(repo) {
+  const hooksPath = run('git', ['config', '--get', 'core.hooksPath'], repo);
+  if (hooksPath) {
+    return check('merge-hook', 'differs', `core.hooksPath sends git to ${hooksPath} for its hooks. The merge hook belongs in the repo's own hooks folder: git runs a hook in a versioned folder from the merged branch's copy.`);
+  }
+  const where = run('git', ['rev-parse', '--git-path', 'hooks/prepare-commit-msg'], repo);
+  const file = where ? resolve(repo, where) : null;
+  const text = file ? read(file) : null;
+  if (text == null) return check('merge-hook', 'missing', 'the clone has no merge hook, so a merge does not run the protected-config check of the base by itself');
+  if (text !== readFileSync(MERGE_HOOK, 'utf8')) {
+    return /^# The merge hook\./m.test(text)
+      ? check('merge-hook', 'old', 'the prepare-commit-msg hook is an older copy of the merge hook')
+      : check('merge-hook', 'differs', 'the clone has a prepare-commit-msg hook of its own, so the merge hook has no place there');
+  }
+  if ((statSync(file).mode & 0o111) === 0) return check('merge-hook', 'missing', 'the merge hook is not executable, so git skips it');
+  return check('merge-hook', 'ok', 'the merge hook runs the protected-config check of the base before each merge commit');
 }
 
 /** Whether the project's .claude/settings.json asks the owner before an edit of the approvals. */
