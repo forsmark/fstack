@@ -27,6 +27,12 @@
  * runs out, and 127 when the job, or the flock or sh that runs it, cannot
  * start, such as for ENOENT or E2BIG. A message on stderr names the job and the
  * error. A job that sh cannot find gets sh's own message and status 127.
+ *
+ * When a signal ends the job, it names the signal on stderr and exits 128 plus
+ * the signal's number, as a shell does. So does a signal that ends the flock
+ * or the sh that runs the job. Under the lock, sh runs the job and turns its
+ * signal into that status, so a job that exits 129 to 159 by itself reads as
+ * ended by a signal there.
  */
 import { spawnSync } from 'node:child_process';
 import {
@@ -38,7 +44,7 @@ import {
   readFileSync,
   statSync,
 } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, constants as osConstants } from 'node:os';
 import { basename, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -217,6 +223,20 @@ function notStarted(what, error) {
   return NOT_STARTED;
 }
 
+/**
+ * Says that `signal`, such as SIGTERM, ended `what`, and returns 128 plus the
+ * signal's number, as a shell does. `more` ends the message.
+ */
+function endedBy(what, signal, more = '') {
+  const status = 128 + osConstants.signals[signal];
+  say(`${what} was ended by ${signal}, so heavy-lock exits ${status}.${more}`);
+  return status;
+}
+
+/** The name of the signal with `number`, or undefined when no signal has it. */
+const signalNamed = (number) =>
+  Object.keys(osConstants.signals).find((name) => osConstants.signals[name] === number);
+
 /** The job as a person types it, for a message. */
 const jobText = (command, args) => `\`${[command, ...args].join(' ')}\``;
 
@@ -227,6 +247,7 @@ const jobText = (command, args) => `\`${[command, ...args].join(' ')}\``;
 function runUnlocked(command, args, env = process.env) {
   const ran = spawnSync(command, args, { stdio: 'inherit', env });
   if (ran.error) return notStarted(`the job ${jobText(command, args)}`, ran.error);
+  if (ran.signal) return endedBy(`the job ${jobText(command, args)}`, ran.signal);
   return ran.status ?? 1;
 }
 
@@ -292,6 +313,9 @@ export function underLock(command, args) {
         return TIMED_OUT;
       }
     }
+    if (taken.signal) {
+      return endedBy(`flock, which waited for the lock for the job ${job},`, taken.signal, ' Nothing ran.');
+    }
     if (taken.status !== 0) {
       say(`flock could not take ${LOCK_FILE}. Nothing ran.`);
       return taken.status ?? 1;
@@ -301,6 +325,10 @@ export function underLock(command, args) {
       env,
     });
     if (held.error) return notStarted(`sh to run the job ${job}`, held.error);
+    if (held.signal) return endedBy(`the sh that ran the job ${job}`, held.signal);
+    // sh gives 128 plus the number of the signal that ended the job.
+    const signal = held.status > 128 ? signalNamed(held.status - 128) : undefined;
+    if (signal) endedBy(`the job ${job}`, signal);
     return held.status ?? 1;
   } finally {
     closeSync(fd);
