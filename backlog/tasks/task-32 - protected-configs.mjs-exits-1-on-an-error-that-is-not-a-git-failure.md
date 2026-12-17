@@ -1,10 +1,11 @@
 ---
 id: TASK-32
 title: protected-configs.mjs exits 1 on an error that is not a git failure
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@worker-32'
 created_date: '2026-12-16T10:51:24Z'
-updated_date: '2026-12-17T07:50:27Z'
+updated_date: '2026-12-17T07:51:38Z'
 labels:
   - practice
 dependencies: []
