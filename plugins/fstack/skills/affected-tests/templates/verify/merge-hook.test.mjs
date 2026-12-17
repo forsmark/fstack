@@ -482,6 +482,23 @@ describe("a project's own prepare-commit-msg hook", () => {
     assert.equal(readlinkSync(r.hook()), '../../tools/hook.sh');
   });
 
+  it('waits for the lock of another install, and then names it, writes nothing and leaves the lock', () => {
+    const r = repo({ install: false });
+    mkdirSync(dirname(r.hook()), { recursive: true });
+    writeFileSync(r.hook(), OWN, { mode: 0o755 });
+    const lock = `${r.hook()}.lock`;
+    mkdirSync(lock);
+    const hooks = () => readdirSync(dirname(r.hook())).sort();
+    const before = hooks();
+    const installed = spawnSync('sh', ['-c', INSTALL], { cwd: r.root, encoding: 'utf8', env: { ...gitEnv, MERGE_HOOK_LOCK_WAIT: '0' } });
+    assert.equal(installed.status, 1, installed.stdout + installed.stderr);
+    assert.match(installed.stderr, /^merge hook: another install holds \.git\/hooks\/prepare-commit-msg\.lock\. When no install runs, remove that folder, and install again\.$/m);
+    assert.deepEqual(hooks(), before, 'the hooks folder is as it was');
+    assert.equal(readFileSync(r.hook(), 'utf8'), OWN);
+    assert.ok(statSync(lock).isDirectory(), 'the lock of the other install stays');
+    assert.equal(r.config('merge.ff'), '');
+  });
+
   it('runs two installs at once in a clone with a project hook: both pass, and the project hook stays', async () => {
     for (let round = 0; round < 8; round++) {
       const r = repo({ install: false });

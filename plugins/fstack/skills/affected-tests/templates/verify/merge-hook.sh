@@ -34,6 +34,8 @@
 #   prepare-commit-msg hook there calls the merge hook. It names the line to
 #   add, as the first line of that hook.
 # - another install holds the lock for ten seconds, or a step failed.
+#   MERGE_HOOK_LOCK_WAIT sets another wait, in whole seconds, such as 0 in a
+#   test.
 #
 # git runs prepare-commit-msg before each commit: the merge commit of
 # `git merge`, and the `git commit` that ends a merge after a conflict or
@@ -77,10 +79,12 @@ install_hook() {
   tmp=
   did=
   # One install at a time: verify runs it in each worktree, and they share the hooks folder.
+  wait=${MERGE_HOOK_LOCK_WAIT:-10}
+  case $wait in '' | *[!0-9]*) wait=10 ;; esac
   tries=0
   until mkdir "$lock" 2>/dev/null; do
     tries=$((tries + 1))
-    if [ "$tries" -ge 100 ]; then
+    if [ "$tries" -gt $((wait * 10)) ]; then
       echo "merge hook: another install holds $lock. When no install runs, remove that folder, and install again." >&2
       return 1
     fi
