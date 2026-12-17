@@ -29,7 +29,7 @@ A project can name these scripts in another way. Its `AGENTS.md` or `CLAUDE.md` 
 4. When it fails, repair the cause, commit, and run the affected verify again. When the repair changed the list, the gate refuses the run. Run the affected list again, read it, then run the affected verify. When verify refuses a protected config, fix the code instead, or report the config change that you need, as [Protected configs](#protected-configs) says.
 5. Report the affected list, each run of its own from step 2, and the last line of the affected verify. That line says whether verify recorded the pass.
 
-When the affected list runs tests instead of printing a list, the project's `verify.mjs` is older than `--list`. Count that run as the affected verify of step 3, and do not run it again. Tell the owner that the templates hold newer copies. The project owns its copies, so the owner merges the new code by hand into each file that differs from its template, and keeps CONFIG and the layout. It also takes the template's `fstack template` line, so the update-project audit sees the new version. `verify.mjs`, `heavy-lock.mjs`, `verify/record.mjs` and `verify/protected-configs.mjs` are protected configs, so the owner approves the merge of each, as [Approve a change](#approve-a-change) says. `diff -r <the templates folder> scripts/` lists those files. Merge all of them together: the tests fail when only some change.
+When the affected list runs tests instead of printing a list, the project's `verify.mjs` is older than `--list`. Count that run as the affected verify of step 3, and do not run it again. Tell the owner that the templates hold newer copies. The project owns its copies, so the owner merges the new code by hand into each file that differs from its template, and keeps CONFIG and the layout. It also takes the template's `fstack template` line, so the update-project audit sees the new version. `verify.mjs`, `heavy-lock.mjs`, `verify/record.mjs`, `verify/protected-configs.mjs` and `verify/merge-hook.sh` are protected configs, so the owner approves the merge of each, as [Approve a change](#approve-a-change) says. `diff -r <the templates folder> scripts/` lists those files. Merge all of them together: the tests fail when only some change.
 
 A pass on a clean tree leaves a record, when the branch holds the newest commit of the base. A branch behind its base gets no record, because the merge would hold code that the run did not test. A merge step that finds the record skips its own run on the same tree and base.
 
@@ -58,14 +58,14 @@ The check refuses every edit, delete, rename or mode change of a protected file 
 - `package.json`, by key: `eslintConfig`, `prettier`, and the `lint`, `format` and `typecheck` scripts. The rest of the file changes with the dependencies, so it stays out.
 - The vendored spec-checks CLI: `tools/spec-checks/**`. verify runs it, so a stub in its place would pass every spec check.
 - `openspec/checks.json`, by key: `checks`, `extra` and `baseRefs`. An empty `checks` or `extra` makes the CLI check nothing, and a `baseRefs` of `HEAD` makes it compare the branch with itself. The rest of the file, such as `coverage.adapters`, changes with the stack, so it stays out.
-- The guard itself: `scripts/verify.mjs`, whose CONFIG.checks runs lint and typecheck, `scripts/verify/protected-configs.mjs` and the list.
+- The guard itself: `scripts/verify.mjs`, whose CONFIG.checks runs lint and typecheck, `scripts/verify/protected-configs.mjs`, the list, and `scripts/verify/merge-hook.sh`, the source of the merge hook.
 - The modules that `verify.mjs` imports and runs before any check: `scripts/heavy-lock.mjs` and `scripts/verify/record.mjs`. An early exit in one of them passes verify with no check run. They count among the guard's own files, so they leave the first configs open.
 
 The list leaves out `turbo.json` and the configs of Vite, Vitest, Jest and Playwright, as their edits are ordinary work. It also leaves out `scripts/verify/affected.mjs`, where agents add EXTRA_TESTS entries, though `verify.mjs` imports it too. A config can import another file, such as `./eslint/rules.js`. That file is open until the project lists it. A project adds a line for each file it wants held.
 
 A glob without a `/` matches the file name at any depth. A glob with one matches from the root. Keys after a JSON file's glob protect only those keys. When several lines match a file, a line without keys protects the whole file. Otherwise the file's protected keys are those of every matching line.
 
-A later change to CONFIG in `scripts/verify.mjs` or to `baseRefs` of `openspec/checks.json`, a merge of a newer template into `verify.mjs`, `heavy-lock.mjs`, `verify/record.mjs` or `verify/protected-configs.mjs`, and a `spec-checks vendor` upgrade of `tools/spec-checks/`, wait for the owner like any other protected change. The first stack change after new-project adds its configs as first configs, and needs two approvals: one for its CONFIG edit of `scripts/verify.mjs`, and one for its lines in `scripts/verify/protected-configs.txt`. It needs a third when it changes `.gitignore`.
+A later change to CONFIG in `scripts/verify.mjs` or to `baseRefs` of `openspec/checks.json`, a merge of a newer template into `verify.mjs`, `heavy-lock.mjs`, `verify/record.mjs`, `verify/protected-configs.mjs` or `verify/merge-hook.sh`, and a `spec-checks vendor` upgrade of `tools/spec-checks/`, wait for the owner like any other protected change. The first stack change after new-project adds its configs as first configs, and needs two approvals: one for its CONFIG edit of `scripts/verify.mjs`, and one for its lines in `scripts/verify/protected-configs.txt`. It needs a third when it changes `.gitignore`.
 
 verify reads the list as it is at the merge base, so a branch that shortens the list changes nothing for its own run. The list protects itself, so a change to it waits for the owner too. A merge base without the list checks nothing: that branch adopts the check, and the list says so. It adopts the check only while the base lacks the list too. A branch that forked before the base adopted the check also has a merge base without the list, and the check cannot see what it changes. So when the base holds the list and the merge base does not, the check before a merge exits 2 and says to merge the base into the branch first: the merge base then holds the list, and the check reads the branch's changes. The check before a merge also counts the list at the HEAD of the checkout that runs it, so a base such as `origin/main` that lags behind the adopting `main` does not pass the branch either. The branch's own verify fails the same way only once the branch carries the `verify.mjs` that checks the protected configs. A branch that forked before the adoption usually carries an older one, which checks no protected config, so its own verify passes, and the check before the merge is the only stop until the branch merges the base in.
 
@@ -73,13 +73,29 @@ verify reads the list as it is at the merge base, so a branch that shortens the 
 
 verify runs the merge base's copy of `verify/protected-configs.mjs`, from a temporary copy, so a branch that changes the check does not change its own run. Only a merge base without the module at the running copy's path runs the branch's copy, as on the branch that adopts the check.
 
-`verify.mjs` itself is the branch's own, and a branch can change it to pass. So before each `git merge`, the session that merges runs the check from the base, in the main checkout:
+`verify.mjs` itself is the branch's own, and a branch can change it to pass. So each merge runs the check from the base, in the main checkout:
 
 ```sh
 node scripts/verify/protected-configs.mjs --branch <branch>
 ```
 
-It reads the branch's last commit, with the main checkout's copy of the code and the list at the merge base. It refuses to run when that copy differs from the base's, when the copy is not at the base, such as a worktree's copy, and when the branch is the checked-out HEAD or the base, as in the branch's own worktree. It exits 0 when the branch passes, 1 when the branch changes a protected config without approval, and 2 when it cannot check, such as when the branch forked before the base adopted the check. Then it names the command to run, such as `git merge main` in the branch's checkout. Run it also when a pass record exists, because the record comes from the branch's own code. `--base <ref>` sets another base than HEAD.
+It reads the branch's last commit, with the main checkout's copy of the code and the list at the merge base. It refuses to run when that copy differs from the base's, when the copy is not at the base, such as a worktree's copy, and when the branch is the checked-out HEAD or the base, as in the branch's own worktree. `--as <path>` runs a copy outside the checkout as the base's copy at that path, only when the two texts are equal. It exits 0 when the branch passes, 1 when the branch changes a protected config without approval, and 2 when it cannot check, such as when the check itself throws, or when the branch forked before the base adopted the check. Then it names the command to run, such as `git merge main` in the branch's checkout. It runs also when a pass record exists, because the record comes from the branch's own code. `--base <ref>` sets another base than HEAD.
+
+### The merge hook
+
+The merge hook runs that command by itself, so a merge does not rest on a session that remembers it. `scripts/verify/merge-hook.sh` is its source. Each clone installs it once, in the main checkout, as the `prepare-commit-msg` hook of the repo:
+
+```sh
+hook="$(git rev-parse --git-path hooks)/prepare-commit-msg"
+cp scripts/verify/merge-hook.sh "$hook" && chmod +x "$hook"
+```
+
+Then each `git merge --no-ff <branch>` in the main checkout runs the check on the branch before git makes the merge commit. When the check exits 1 or 2, git commits no merge, and the output names each refused file. Run `git merge --abort`, then fix the branch or ask the owner. When the check says that the branch forked before the base adopted the check, merge the base into the branch in its worktree, and merge again.
+
+- git runs `prepare-commit-msg` before the merge commit of `git merge`, and before the `git commit` that ends a merge after a conflict or after `--no-commit`. `--no-verify` skips `pre-merge-commit` and `pre-commit`, but not this hook.
+- When the hook runs, the working tree already holds the merged files, and the branch can change them. So the hook runs HEAD's committed copy of `verify/protected-configs.mjs`, from a temporary folder, with `--as`.
+- The hook lives in the repo's own hooks folder, which no branch changes. A versioned folder that `core.hooksPath` names would not do: git looks the hook up after the merge wrote the branch's files, so it runs the branch's copy of the hook.
+- A merge in a linked worktree runs no check, such as the merge that brings the base into a task branch. A HEAD without the check, as before the repo adopted it, runs none either.
 
 A full or an affected verify fails when the base does not resolve or has no common commit with HEAD, because it cannot compare. In CI, fetch the whole history, such as with `fetch-depth: 0`.
 
@@ -109,7 +125,13 @@ The project's `.claude/settings.json` holds ask rules for the approvals file, `E
 
 - A write through Bash or a script, such as `echo >>` or `node -e`, matches no ask rule, in any mode. Only the Claude Code sandbox with `sandbox.filesystem.denyWrite` on the file stops that. Without the sandbox, the rule and the prompt keep an honest agent from approving itself, and the approval line in the diff shows a dishonest one at the review before the merge.
 - A session started in a subfolder of the repo does not load the project's `.claude/settings.json`, so the ask rules do not apply there.
-- The branch's verify is the branch's own: the branch can change `verify.mjs` to pass, or replace it, such as by a copy of `scripts/` in `tools/` whose `tools/verify.mjs` finds no module at the base's path and runs the branch's copy. The command from the base refuses both. A merge without that command trusts the branch's own verify. A merge script or the session that merges must run the command. Nothing runs it by itself.
+- The branch's verify is the branch's own: the branch can change `verify.mjs` to pass, or replace it, such as by a copy of `scripts/` in `tools/` whose `tools/verify.mjs` finds no module at the base's path and runs the branch's copy. The check from the base refuses both. A merge that runs no check trusts the branch's own verify. The merge hook runs the check on each merge commit in the main checkout, but not on these merges:
+  - a fast-forward, which makes no merge commit. Merge with `--no-ff`.
+  - a merge in a clone without the hook, such as a fresh clone, or with `core.hooksPath` set to another folder. The update-project audit reports both.
+  - a merge into the base in a linked worktree, a `git merge --squash`, a rebase or a cherry-pick onto the base.
+  - a merge after someone removed the hook or set `core.hooksPath` for one command.
+
+  In these cases the session that merges runs the command itself.
 - An early exit in `scripts/verify/affected.mjs`, which the list leaves open, passes verify with no check run, and the check before a merge does not see it. Only the review sees it.
 - The check covers config files only. An inline `eslint-disable`, `@ts-ignore`, `@ts-expect-error` or `@ts-nocheck` in the code loosens a check too, and only the review sees it.
 - A file that the list does not name can change unseen, such as a file that a config imports, or a test runner's config.
@@ -190,6 +212,7 @@ export const PROJECTS = [
    | `verify/protected-configs.mjs` | Checks the protected configs. The project keeps it as it is. |
    | `verify/protected-configs.txt` | The list of protected configs. The project's own. |
    | `verify/config-approvals.txt` | The owner's approvals of config changes, empty at the start. The project's own. |
+   | `verify/merge-hook.sh` | The merge hook, which each clone installs as its `prepare-commit-msg` hook. The project keeps it as it is. |
    | `heavy-lock.mjs` | The machine-wide lock. |
    | `*.test.mjs` | The tests of the files above. |
 
@@ -212,12 +235,13 @@ export const PROJECTS = [
    - `node scripts/verify.mjs` runs everything. It runs once per batch, before a release.
    - Heavy jobs wait for one machine-wide lock. Start other heavy commands with `node scripts/heavy-lock.mjs <command>`.
    - verify fails when a branch changes a protected config without the owner's approval. `scripts/verify/protected-configs.txt` lists them. Fix the code instead. Only the session that talks with the owner adds an approval to `scripts/verify/config-approvals.txt`, after the owner says yes to that file.
-   - Before each `git merge`, the session that merges runs `node scripts/verify/protected-configs.mjs --branch <branch>` in the main checkout, also when a pass record exists.
+   - Each `git merge --no-ff <branch>` in the main checkout runs the protected-config check of `main` through the merge hook, `scripts/verify/merge-hook.sh`. When it refuses, git commits no merge: run `git merge --abort`, and fix the branch or ask the owner. A fast-forward runs no check. A fresh clone installs the hook first, with the install command in the header of that file.
    ```
 
    Name the base that CONFIG sets: write `origin/main` in place of `main` when branches merge through pull requests.
 
-9. A merge script runs `node scripts/verify/protected-configs.mjs --branch <branch>` before each merge, also when it skips verify. A merge script can skip its own verify when `findRecord` from `verify/record.mjs` finds a record. The comment at the top of that file shows how. A merge script that runs the affected verify runs the affected list first, as the gate asks.
+9. Install the merge hook in the main checkout, as [The merge hook](#the-merge-hook) shows. When `git config core.hooksPath` prints a folder, git reads no hook from the repo's own hooks folder: ask the owner. When the hooks folder already holds a `prepare-commit-msg` hook of another tool, ask the owner too. The tests of step 6 run the hook in scratch repos, in `verify/merge-hook.test.mjs`.
+10. A merge script runs `node scripts/verify/protected-configs.mjs --branch <branch>` before each merge, also when it skips verify and when the merge hook is in place, because a merge script can fast-forward or run in a clone without the hook. A merge script can skip its own verify when `findRecord` from `verify/record.mjs` finds a record. The comment at the top of that file shows how. A merge script that runs the affected verify runs the affected list first, as the gate asks.
 
 Done when the tests pass. An affected list for a change in one package names that package. It also names the command that tests the package and its dependents.
 

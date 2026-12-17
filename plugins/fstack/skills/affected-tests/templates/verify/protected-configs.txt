@@ -50,9 +50,11 @@ tools/spec-checks/**
 openspec/checks.json checks extra baseRefs
 
 # The guard itself, and verify.mjs, whose CONFIG.checks runs lint and typecheck.
+# merge-hook.sh is the source of the merge hook that each clone installs.
 scripts/verify.mjs
 scripts/verify/protected-configs.mjs
 scripts/verify/protected-configs.txt
+scripts/verify/merge-hook.sh
 
 # The modules that verify.mjs imports and runs before any check: an early exit
 # in one of them passes verify with no check run. verify/affected.mjs stays

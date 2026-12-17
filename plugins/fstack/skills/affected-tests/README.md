@@ -26,9 +26,11 @@ a project's scripts folder, and the project owns them:
   file. The session commits the vendored files, runs `spec-checks vendor`
   again itself and sees no change, then the owner approves the upgrade with one answer. verify
   runs the base's copy of the check. Since the branch's own `verify.mjs` can
-  be changed to pass, the session that merges also runs
-  `node scripts/verify/protected-configs.mjs --branch <branch>` from the base
-  before each merge. The owner approves one file at one content, or one set
+  be changed to pass, each merge also runs
+  `node scripts/verify/protected-configs.mjs --branch <branch>` from the base:
+  the merge hook, `verify/merge-hook.sh`, which each clone installs as its
+  `prepare-commit-msg` hook, runs it before each merge commit in the main
+  checkout, with HEAD's copy of the check. The owner approves one file at one content, or one set
   of protected keys, with a line in `config-approvals.txt`. The project's
   `.claude/settings.json` asks the owner before an Edit or Write of that file
   in every permission mode. A write through Bash or a script stays open

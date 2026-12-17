@@ -20,8 +20,9 @@ Then it makes a git repo on `main` with these parts:
 - the spec checks, opted in with empty baselines and a vendored CLI, which
   verify also runs;
 - the affected-tests scripts, with the protected configs: verify fails when a
-  branch changes a lint, format or compiler config without your approval, the
-  session that merges checks each branch from `main` first, and
+  branch changes a lint, format or compiler config without your approval, a
+  merge hook checks each branch with the code of `main` before its merge
+  commit, and
   `.claude/settings.json` asks you before an edit of the approvals.
 
 It runs the checks, makes the first commit and offers to create a private
