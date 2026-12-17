@@ -1,10 +1,11 @@
 ---
 id: TASK-30
 title: The glossary template does not say that a term stands alone on its line
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@orchestrator'
 created_date: '2026-12-16T10:14:30Z'
-updated_date: '2026-12-17T07:50:27Z'
+updated_date: '2026-12-17T07:52:00Z'
 labels:
   - practice
 dependencies: []
