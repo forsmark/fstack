@@ -1,10 +1,11 @@
 ---
 id: TASK-16
 title: Nothing runs the config guard from the base before a merge by itself
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@worker-16'
 created_date: '2026-12-07T12:48:42Z'
-updated_date: '2026-12-07T12:58:23Z'
+updated_date: '2026-12-17T07:55:42Z'
 labels:
   - practice
 dependencies: []
