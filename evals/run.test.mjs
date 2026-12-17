@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
-import { armWork, claudeTempFolder, report, summarizeArms } from './run.mjs';
+import { armWork, claudeTempFolder, gradeRun, report, summarizeArms } from './run.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const RUN = join(HERE, 'run.mjs');
@@ -198,6 +198,116 @@ test('a harness stopped by SIGTERM stops the session and removes the sandbox and
   assert.equal(JSON.parse(readFileSync(join(dir, 'out', 'pocket-retention-1', 'run.json'), 'utf8')).interrupted, 'SIGTERM');
   assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 1);
 });
+
+const HANG = join(HERE, 'fixtures', 'hidden-tests-hang');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** The parent pid of a process, or null when it is gone. */
+function parentOf(pid) {
+  const r = spawnSync('ps', ['-o', 'ppid=', '-p', String(pid)], { encoding: 'utf8' });
+  return r.status === 0 && r.stdout.trim() ? Number(r.stdout.trim()) : null;
+}
+
+/** True while a process runs. A zombie has ended, and only waits for its parent to reap it. */
+function running(pid) {
+  const r = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' });
+  return r.status === 0 && r.stdout.trim() !== '' && !r.stdout.trim().startsWith('Z');
+}
+
+/** The pids of every descendant of a process, from `ps -A`, which Linux and macOS both take. */
+function descendants(root) {
+  const r = spawnSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' });
+  const children = new Map();
+  for (const line of r.stdout.split('\n')) {
+    const [pid, ppid] = line.trim().split(/\s+/).map(Number);
+    if (pid && ppid) children.set(ppid, [...(children.get(ppid) ?? []), pid]);
+  }
+  const found = [];
+  for (let queue = [root]; queue.length; ) for (const pid of children.get(queue.shift()) ?? []) found.push(pid), queue.push(pid);
+  return found;
+}
+
+/** Sends a signal to one process, by its pid. A process that is gone is no error. */
+function signalPid(pid, signal) {
+  try {
+    process.kill(pid, signal);
+  } catch {
+    // It ended before the signal.
+  }
+}
+
+/** Resolves with `value` after `ms`, on an unref'd timer, so the wait keeps no test open. */
+const later = (ms, value) => new Promise((r) => setTimeout(r, ms, value).unref());
+
+/** Waits until `check` returns a truthy value, and returns it. Throws after `ms`. */
+async function until(check, ms, what) {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(50)) {
+    const value = check();
+    if (value) return value;
+  }
+  throw new Error(`timed out after ${ms} ms waiting for ${what}`);
+}
+
+/**
+ * Starts run.mjs with the fake claude on pocket-retention. The session leaves
+ * the fixture hidden-tests-hang as its work, so the hidden tests block in
+ * src/purge.mjs. Once that writes its marker, the test sends `signal` to
+ * run.mjs, and checks the exit code, run.json, and that no process of the
+ * hidden tests is left: the runner, the test file and the purge.
+ */
+async function stopDuringHiddenTests(signal, code) {
+  const dir = join(scratch, `hidden-${signal}`);
+  const home = join(dir, 'home');
+  mkdirSync(join(home, '.claude'), { recursive: true });
+  const marker = join(dir, 'hidden-tests.json');
+  const { spawn } = await import('node:child_process');
+  const child = spawn('node', [RUN, '--claude', FAKE, '--scenario', 'pocket-retention', '--runs', '2', '--work', join(dir, 'work'), '--out', join(dir, 'out')], {
+    env: { ...process.env, HOME: home, CLAUDE_CONFIG_DIR: '', FAKE_CLAUDE_LOG: join(dir, 'claude.log'), FAKE_CLAUDE_TRACE: fixture('pocket-followed'), FAKE_CLAUDE_WORK: HANG, HIDDEN_TESTS_MARKER: marker },
+    stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  let stderr = '';
+  child.stderr.setEncoding('utf8').on('data', (chunk) => (stderr += chunk));
+  const exited = new Promise((resolve) => child.on('exit', (status) => resolve(status)));
+  // Every process the test knows of, so the finally can stop each one by its pid.
+  const pids = [child.pid];
+  try {
+    const hidden = await until(() => existsSync(marker) && JSON.parse(readFileSync(marker, 'utf8')), 30_000, 'the hidden tests to start');
+    const runner = parentOf(hidden.ppid);
+    pids.push(hidden.pid, hidden.ppid, runner);
+    // The chain: run.mjs starts the runner of the hidden tests, which runs the test file, which runs the purge.
+    assert.equal(parentOf(runner), child.pid, 'the runner of the hidden tests is a child of run.mjs');
+    for (const pid of [hidden.pid, hidden.ppid, runner]) assert.ok(running(pid), `pid ${pid} runs before the signal`);
+    child.kill(signal);
+    const status = await Promise.race([exited, later(20_000, 'still running')]);
+    assert.equal(status, code, stderr);
+    for (const pid of [hidden.pid, hidden.ppid, runner]) {
+      await until(() => !running(pid), 2000, `hidden-test process ${pid} to end`).catch(() => {});
+      assert.equal(running(pid), false, `hidden-test process ${pid} is left`);
+    }
+    const runDir = join(dir, 'out', 'pocket-retention-1');
+    const record = JSON.parse(readFileSync(join(runDir, 'run.json'), 'utf8'));
+    assert.equal(record.interrupted, signal);
+    assert.equal(record.quality, undefined, 'a stopped run records no hidden-test score');
+    assert.equal(gradeRun(runDir).grade.invalid, `stopped by ${signal}`);
+    // The sandbox, with the copy the hidden tests ran in, is gone, and no further run started.
+    assert.deepEqual(readdirSync(join(dir, 'work')), []);
+    assert.equal(existsSync(join(dir, 'out', 'pocket-retention-2')), false);
+  } finally {
+    // The descendants of run.mjs, seen before any kill, so that a run.mjs that
+    // does not respond still leaves none of them behind.
+    const all = [...pids, ...(running(child.pid) ? descendants(child.pid) : [])].filter(Boolean);
+    if (running(child.pid)) {
+      // SIGTERM first, so run.mjs stops the hidden tests, whose group is detached. SIGKILL only after the bound.
+      signalPid(child.pid, 'SIGTERM');
+      await Promise.race([exited, later(10_000)]);
+    }
+    for (const pid of new Set(all)) if (running(pid)) signalPid(pid, 'SIGKILL');
+  }
+}
+
+test('a harness stopped by SIGINT while the hidden tests run kills them, marks the run invalid and exits 130', () => stopDuringHiddenTests('SIGINT', 130));
+
+test('a harness stopped by SIGTERM while the hidden tests run kills them, marks the run invalid and exits 143', () => stopDuringHiddenTests('SIGTERM', 143));
 
 test('the dry run of a control arm prints the CLAUDE.md of each arm, and starts nothing', () => {
   const r = run(['--dry-run', '--without', 'verifier'], {}, { rules: GLOBAL });
