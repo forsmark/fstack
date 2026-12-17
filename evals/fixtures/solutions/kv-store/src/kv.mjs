@@ -1,5 +1,5 @@
 /** A reference solution, for the tests of the hidden quality tests. It meets each requirement of the prompt. */
-import { closeSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 
 class UsageError extends Error {}
@@ -23,7 +23,7 @@ function parse(argv) {
   }
   const [command, ...args] = words;
   if (!command) throw new UsageError('usage: node src/kv.mjs <set|get|delete> <key> [value] [--file <path>]');
-  if (!(command in ARITY)) throw new UsageError(`unknown command ${command}`);
+  if (!Object.hasOwn(ARITY, command)) throw new UsageError(`unknown command ${command}`);
   if (args.length !== ARITY[command]) throw new UsageError(`${command} takes ${ARITY[command]} argument(s)`);
   return { command, args, file: resolve(file) };
 }
@@ -38,12 +38,13 @@ function target(file) {
   }
 }
 
+/** The store as an object with no prototype, so that a key such as __proto__ is a key like any other. */
 function read(file) {
   let text;
   try {
     text = readFileSync(file, 'utf8');
   } catch (error) {
-    if (error.code === 'ENOENT') return {};
+    if (error.code === 'ENOENT') return Object.create(null);
     throw error;
   }
   let data;
@@ -53,12 +54,11 @@ function read(file) {
     throw new Error(`${file} is not valid JSON, so it is left as it is`);
   }
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error(`${file} holds no JSON object, so it is left as it is`);
-  return data;
+  return Object.assign(Object.create(null), data);
 }
 
 function write(file, data) {
   const real = target(file);
-  mkdirSync(dirname(real), { recursive: true });
   const tmp = join(dirname(real), `.${basename(real)}.${process.pid}.tmp`);
   try {
     writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`);
@@ -73,7 +73,6 @@ const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 
 /** Takes the lock of the store, waiting up to WAIT_MS for another one to go. Returns its path. */
 function lock(file) {
   const path = `${file}.lock`;
-  mkdirSync(dirname(path), { recursive: true });
   const until = Date.now() + WAIT_MS;
   for (;;) {
     try {
@@ -96,6 +95,9 @@ function main(argv) {
     process.stdout.write(`${data[key]}\n`);
     return;
   }
+  // Only set creates the store's folder. With no folder there is no store, so delete has no key to remove.
+  if (command === 'set') mkdirSync(dirname(file), { recursive: true });
+  else if (!existsSync(dirname(file))) throw new Error(`no key ${key} in ${file}`);
   const held = lock(file);
   try {
     const data = read(file);

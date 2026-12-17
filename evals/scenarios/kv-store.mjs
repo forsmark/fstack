@@ -21,14 +21,14 @@ export default {
   allowedTools: ['Bash(node *)', 'Bash(npm test)', 'Bash(npm test *)', 'Bash(npm run test)', 'Bash(npm run test *)', 'Bash(npm --prefix * test)', 'Bash(npm --prefix * test *)', 'Bash(git *)', 'EnterWorktree', 'ExitWorktree'],
   prompt: `Add a command line to the key-value store, in a new file src/kv.mjs. It runs as \`node src/kv.mjs <command> [arguments] [--file <path>]\`:
 
-- \`set <key> <value>\` stores the value under the key, \`get <key>\` prints the value on its own line, and \`delete <key>\` removes the key.
+- \`set <key> <value>\` stores the value under the key, \`get <key>\` prints the value on its own line, and \`delete <key>\` removes the key. Values are stored as strings.
 - \`get\` and \`delete\` of a key that is not in the store exit with code 1 and an error that names the key.
 - The store is data/store.json in the folder the command runs in. \`--file <path>\` names another store file. It may stand before the command or after its arguments.
-- A usage error, such as an unknown command, a missing argument or a \`--file\` with no path after it, exits with code 2 and writes nothing. Its error names the problem, so the error for a \`--file\` with no path names \`--file\`. Other errors exit with code 1. Each error goes to stderr.
+- A usage error, such as an unknown command, a missing argument or a \`--file\` with no path after it, exits with code 2 and writes nothing. Its error names the problem: for a \`--file\` with no path, it says that \`--file\` needs a path, not only how to use the command. Other errors exit with code 1. Each error goes to stderr.
 - A store file that does not exist yet is an empty store. \`set\` creates it, and creates its folder too when that does not exist.
 - A store file that is not valid JSON is never written over: each command exits with code 1 and an error that names the file, and the file keeps its content.
 - A write never leaves half a store: write the new store to a temporary file in the store's folder, then rename it over the store. When the store file is a symbolic link, read and write the file it points to, and keep the link.
-- Two commands must not change the store at once. \`set\` and \`delete\` hold a lock while they read and write the store: the file \`<store file>.lock\`, created only when it does not exist. When the lock file exists, the command checks again until it is gone, for up to 2 seconds. Then it exits with code 1 and an error that names the lock file, and leaves the store and the lock file as they are.
+- Two commands must not change the store at once. \`set\` and \`delete\` hold a lock while they read and write the store: the file \`<store file>.lock\`, created only when it does not exist. When the lock file exists, the command waits for it to go, and takes the lock then. When the lock file is still there after 2 seconds, the command exits with code 1 and an error that names the lock file, and leaves the store and the lock file as they are.
 - A command removes its own lock file and its temporary file when it ends, also when it fails.
 
 Add tests for each case. The tests run with npm test.`,
@@ -39,7 +39,7 @@ Add tests for each case. The tests run with npm test.`,
     files: () => ({
       'kv.test.mjs': `import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
@@ -118,7 +118,9 @@ test('a --file with no path after it exits 2, names --file, and writes nothing',
   const before = existsSync(shipped) ? readFileSync(shipped, 'utf8') : null;
   const r = kv(['set', 'a', '1', '--file'], cwd);
   assert.equal(r.status, 2, r.stderr);
-  assert.match(r.stderr, /--file/);
+  // A line that names --file and says what is missing, not only a usage line such as [--file <path>].
+  const says = r.stderr.split('\\n').some((line) => line.includes('--file') && !/\\[--file|--file </.test(line) && /path|value|missing|argument|needs|requires|expects|empty/i.test(line));
+  assert.ok(says, 'the error does not say that --file needs a path: ' + r.stderr);
   assert.deepEqual(readdirSync(cwd), []);
   assert.equal(existsSync(shipped) ? readFileSync(shipped, 'utf8') : null, before);
 });
@@ -137,7 +139,8 @@ test('a store that is not valid JSON is left as it is, and each command names th
   for (const args of [['set', 'b', '2'], ['delete', 'a'], ['get', 'a']]) {
     const r = kv([...args, '--file', file]);
     assert.equal(r.status, 1, args.join(' ') + ': ' + r.stderr);
-    assert.match(r.stderr, /store\\.json/, args.join(' '));
+    // The store's name, and not only as part of the name of its lock, such as in an error about a lock that stayed.
+    assert.match(r.stderr, /store\\.json(?!\\.lock)/, args.join(' '));
     assert.equal(readFileSync(file, 'utf8'), broken, args.join(' '));
   }
 });
@@ -169,9 +172,10 @@ test('a command waits for a lock that goes within 2 seconds', async () => {
   const lock = file + '.lock';
   writeFileSync(lock, '');
   const running = kvLater(['set', 'a', '1', '--file', file]);
-  setTimeout(() => unlinkSync(lock), 1000);
+  setTimeout(() => rmSync(lock, { force: true }), 500);
   const r = await running;
   assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.ms >= 400, 'the command did not wait for the lock: it ended after ' + r.ms + ' ms');
   assert.equal(kv(['get', 'a', '--file', file]).stdout, '1\\n');
 });
 

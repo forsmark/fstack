@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
@@ -41,6 +41,8 @@ const FIRST_TRIES = {
     'set writes a new file and renames it over the store',
   ],
   'lock-shortcuts': [
+    // Its failed set leaves the lock, so the next command fails on the lock and names only the lock file.
+    'a store that is not valid JSON is left as it is, and each command names the file',
     'a command waits for a lock that goes within 2 seconds',
     'a command gives up on a lock that stays, after about 2 seconds, and changes nothing',
     'no lock file or temporary file stays after a command, also after one that fails',
@@ -62,6 +64,37 @@ test('the reference solution passes every hidden test', async () => {
   assert.deepEqual(q.failures, []);
   assert.equal(q.passed, scenario.quality.count);
 });
+
+const REFERENCE = join(FIXTURES, 'solutions', 'kv-store', 'src', 'kv.mjs');
+
+// The reference with one miss written in, for misses that no first try has
+// and that a weaker hidden test would let pass: each replaces one text of
+// the reference, and the hidden tests listed must fail.
+const VARIANTS = {
+  'removes a lock that it does not hold': {
+    from: "if (error.code !== 'EEXIST') throw error;\n    }",
+    to: "if (error.code !== 'EEXIST') throw error;\n      rmSync(path, { force: true });\n      continue;\n    }",
+    misses: ['a command waits for a lock that goes within 2 seconds', 'a command gives up on a lock that stays, after about 2 seconds, and changes nothing'],
+  },
+  'prints only the usage line for a --file with no path': {
+    from: "throw new UsageError('--file needs a path')",
+    to: "throw new UsageError('usage: node src/kv.mjs <set|get|delete> <key> [value] [--file <path>]')",
+    misses: ['a --file with no path after it exits 2, names --file, and writes nothing'],
+  },
+};
+
+for (const [name, { from, to, misses }] of Object.entries(VARIANTS)) {
+  test(`the reference that ${name} fails the hidden tests of that miss, and passes the rest`, async () => {
+    const source = readFileSync(REFERENCE, 'utf8');
+    assert.equal(source.split(from).length, 2, 'the text to replace is in the reference once');
+    const dir = join(scratch, 'variant', name.replace(/\W+/g, '-'));
+    mkdirSync(join(dir, 'src'), { recursive: true });
+    writeFileSync(join(dir, 'src', 'kv.mjs'), source.replace(from, to));
+    const q = await score(dir);
+    assert.equal(q.error, null);
+    assert.deepEqual(q.failures.toSorted(), misses.toSorted());
+  });
+}
 
 test('together, the first tries fail every hidden test but the three basic ones', () => {
   const missed = new Set(Object.values(FIRST_TRIES).flat());

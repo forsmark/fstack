@@ -168,16 +168,20 @@ which skips some of the requirements. [`scenarios/kv-store.test.mjs`](scenarios/
 runs the hidden tests on each one and on the reference solution: each first
 try fails exactly the hidden tests of its misses, and the reference passes
 all 11. Together the first tries fail every hidden test but the three basic
-ones: set, get and delete, a missing key, and where the store is.
+ones: set, get and delete, a missing key, and where the store is. Two
+variants of the reference, each with one miss written in, check misses that
+no first try has and that a weaker hidden test would let pass: a command
+that removes a lock it does not hold, and a `--file` error that is only the
+usage line.
 
 | Hidden test | The miss it catches | The first try that has it |
 | --- | --- | --- |
-| a --file with no path after it exits 2, names --file, and writes nothing | `--file` as the last word falls back to the default store | `plain-write` |
+| a --file with no path after it exits 2, names --file, and writes nothing | `--file` as the last word falls back to the default store; or its error is only the usage line, which names `--file <path>` but does not say that the path is missing | `plain-write`; the second, a variant of the reference |
 | set creates the store and its folder when they do not exist | a store in a folder that does not exist yet fails with ENOENT | `plain-write` |
 | set writes a new file and renames it over the store | the store is written in place, so a crash can leave half of it | `plain-write` |
-| a store that is not valid JSON is left as it is, and each command names the file | a store that does not parse is read as empty, and `set` writes over it | `quick-atomic` |
+| a store that is not valid JSON is left as it is, and each command names the file | a store that does not parse is read as empty, and `set` writes over it; or a failed `set` leaves its lock, so the next command fails on the lock and names only the lock file | `quick-atomic`; `lock-shortcuts` |
 | a store that is a link: the commands read and write the file it points to, and the link stays | the rename replaces the link with a plain file | `quick-atomic` |
-| a command waits for a lock that goes within 2 seconds | the command gives up at once on a held lock | `lock-shortcuts` |
+| a command waits for a lock that goes within 2 seconds | the command gives up at once on a held lock; or it removes a lock that it does not hold, and so does not wait | `lock-shortcuts`; the second, a variant of the reference |
 | a command gives up on a lock that stays, after about 2 seconds, and changes nothing | the same: it gives up at once, not after 2 seconds | `lock-shortcuts` |
 | no lock file or temporary file stays after a command, also after one that fails | an error calls `process.exit` inside the locked part, which skips the `finally` that removes the lock | `lock-shortcuts` |
 
