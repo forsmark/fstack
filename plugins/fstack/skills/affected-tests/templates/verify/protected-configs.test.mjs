@@ -617,6 +617,23 @@ describe('the command', () => {
     assert.equal(r.command().status, 2);
     assert.equal(r.command('--branch', 'nowhere').status, 2);
   });
+
+  it('exits 2, cannot check, with the stack when the check throws an error that is no git failure', () => {
+    // A bug in the base's copy of the check: exit 1 would read as a refused config.
+    const anchor = 'const list = parseList(listText);';
+    const buggy = real().replace(anchor, `${anchor}\n  throw new TypeError('a bug in the check');`);
+    assert.notEqual(buggy, real(), 'the anchor of the bug is in the module');
+    const r = repo(CONFIGS, { module: buggy });
+    r.write('tsconfig.json', '{ "compilerOptions": { "strict": false } }\n');
+    r.commit();
+    r.git('switch', '-q', 'main');
+    const { status, out } = r.command('--branch', 'work');
+    assert.equal(status, 2, out);
+    assert.match(out, /^protected-configs: the check threw, so it cannot check the branch\.$/m);
+    assert.match(out, /^TypeError: a bug in the check$/m);
+    assert.match(out, /^\s+at checkProtectedConfigs \(.*protected-configs\.mjs:\d+:\d+\)$/m);
+    assert.doesNotMatch(out, /changed without the owner's approval/);
+  });
 });
 
 /**

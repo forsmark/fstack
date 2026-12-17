@@ -15,8 +15,8 @@
  * branch's own verify runs the branch's own code, and a branch can change it.
  * It exits 0 when the branch passes, 1 when it changes a protected config
  * without approval, and 2 when it cannot check, such as when a git command
- * that it needs fails, or when the branch forked before the base adopted the
- * check. Then it names the command to run.
+ * that it needs fails, when the check itself throws, or when the branch forked
+ * before the base adopted the check. Then it names the command to run.
  *
  * protected-configs.txt lists the protected files. The check reads the list as
  * it is at the merge base, so a branch that shortens the list changes nothing
@@ -476,14 +476,19 @@ export function describeProtected(result, paths, { branch = null, again = 'run v
 /**
  * The command: checks `--branch` against `--base` with this checkout's copy
  * of the code and the list. A git command that fails exits 2 and names the
- * command, as the check cannot tell what the branch changed.
+ * command, as the check cannot tell what the branch changed. Any other error
+ * exits 2 too and prints its stack: it is a bug in the check, and exit 1 would
+ * read as a refused config.
  */
 function main(args) {
   try {
     return checkBranch(args);
   } catch (error) {
-    if (!(error instanceof GitFailed)) throw error;
-    console.error(`protected-configs: ${error.message}. The check needs that command, so it cannot check the branch.`);
+    if (error instanceof GitFailed) {
+      console.error(`protected-configs: ${error.message}. The check needs that command, so it cannot check the branch.`);
+    } else {
+      console.error(`protected-configs: the check threw, so it cannot check the branch.\n${error?.stack ?? error}`);
+    }
     return 2;
   }
 }
