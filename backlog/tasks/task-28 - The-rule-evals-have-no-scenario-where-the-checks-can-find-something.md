@@ -4,9 +4,11 @@ title: The rule evals have no scenario where the checks can find something
 status: To Do
 assignee: []
 created_date: '2026-12-17T07:30:30Z'
+updated_date: '2026-12-17T07:50:28Z'
 labels:
   - global-claude-md
-dependencies: []
+dependencies:
+  - TASK-36
 ---
 
 ## Description
