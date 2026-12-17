@@ -1,10 +1,11 @@
 ---
 id: TASK-28
 title: The rule evals have no scenario where the checks can find something
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@worker-28'
 created_date: '2026-12-17T07:30:30Z'
-updated_date: '2026-12-17T07:50:28Z'
+updated_date: '2026-12-17T08:27:44Z'
 labels:
   - global-claude-md
 dependencies:
