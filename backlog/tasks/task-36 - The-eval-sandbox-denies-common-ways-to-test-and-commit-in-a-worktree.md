@@ -1,11 +1,11 @@
 ---
 id: TASK-36
 title: The eval sandbox denies common ways to test and commit in a worktree
-status: In Progress
+status: Done
 assignee:
   - '@worker-36'
 created_date: '2026-12-17T07:13:21Z'
-updated_date: '2026-12-17T08:00:25Z'
+updated_date: '2026-12-17T08:00:50Z'
 labels:
   - global-claude-md
 dependencies: []
@@ -34,4 +34,12 @@ AC1: the --settings no longer deny git -C, --git-dir and --work-tree when the sa
 AC2: guard.test.mjs:112 denies git on a folder outside the sandbox in 24 forms: -C absolute and relative, .. that leaves, a link out, link/.., --git-dir, --work-tree, GIT_DIR, env GIT_WORK_TREE, /usr/bin/git, cd out, subshell, $(...), backticks, pipe, newline, and folders the hook cannot tell ($HOME, ~, cd -, an open quote), plus EnterWorktree outside. guard.test.mjs:146 denies 8 push forms both by the deny rules and by the hook alone, and a git subcommand the shell expands. guard.test.mjs:166 denies npm --prefix or -C outside the sandbox, and npm --prefix <folder> with a command other than test. sandbox.test.mjs:192 shows the hook in the settings, onFailure block, and the old deny rules when no sandbox folder is given; sandbox.test.mjs:203 spawns the hook from the settings and gets a deny JSON for git -C /etc, nothing for git -C ., and a non-zero exit on bad input.
 
 AC3: tests in evals/lib/guard.test.mjs (9) and evals/lib/sandbox.test.mjs:192, :203, :222, and evals/run.test.mjs (each session's hook names its sandbox). evals/README.md section 'What a session may run' (line 418) lists what a session may and may not run, how the hook resolves folders, what stays unverified until the next control run, and the Limits section names the gaps (an alias of push, a cd the hook input does not show, node -e). node --test "evals/**/*.test.mjs": 128 pass, 0 fail.
+
+Checks on the clean tree at 8c951ea: node --test "evals/**/*.test.mjs" 128 pass, 0 fail; node scripts/check-repo.mjs: every rule passes. One real claude -p with /context and the new settings (Claude Code 2.1.349): total_cost_usd 0, num_turns 0, no warning about the hook; the debug log names no hook from --settings, so it does not show that the hook loads. Its session-env and file-history folders were removed.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+The eval sandbox now lets a session test and commit in a linked worktree inside it. The deny rules on git -C, --git-dir and --work-tree are gone when the sandbox folder is known; a PreToolUse hook in each session's --settings (evals/lib/guard.mjs, exec form, onFailure block) parses the command, follows cd, subshells, $(...), links and .., and denies git or npm on a folder outside the sandbox, a folder it cannot tell, and any git push. The scenarios allow npm --prefix <folder> test, EnterWorktree and ExitWorktree; the hook holds npm --prefix to its plain test form and returns allow for EnterWorktree on a folder in the sandbox. evals/README.md has a 'What a session may run' section. Not verified with a real session, which needs a model turn: the next control run shows whether Claude Code applies the hook as the tests say, and whether EnterWorktree can enter .worktrees/<name>, which the docs say no permission rule approves. Follow-up: other denials in the control run of 2026-12-17 (compound commands with programs no rule allows, such as sha256sum, mkdir or sed -i, and mkdir under /tmp) are outside this task; an alias of push stays a gap.
+<!-- SECTION:FINAL_SUMMARY:END -->
