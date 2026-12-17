@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@worker-31'
 created_date: '2026-12-16T10:51:24Z'
-updated_date: '2026-12-17T07:54:47Z'
+updated_date: '2026-12-17T08:00:17Z'
 labels:
   - practice
 dependencies: []
@@ -34,6 +34,13 @@ AC1: heavy-lock.mjs:230 endedBy() prints 'heavy-lock: <what> was ended by <SIGNA
 AC2: endedBy returns 128 + os.constants.signals[signal] (heavy-lock.mjs:231); the locked path returns sh's 128+n unchanged. Tests check TERM 143, KILL 137, INT 130 in each path. Known limit, in the header comment: under the lock, sh cannot tell a signal from a job that exits 129 to 159 by itself, so such an exit also reads as that signal.
 
 AC3: heavy-lock.test.mjs:543 'a job that a signal ends': the job kills itself with kill -s TERM/KILL/INT $$ under the lock, under a job above that holds it, and with no flock on PATH, and checks the message and the status (lines 561-574); plus the holding sh ended by SIGTERM (576) and flock ended by SIGTERM while it waits, found by pid under /proc (583). No fixed waits. Before the fix, 5 of these 8 tests failed (1 !== 143, and 143 with no message under the lock); after it, 8 of 8 pass. Template suite in a scratch repo: node --test "scripts/**/*.test.mjs" 220 pass, 0 fail (212 before + 8). audit.test.mjs: 64 pass. node scripts/check-repo.mjs: every rule passes.
+
+Fix round 2026-12-17 (commit 3b6b726, heavy-lock.test.mjs only):
+- AC4 of the verifier: the signal suite now runs a job that exits 130 by itself. When a job above holds the lock, and when flock is not on PATH, it keeps 130 with no 'ended by' line. Under the lock it reads as SIGINT with 130, as heavy-lock.mjs:33-35 says. Break: adding 'if (ran.status > 128 && signalNamed(ran.status - 128)) return endedBy(...)' after heavy-lock.mjs:250 turns the two unlocked 130 tests red (pass 51, fail 2); reverted.
+- Orphan sleep: the 'names the flock that holds a real file' holder runs detached and release(holder) stops its group. Main's version of that test left 'sleep 30' (pid 1046973, killed by pid). The fixed version and a full run leave none (pgrep -x -a sleep | grep ' 30$' before and after: no new line).
+- Temp folders: suiteFolder() makes each suite folder in before() and removes it in after(). Main's test file with --test-name-pattern left 4 and 3 /tmp/heavy-lock-* folders (deleted by name); the fixed file with the same filters left none.
+- Deleted 158 old empty /tmp/heavy-lock-* folders (find -empty -user -mmin +60 -delete).
+- Checks on a clean tree: template suite in a scratch repo 223 pass, 0 fail; audit.test.mjs 64 pass; check-repo: every rule passes.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
