@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@worker-40'
 created_date: '2026-12-17T08:58:38Z'
-updated_date: '2026-12-17T09:52:11Z'
+updated_date: '2026-12-17T09:58:02Z'
 labels:
   - practice
 dependencies: []
@@ -62,6 +62,8 @@ Fix round after the verifier and the review (2026-12-17). Owner's decision: veri
 Nits: 5. the install's output (on install, and in the exit-1 message) and the audit detail name the husky limit and say to put the call line first; tests :550, :560. 6. core.hooksPath is read with --type=path in the install and the audit; tests :567 and audit.test.mjs. 7. The audit reads merge.ff with --type=bool, and handles only apart; audit.test.mjs. 8. verify says when the base's hook is older than --install, and names the command; test :678. 9. affected-tests SKILL.md (The merge hook, set-up step 9), new-project SKILL.md and update-project SKILL.md name every exit-1 case.
 verify.mjs fstack template line: 57d0bfed18b6.
 Checks on a clean tree: template suite in a scratch repo 312 pass, and TMPDIR stays empty; audit.test.mjs 70 pass; backlog tests 44 pass; scripts/*.test.mjs 67 pass; check-repo: every rule passes. No hook and no git config were set in the fstack repo.
+
+Last fix (2026-12-17). 1. The install's lock wait reads MERGE_HOOK_LOCK_WAIT, in whole seconds (default 10, named in the hook's header; merge-hook.sh:82). merge-hook.test.mjs:485 makes .git/hooks/prepare-commit-msg.lock, runs the install with MERGE_HOOK_LOCK_WAIT=0, and expects exit 1, 'another install holds .git/hooks/prepare-commit-msg.lock', a hooks folder as it was, the project hook unchanged, the lock folder still there, and no merge.ff. With the lock dropped (until mkdir "$lock" changed to until true), the test failed in 10 of 10 runs; restored, it passes. 2. affected-tests SKILL.md:306 (set-up step 9) and new-project SKILL.md:146 name five exit-1 cases, the fifth a step that failed so the install did not finish; SKILL.md:105-106 split the lock from that case. verify.mjs is unchanged, so its fstack template line stays. Checks on a clean tree: template suite in a scratch repo with an empty TMPDIR 313 pass, TMPDIR empty after; audit.test.mjs 70 pass; check-repo every rule passes.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
