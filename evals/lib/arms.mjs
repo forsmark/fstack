@@ -77,6 +77,22 @@ export const PLUGINS = {
  * when one must run: the verifier agent, its row in the orchestrate table,
  * its brief template, the diagnose skill's "When a verifier checks the fix",
  * and the apply reference's criteria, break list and break steps.
+ *
+ * The effort arm cuts each sentence of fstack that tells Claude to set or
+ * pass an effort level for an agent: in the orchestrate skill, "pass `effort`
+ * on the Agent call" of step 4, the high level passed for a whole task of a
+ * batch, the cap at `high`, "change its effort" and "raise the effort", and
+ * the words that make effort a choice of each piece, in its description, its
+ * opening, the heading and the Done line of step 4; "Set `effort` wherever
+ * you set a model" in references/effort.md; the effort of each phase in the
+ * workflow proposal of references/workflows.md; and "Set the agent's effort
+ * level instead" in the writing-for-agents skill. It keeps what describes a
+ * level as a fact: the fstack agents' own `effort` fields and their
+ * descriptions, the Effort column for the fstack agents and the fork, that a
+ * fork ignores the `effort` parameter, the reader kept at low and the
+ * researcher at `xhigh`, a uniform fan-out, and the levels and the order of
+ * references/effort.md. The pocket, backlog and spec-checks plugins state no
+ * effort rule.
  */
 export const CUTS = {
   pocket: {
@@ -145,7 +161,35 @@ export const CUTS = {
     rules: ['effort'],
     paragraphs: ['Set an effort level for each agent you start.', '- `low` for a lookup'],
     replace: [['A fork ignores `effort` and runs at this session\'s level. Start a fresh agent', 'Start a fresh agent']],
-    plugins: {},
+    plugins: {
+      fstack: {
+        'skills/orchestrate/SKILL.md': {
+          lines: ['- Raise an agent above `high` only when the user asks for it.'],
+          replace: [
+            ["each agent's model and effort, the brief", "each agent's model, the brief"],
+            [' This skill then sets the agent and the effort of each piece.', ' This skill then sets the agent of each piece.'],
+            ['## 4. Pick the agent and its effort', '## 4. Pick the agent'],
+            ['| `fstack:worker` | Opus | high, passed on the Agent call |', '| `fstack:worker` | Opus | medium |'],
+            [' For any other agent, pass `effort` on the Agent call.', ''],
+            [' Change its effort before you change its model.', ''],
+            [' When its work comes back shallow, raise the effort before you add instructions.', ''],
+            ['Done when each agent has an agent type, a model and an effort level.', 'Done when each agent has an agent type and a model.'],
+          ],
+        },
+        'skills/orchestrate/references/effort.md': {
+          lines: [],
+          replace: [[' Set `effort` wherever you set a model.', '']],
+        },
+        'skills/orchestrate/references/workflows.md': {
+          lines: [],
+          replace: [['2. the agents of each phase: how many, which agent, and the effort,', '2. the agents of each phase: how many, and which agent,']],
+        },
+        'skills/writing-for-agents/SKILL.md': {
+          lines: [],
+          replace: [[" Set the agent's effort level instead, and raise it when the work comes back shallow.", '']],
+        },
+      },
+    },
   },
 };
 
