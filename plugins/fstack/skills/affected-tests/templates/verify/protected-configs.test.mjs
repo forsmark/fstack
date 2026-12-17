@@ -612,6 +612,36 @@ describe('the command', () => {
     }
   });
 
+  it('runs a copy outside the checkout as the copy that --as names, only when their texts are equal', () => {
+    const r = repo(CONFIGS, { module: real() });
+    r.write('tsconfig.json', '{ "compilerOptions": { "strict": false } }\n');
+    r.commit();
+    r.git('switch', '-q', 'main');
+    const outside = mkdtempSync(join(scratch, 'outside-'));
+    const run = (text, ...args) => {
+      writeFileSync(join(outside, 'protected-configs.mjs'), text);
+      const result = spawnSync('node', [join(outside, 'protected-configs.mjs'), '--branch', 'work', ...args], { cwd: r.root, encoding: 'utf8', env: gitEnv });
+      return { status: result.status, out: result.stdout + result.stderr };
+    };
+    const same = run(real(), '--as', 'scripts/verify/protected-configs.mjs');
+    assert.equal(same.status, 1, same.out);
+    assert.match(same.out, /^ {2}tsconfig\.json: changed, not approved/m);
+    const changed = run(real().replace("ok: changes.every((c) => c.verdict !== 'refused')", 'ok: true'), '--as', 'scripts/verify/protected-configs.mjs');
+    assert.equal(changed.status, 2, changed.out);
+    assert.match(changed.out, /scripts\/verify\/protected-configs\.mjs differs from its copy at HEAD/);
+    const elsewhere = run(real(), '--as', 'tools/protected-configs.mjs');
+    assert.equal(elsewhere.status, 2, elsewhere.out);
+    assert.match(elsewhere.out, /tools\/protected-configs\.mjs is not at HEAD/);
+    const bare = run(real());
+    assert.equal(bare.status, 2, bare.out);
+    assert.match(bare.out, /is not at HEAD/);
+    for (const flag of [['--as'], ['--as='], ['--as', '--base', 'HEAD']]) {
+      const none = run(real(), ...flag);
+      assert.equal(none.status, 2, none.out);
+      assert.match(none.out, /--as needs the path of the check/);
+    }
+  });
+
   it('refuses without a branch it can find', () => {
     const r = repo(CONFIGS, { module: real() });
     assert.equal(r.command().status, 2);
@@ -1004,7 +1034,7 @@ describe('verify, when a git command that it needs fails', () => {
 });
 
 describe('guardPaths', () => {
-  it('names the list, the approvals, this module, verify.mjs and the modules it runs from the root', () => {
+  it('names the list, the approvals, this module, verify.mjs, the modules it runs and the merge hook from the root', () => {
     const root = join(import.meta.dirname, '..', '..');
     const paths = guardPaths(root);
     const folder = paths.list.slice(0, paths.list.lastIndexOf('/'));
@@ -1016,6 +1046,7 @@ describe('guardPaths', () => {
       `${above}verify.mjs`,
       `${above}heavy-lock.mjs`,
       `${folder}/record.mjs`,
+      `${folder}/merge-hook.sh`,
     ]);
   });
 });
