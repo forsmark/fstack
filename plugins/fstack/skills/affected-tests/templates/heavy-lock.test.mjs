@@ -363,7 +363,8 @@ describe('the heavy-lock command', { skip: spawnSync('flock', ['--version']).err
   const dir = suiteFolder('heavy-lock-cli-');
   const lock = join(dir, 'heavy.lock');
   // No HELD from a verify that runs these tests, so the command takes its own lock.
-  const env = { ...process.env, [HELD]: '', HEAVY_LOCK_FILE: lock };
+  // HOME in the suite folder, so a run that ignored HEAVY_LOCK_FILE could not reach the user's real lock.
+  const env = { ...process.env, [HELD]: '', HEAVY_LOCK_FILE: lock, HOME: join(dir, 'home') };
   const heavyLock = (args, extra = {}) =>
     spawnSync('node', [MODULE, ...args], { env: { ...env, ...extra }, encoding: 'utf8' });
 
@@ -653,6 +654,14 @@ describe('the machine-wide lock', { skip: spawnSync('flock', ['--version']).erro
       `the folder FOLDER is a link`,
     ],
     [
+      'a folder that is a link to a missing folder, and makes no folder where it points',
+      (folder) => {
+        mkdirSync(dirname(folder), { recursive: true });
+        symlinkSync(`${folder}-target`, folder);
+      },
+      `the folder FOLDER is a link`,
+    ],
+    [
       'a lock file that other users can write',
       (folder) => {
         mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -699,7 +708,8 @@ describe('a job that cannot start', { skip: spawnSync('flock', ['--version']).er
     symlinkSync(flockPath, join(onlyFlock, 'flock'));
     mkdirSync(empty);
   });
-  const env = { ...process.env, [HELD]: '', HEAVY_LOCK_FILE: lock };
+  // HOME in the suite folder, so a run that ignored HEAVY_LOCK_FILE could not reach the user's real lock.
+  const env = { ...process.env, [HELD]: '', HEAVY_LOCK_FILE: lock, HOME: join(dir, 'home') };
   /** Runs the command with an absolute node, so PATH can leave out everything else. */
   const heavyLock = (args, extra = {}) =>
     spawnSync(process.execPath, [MODULE, ...args], { env: { ...env, ...extra }, encoding: 'utf8' });
@@ -760,7 +770,8 @@ describe('a job that a signal ends', { skip: spawnSync('flock', ['--version']).e
   const lock = join(dir, 'heavy.lock');
   const empty = join(dir, 'empty');
   before(() => mkdirSync(empty));
-  const env = { ...process.env, [HELD]: '', HEAVY_LOCK_FILE: lock };
+  // HOME in the suite folder, so a run that ignored HEAVY_LOCK_FILE could not reach the user's real lock.
+  const env = { ...process.env, [HELD]: '', HEAVY_LOCK_FILE: lock, HOME: join(dir, 'home') };
   const heavyLock = (args, extra = {}) =>
     spawnSync(process.execPath, [MODULE, ...args], { env: { ...env, ...extra }, encoding: 'utf8' });
   /** A job that ends itself with `signal`, so no test waits for a kill from outside. */

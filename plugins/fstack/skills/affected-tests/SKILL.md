@@ -16,7 +16,7 @@ Parallel agents that each run the full suite wait on each other and on the machi
 - The **gate**: the affected verify refuses to run until the affected list printed the same list, with the same base, changed files and commands. Every affected verify prints the list again before it starts a command. A full verify has no gate.
 - A **full verify** is `node scripts/verify.mjs`. It runs the checks and every test.
 - A **batch** is the set of branches that ship together in one release.
-- A **heavy job** is a run that loads the machine, such as a verify, an e2e run or a build. Only one heavy job runs at a time on a machine.
+- A **heavy job** is a run that loads the machine, such as a verify, an e2e run or a build. Only one heavy job runs at a time for each user on a machine.
 - A **protected config** is a file that `scripts/verify/protected-configs.txt` lists, such as an ESLint, Prettier or TypeScript config. verify fails when a branch changes one without the owner's approval. See [Protected configs](#protected-configs).
 
 A project can name these scripts in another way. Its `AGENTS.md` or `CLAUDE.md` says how.
@@ -259,6 +259,6 @@ Done when the tests pass. An affected list for a change in one package names tha
 - A call on any other object, such as `window.open('docs/help')`, counts only a path that climbs with `..`, and that path starts from the file's own folder. So `window.open('../../web/help')` in `apps/api/src/a.test.ts` reads `apps/web/help`. A read through a name the guard does not know, such as `nodePath.resolve('docs/a.md')` or `vol.readFileSync('docs/a.md')`, stays unseen unless it climbs.
 - `heavy-lock.mjs` needs `flock` from util-linux and reads `/proc`. Without `flock` it warns and runs the job with no lock. That is the case on macOS.
 - The gate keeps a hash of the last affected list in the file `verify-list` in the git folder of the checkout. Each worktree has its own git folder, so each has its own list, and the tree stays clean.
-- The lock and the records live under `~/.cache/<name>/`, where `<name>` is the folder name of the main checkout. `HEAVY_LOCK_FILE` and `VERIFY_RECORDS` set other paths. `HEAVY_LOCK_WAIT_SECONDS` sets another limit than two hours for the wait.
+- The lock lives at `~/.cache/fstack-heavy-lock/heavy.lock`, one lock for every project of the user. heavy-lock refuses a folder or lock file there that another user owns or can write. The records live under `~/.cache/<name>/`, where `<name>` is the folder name of the main checkout. `HEAVY_LOCK_FILE` and `VERIFY_RECORDS` set other paths. `HEAVY_LOCK_WAIT_SECONDS` sets another limit than two hours for the wait.
 - The protected configs have limits of their own. [How far this holds](#how-far-this-holds) lists them.
 - The templates need Node 22 or later and use no packages.

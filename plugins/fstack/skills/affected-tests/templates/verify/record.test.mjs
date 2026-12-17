@@ -8,7 +8,7 @@
  * differ, keep each test, and keep the next line: the fstack audit reads it to
  * tell this copy from an older one. The line is a hash of the template's code,
  * without its comments. When you merge in a newer template, take its line too.
- * fstack template bcf459dcc93d
+ * fstack template 1f765bd00341
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -250,6 +250,8 @@ describe('verify.mjs', () => {
       VERIFY_RECORDS: records,
       // A lock of its own, held above as far as verify knows, so no test waits for the machine's lock.
       HEAVY_LOCK_FILE: lock,
+      // HOME in the scratch folder, so a run that ignored HEAVY_LOCK_FILE could not reach the user's real lock.
+      HOME: join(dir, 'home'),
       [HELD]: lock,
     };
 

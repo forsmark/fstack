@@ -253,6 +253,16 @@ export function unsafeReason(stat, kind, me = uid()) {
   return undefined;
 }
 
+/** The lstat of `path`, or undefined when nothing is there. */
+function lstatOrNothing(path) {
+  try {
+    return lstatSync(path);
+  } catch (error) {
+    if (error.code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
 /**
  * Open the lock file, and return its file descriptor. A path from
  * HEAVY_LOCK_FILE opens as it is. The machine-wide lock opens only when this
@@ -265,8 +275,14 @@ function openLock() {
     // Read access is enough for flock, so a lock file of another user works.
     return openSync(LOCK_FILE, constants.O_RDONLY | constants.O_CREAT);
   }
-  mkdirSync(LOCK_DIR, { recursive: true, mode: 0o700 });
-  const folder = unsafeReason(lstatSync(LOCK_DIR), 'folder');
+  // lstat first, so a link where the folder belongs, also one to a missing
+  // folder, is named as a link and not as an error of mkdir.
+  let stat = lstatOrNothing(LOCK_DIR);
+  if (!stat) {
+    mkdirSync(LOCK_DIR, { recursive: true, mode: 0o700 });
+    stat = lstatSync(LOCK_DIR);
+  }
+  const folder = unsafeReason(stat, 'folder');
   if (folder) throw new Error(`the folder ${LOCK_DIR} ${folder}`);
   let fd;
   try {
