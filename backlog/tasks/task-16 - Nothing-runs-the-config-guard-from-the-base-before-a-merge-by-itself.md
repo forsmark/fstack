@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@worker-16'
 created_date: '2026-12-07T12:48:42Z'
-updated_date: '2026-12-17T08:17:13Z'
+updated_date: '2026-12-17T08:17:25Z'
 labels:
   - practice
 dependencies: []
@@ -72,13 +72,23 @@ Checks on a clean tree: template suite in a scratch repo 239 pass; audit.test.mj
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Each merge of a branch into the base in the main checkout now runs the base's protected-config check by itself, through a git hook. verify/merge-hook.sh is installed as the clone's prepare-commit-msg hook in the repo's own hooks folder. It runs HEAD's committed copy of protected-configs.mjs, from a temporary folder with the new --as option, on each commit that MERGE_HEAD names. When the check exits 1 or 2, git commits no merge, and the output names each refused file.
+Each merge of a branch into the base in the main checkout now runs the base's protected-config check by itself, through a git hook. verify/merge-hook.sh is installed as the clone's prepare-commit-msg hook in the repo's own hooks folder. The install refuses while core.hooksPath is set. The hook builds a temporary commit of the index on HEAD and each MERGE_HEAD commit, which is what the merge commits. It checks that commit with HEAD's committed copy of protected-configs.mjs, run from a temporary folder with the new --as option. When the check exits 1 or 2, git commits no merge, and the output names the branch and each refused file. When HEAD's check is older than --as, as on the merge that brings the new check in, the hook says so and checks nothing.
 
 Choice: a hook, with no merge script. Tried on git 2.53: prepare-commit-msg runs on the merge commit of git merge --no-ff, on the git commit that ends a conflicted or --no-commit merge, and with --no-verify, and MERGE_HEAD is there each time. pre-merge-commit has none of these. A versioned core.hooksPath folder fails, because git runs the merged branch's copy of the hook. A merge script would be one more command for the session to remember, which is the gap this task closes.
 
-Changes: merge-hook.sh and its test (8 tests), --as in protected-configs.mjs with a test, merge-hook.sh in the default list and guardPaths. The affected-tests SKILL.md has a section on the merge hook, a set-up step and its gaps, and the exit-2 wording now includes a throw. new-project installs and checks the hook. The audit has a merge-hook line (missing, old, differs for a foreign hook or core.hooksPath, missing when it is not executable), and rule-config-merge reads merge-hook.sh. update-project SKILL.md adopts it. The AGENTS.md template and the backlog practice's After the merge name the hook. The affected-tests, new-project and update-project READMEs follow.
+Changes:
+- merge-hook.sh and its test (13 tests).
+- --as in protected-configs.mjs, with a test.
+- merge-hook.sh in the default list, in guardPaths and in the audit's VERIFY_RUNS.
+- The affected-tests SKILL.md gets a section on the merge hook, a set-up step and the hook's gaps. Its exit-2 wording now includes a throw.
+- new-project installs and checks the hook.
+- The audit gets a merge-hook line. rule-config-merge accepts the hook or the check by hand.
+- update-project SKILL.md adopts the hook after the update merges.
+- The AGENTS.md template and the backlog practice's After the merge name the hook. The READMEs follow.
 
-Checks on a clean tree: template suite in a scratch repo 223 pass; audit.test.mjs 65 pass; backlog tests 44 pass; scripts/*.test.mjs 67 pass; check-repo every rule passes; evals dry run --without verifier exits 0.
+Checks on a clean tree after the fix round: template suite in a scratch repo 239 pass; audit.test.mjs 66 pass; backlog tests 44 pass; scripts/*.test.mjs 67 pass; check-repo every rule passes; evals dry run --without verifier exits 0.
 
-Follow-up: (1) The hook runs no check on a fast-forward, in a fresh clone until it is installed, with core.hooksPath set, in a linked worktree, or on a squash, rebase or cherry-pick. SKILL.md lists these gaps. verify.mjs could install the hook in a fresh clone. (2) The audit's verify-protected line does not ask that the list protect scripts/verify/merge-hook.sh, so an older list leaves it open. (3) A project with a prepare-commit-msg hook of its own, such as from husky, needs a way to chain the two hooks.
+Follow-up:
+(1) The hook runs no check on a fast-forward, in a fresh clone until it is installed, with core.hooksPath set, in a linked worktree, or on a squash, rebase or cherry-pick. SKILL.md lists these gaps. verify.mjs could install the hook in a fresh clone.
+(2) A project with a prepare-commit-msg hook of its own, such as from husky, needs a way to chain the two hooks.
 <!-- SECTION:FINAL_SUMMARY:END -->
