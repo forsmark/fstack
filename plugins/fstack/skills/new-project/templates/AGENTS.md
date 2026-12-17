@@ -27,10 +27,19 @@ verify fails when a branch changes a lint, format or compiler config, `.gitignor
 
 ## Frozen tests
 
-The red step of the skill `spec-checks:practice` commits a scenario's test with its stub code, and names each test file in a `Red-step: <path>` trailer of that commit. The commit freezes the lines that it added or changed in that file.
+The red step of the skill `spec-checks:practice` commits a scenario's test with its stub code, and names each test file in a `Red-step: <path>` trailer of that commit. The commit freezes the lines that it added or changed in that file. git reads trailers only from the last paragraph of a message, so the `Red-step:` lines go in one block with the other trailers, with no blank line between:
 
-- verify fails when a later commit, or the working tree, changes or removes a frozen line. Its list names each frozen test with the commit that froze it. Fix the code, not the test. A later scenario adds its tests, and its imports, on lines of their own.
-- When a frozen test is wrong, ask the owner, and name the test and the reason. Only the session that talks with the owner approves the change, after the owner says yes to that test, with the approval line that verify prints, as for a protected config. A worker never adds an approval.
+```
+Red: a booked slot leaves the free list
+
+Red-step: src/booking/slots.test.ts
+Co-Authored-By: ...
+```
+
+`git log -1 --format='%(trailers:key=Red-step,valueonly)'` must then print each path. verify fails on a `Red-step:` line that git does not read as a trailer.
+
+- verify fails when a later commit, or the working tree, changes or removes a frozen line. Its list names each frozen test with the commit that froze it. Fix the code, not the test. A later scenario adds its tests on lines of their own. An import on one line that grows to name more from the same module, as a lint fix that merges imports leaves it, counts as unchanged.
+- When a frozen test is wrong, ask the owner, and name the test and the reason. Only the session that talks with the owner approves the change, after the owner says yes to that test, with the approval line that verify prints, as for a protected config. A worker never adds an approval. Once a commit holds the approved version, it is the file's new base: later tests added to the file pass, and a change of a frozen or approved line needs a new approval.
 
 ## A change to behavior goes through OpenSpec
 

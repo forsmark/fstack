@@ -18,22 +18,23 @@ No check compares a verification with its scenario. That one is your judgement.
 
 A test goes **red** when it runs and fails. A test that never went red may check nothing, and a test written after its code tends to describe the code, not the scenario. So build each scenario that gets a test in the coverage map in this order:
 
-1. Write its test, or change the test that its entry names. Run it alone, with the command that the project names for one test.
+1. Write its test, or change the test that its entry names. Run it alone, with the command that the project names for one test. When an earlier red step on this branch froze the lines you would change, that change needs the owner's approval, as below. A red step must add or change a line of each test file it names: one that only deletes lines freezes nothing, and the check fails on it.
 2. See the test go red on the assertion that checks the scenario's THEN. For new code, first add the function, the route or the page with a body that does nothing, so the test runs as far as that assertion. A red on a missing module, a missing export or a compile error says nothing about the scenario.
-3. Commit the test with that stub code. Format the test first. Name each test file of the step in a trailer at the end of the commit message, one line for each file, with its path from the root:
+3. Commit the test with that stub code. Format the test first. Name each test file of the step in a `Red-step:` trailer, one line for each file, with its path from the root. git reads trailers only from the last paragraph of the message, so put the `Red-step:` lines in that paragraph, in one block with any other trailers, with no blank line between them:
 
    ```
    Red: a booked slot leaves the free list
 
    Red-step: src/booking/slots.test.ts
+   Co-Authored-By: ...
    ```
 
-   This commit **freezes** the test: the lines that it added or changed in each file that a trailer names.
+   Check the commit: `git log -1 --format='%(trailers:key=Red-step,valueonly)'` must print each path. This commit **freezes** the test: the lines that it added or changed in each file that a trailer names.
 4. Build the code until the test passes. Change the code, not the test.
 
 When the test passes at step 2, it checks something other than the scenario, or the behavior exists already. Find out which before you build. A scenario that gets a `none` entry has no test to go red, and no red step to commit.
 
-After the red step, a commit may add lines to a frozen file, such as the tests of a later scenario, but it changes or removes no frozen line. Give a new import a line of its own. When a frozen test is wrong, stop and ask the reviewer, with the test and the reason. A change of a frozen line, the reformat of one included, needs the owner's approval.
+After the red step, a commit may add lines to a frozen file, such as the tests of a later scenario, but it changes or removes no frozen line. One change of a frozen line counts as none: an import on one line that grows to name more from the same module, as when a lint fix merges a later import into it. When a frozen test is wrong, stop and ask the reviewer, with the test and the reason. Any other change of a frozen line, the reformat of one included, needs the owner's approval. Once a commit holds the approved version, it is the file's new base, and later tests added to the file need no approval again.
 
 The project's affected verify fails when the branch changes or removes a frozen line without that approval, and its list names each frozen test with the commit that froze it. The `fstack:affected-tests` skill sets that check up and says how the owner approves a change.
 

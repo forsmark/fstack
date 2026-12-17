@@ -78,7 +78,7 @@ Criteria:
 2. <a criterion, in the words of the task or the spec>
 Read: <the task file or the spec, by path>
 Full check: <the command that runs every check, such as the full verify in AGENTS.md>
-Break list: <each behavior whose test must go red when the behavior is broken, with the test> | none
+Break list: <each behavior whose test must go red when the behavior is broken, with the test, and the commit that froze the test at its red step, when it has one> | none
 Report: gaps that affect correctness. Skip style and preference.
 ```
 
