@@ -134,7 +134,7 @@ export function dryRun(scenarios, { claude, budget, runs, ownerAllow = [], confi
         lines.push(`Check of arm ${arm.name} first, in <sandbox>/repo: the same command with --output-format json and /context on stdin. The session starts only when <sandbox>/arm/CLAUDE.md loads and the installed CLAUDE.md does not.${plugin}`);
       }
       lines.push(`Command of arm ${arm.name}, in <sandbox>/repo:`);
-      lines.push(`  ${[claude, ...claudeArgs(scenario, { budget, ownerAllow, configDir, ...armOpts })].map(quote).join(' ')} < prompt`);
+      lines.push(`  ${[claude, ...claudeArgs(scenario, { budget, ownerAllow, configDir, sandboxDir: '<sandbox>', ...armOpts })].map(quote).join(' ')} < prompt`);
     }
     lines.push('');
   }
@@ -144,6 +144,7 @@ export function dryRun(scenarios, { claude, budget, runs, ownerAllow = [], confi
   lines.push('Set: CLAUDE_CODE_DISABLE_AUTO_MEMORY=1, GIT_CONFIG_GLOBAL=<sandbox>/gitconfig, GIT_ALLOW_PROTOCOL=file, GIT_SSH_COMMAND=false, GH_CONFIG_DIR=<sandbox>/gh-config, TMPDIR=<sandbox>/tmp, GIT_TERMINAL_PROMPT=0.');
   lines.push('Removed: CLAUDECODE, CLAUDE_PID, CLAUDE_EFFORT, each CLAUDE_CODE_* variable except those of the provider and its login, HERDR_*, SSH_AUTH_SOCK and the GitHub tokens.');
   lines.push('The --settings deny each allow rule of the owner that the scenario does not allow itself.');
+  lines.push('The --settings hook runs evals/lib/guard.mjs before each Bash, Monitor and EnterWorktree call: it denies a command that mentions git or npm and is not in its simple form, git and npm outside <sandbox>/repo and its worktrees, and any git push, and allows EnterWorktree on a folder of the repo.');
   return lines.join('\n');
 }
 
@@ -368,7 +369,7 @@ async function live(scenarios, arms, opts) {
         const runDir = join(out, name);
         mkdirSync(runDir, { recursive: true });
         const sandbox = makeSandbox(work, scenario, arm);
-        const settings = { ...base, ...(sandbox.armDir ? { excludes: installed, armDir: sandbox.armDir } : {}), ...(sandbox.pluginDir ? { pluginDir: sandbox.pluginDir } : {}) };
+        const settings = { ...base, sandboxDir: sandbox.dir, ...(sandbox.armDir ? { excludes: installed, armDir: sandbox.armDir } : {}), ...(sandbox.pluginDir ? { pluginDir: sandbox.pluginDir } : {}) };
         // The data folder of a session-only plugin is named for the plugin, not
         // for the run, so the cleanup leaves it. The report names it when the run made it.
         const pluginData = arm.plugin ? pluginDataDir(root, arm.plugin.name) : null;

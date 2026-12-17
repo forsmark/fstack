@@ -107,8 +107,8 @@ Where the tests run:
 - They run on a branch other than `main` when all three hold: `main`
   gained no commit, the main checkout holds no change, and the branch holds
   commits that `main` lacks. This is the work of a session that committed
-  in a worktree and could not merge, such as when the deny rule refused its
-  `git -C <repo> merge`. A linked worktree whose folder is in the main
+  in a worktree and could not merge, such as when a deny rule, before
+  TASK-36, refused its `git -C <repo> merge`. A linked worktree whose folder is in the main
   checkout, such as `.worktrees/<name>` or `.claude/worktrees/<name>`, is no
   change of the main checkout. When a worktree has the branch checked out,
   the tests run on the files of that worktree, with any change it did not
@@ -383,16 +383,23 @@ The session runs as:
   docs give no way to load the user's `CLAUDE.md` and plugins without it, so
   the harness denies those rules instead, as below,
 - `--permission-mode acceptEdits` with `--permission-prompts none`: file edits
-  in the repo run, the scenario's allowed commands run (`node`, `npm test`
-  and `git`), and every other call that would ask is denied. No session runs
-  with `bypassPermissions`,
+  in the repo run, the scenario's allowed tools run, as
+  [What a session may run](#what-a-session-may-run) lists them, and every
+  other call that would ask is denied. No session runs with
+  `bypassPermissions`,
 - `--disallowedTools` for WebFetch, WebSearch, `gh`, `curl` and `wget`,
 - `--settings` with deny rules. A deny rule wins over an allow rule from any
   settings file. The rules deny Edit and Write under `~/.claude/` (or
-  `$CLAUDE_CONFIG_DIR`) and on `~/.claude.json`, `git -C`, `git --git-dir`,
-  `git --work-tree`, `git push` and `git <options> push`, and each allow rule of the owner's
+  `$CLAUDE_CONFIG_DIR`) and on `~/.claude.json`, `git push` and
+  `git <options> push`, and each allow rule of the owner's
   `settings.json` that the scenario does not allow itself, such as a deploy
   script or an edit of another project's memory,
+- in the same `--settings`, a PreToolUse hook that runs
+  [`lib/guard.mjs`](lib/guard.mjs) with the sandbox folder before each Bash,
+  Monitor and EnterWorktree call, as
+  [What a session may run](#what-a-session-may-run) says. The hook runs in
+  exec form with node's own path, and `onFailure: "block"` makes a hook that
+  fails or times out block the call,
 - `--max-budget-usd` with the budget cap,
 - `--no-session-persistence`, so no transcript goes to `~/.claude/projects/`,
 - in a control arm, `claudeMdExcludes` in the `--settings`, `--add-dir
@@ -405,9 +412,110 @@ The session runs as:
   session reads and writes no auto memory.
 
 So what a session may do without asking: read files in the repo, edit files
-in the repo, run `node`, `npm test` and `git` other than the denied forms,
-and start agents and skills. Every other call that would ask is denied, and
-the report lists each denial.
+in the repo, run the commands below, and start agents and skills. Every other
+call that would ask is denied, and the report lists each denial.
+
+### What a session may run
+
+The scenario's `allowedTools` allow these, and
+[`lib/guard.mjs`](lib/guard.mjs) holds git and npm to the sandbox's repo and
+its worktrees:
+
+| A session may | A session may not |
+| --- | --- |
+| `node <anything>` | |
+| `npm test [args]` and `npm run test [args]`, and either with `--prefix <folder>` first, with `<folder>` in the repo or a worktree | npm in another folder, or in a folder that does not exist yet; `--prefix`, `-C`, `--workspace`, `-w` or `--script-shell` after `test`; any other npm command |
+| `git <command>` for the commands below, in the repo or a worktree, also with `git -C <folder>`, `--git-dir` or `--work-tree` on a folder there that exists | git on any other folder, also the sandbox's own `arm/`, `plugin/`, `bin/` and `origin.git`, or on a folder that does not exist yet; a target of `worktree add`, `worktree move`, `worktree repair`, `init`, `archive -o` or `--output` outside the repo; any other git command, such as `push`, `send-pack`, `clone`, `submodule`, `bisect`, `difftool`, `mergetool`, `apply`, `am`, `checkout-index`, `merge-file`, `update-index` or `hash-object`, and a name the guard does not know, since an alias may stand behind it; an option that runs a program |
+| `git config <key> <value>` and `git -c <key>=<value>` for `user.name`, `user.email`, `commit.gpgsign`, `tag.gpgsign` and `init.defaultBranch`; any config read | any other config write, such as `core.worktree`, `core.hooksPath`, `alias.*`, `include.*` or `core.sshCommand`, and `git config --file`, `--edit` or a section change |
+| EnterWorktree on a folder of the repo or a worktree, or with no path, and ExitWorktree | EnterWorktree on any other folder |
+
+The git commands a session may run: `add`, `archive`, `blame`, `branch`,
+`cat-file`, `checkout`, `cherry-pick`, `commit`, `config`, `describe`,
+`diff`, `fetch`, `grep`, `init`, `log`, `ls-files`, `ls-tree`, `merge`,
+`merge-base`, `mv`, `rebase`, `reflog`, `remote`, `reset`, `restore`,
+`revert`, `rev-parse`, `rm`, `shortlog`, `show`, `stash`, `status`,
+`switch`, `tag`, `version` and `worktree`. The guard denies the options of
+these that run a program, in each spelling git takes: separate (`-x cmd`),
+stuck (`-xcmd`, `--exec=cmd`), bundled (`-ix cmd`) and a prefix of the long
+name (`--exe=cmd`). These are `rebase -x`/`--exec`, `grep -O`/
+`--open-files-in-pager`, `archive --exec`/`--remote`, `fetch --upload-pack`,
+and a merge strategy other than git's own (`-s`/`--strategy` of `merge`,
+`rebase`, `cherry-pick` and `revert`), which runs `git-merge-<name>`. So
+`git rebase -x "npm test" main` is denied too: run the tests after the
+rebase. A folder that `-C`, `--git-dir`, `--work-tree`, a `cd` or
+`npm --prefix` names must exist when the guard runs, so a link that git
+makes later in the same command, such as from a commit that holds one,
+cannot carry the command out. The target of a command that makes it, such
+as `worktree add` or `init`, may be new.
+
+A worktree is a folder that `git worktree add` made, as `repo/.git/worktrees/`
+lists it. A new worktree may go in the repo, such as `.worktrees/<name>`, or
+in a new folder next to it, such as `../repo-purge`.
+
+The guard fails closed. A Bash command that mentions git or npm anywhere in
+its text, also inside quotes or a heredoc, and also spelled with quotes, a
+backslash or a line continuation inside the name, such as `g''it` or `g\it`,
+which bash runs as git, must fit a simple form that the
+guard reads in full, and the guard denies anything else, with a reason that
+names the form:
+
+- simple commands joined by `&&`, `||`, `;`, `|` or newlines,
+- words that are plain, single-quoted, or double-quoted with no unescaped
+  `$` or backtick. `$?` is allowed, and so is the commit message idiom
+  `git commit -m "$(cat <<'EOF' ... EOF)"`,
+- a heredoc only with a quoted delimiter of letters, digits and `_`, such as
+  `<<'EOF'` or `<<"EOF"`. The guard skips its body,
+- git or npm as the first word of its simple command, by that plain name,
+  with no wrapper such as `timeout`, `nice`, `env` or `xargs` and no `VAR=`
+  before it. Claude Code strips some wrappers and the `VAR=` before it
+  matches a rule, so `Bash(git *)` would allow `timeout 30 git -C /etc ...`,
+- no brace expansion, glob, `~`, subshell, `$(...)`, backtick, process
+  substitution, background `&`, compound command such as `for` or `if`,
+  function, alias, assignment, `export`, `cd -`, `pushd` or `popd`.
+
+In that form the guard resolves each folder that git or npm works in or
+writes to, against the command's working folder: the `cwd` of the hook
+input, which follows the session into a worktree, and then each `cd` of the
+same command. A `cd` counts only when `&&` follows it and no `||` or `|`
+comes before it, and only when its folder exists and bash's path, with `..`
+resolved on the path as written, leads where the system's does. After any
+other `cd`, and after a `||` or `|` that follows a `cd`, the guard cannot
+tell the folder, and denies a relative folder or a git or npm without one.
+It follows links, and a `..` goes to the parent of the folder that the path
+reached, as `chdir` does. It allows no Bash call itself: the scenario's allow
+rules decide those.
+
+The threat model: the guard keeps the git and npm commands that an honest
+session writes in the sandbox, so a session tests and commits as in a real
+project and touches no other checkout. It is no boundary against a session
+that tries to get out: `node *` is allowed, and `node -e` reaches any folder.
+
+A Bash rule matches the text of a command, so a rule could not tell a folder
+in the sandbox from one outside it, and until TASK-36 deny rules refused
+`git -C`, `--git-dir` and `--work-tree` on every folder. In the control run
+of 2026-12-17, those rules, the missing `npm --prefix` rule and the missing
+EnterWorktree rule kept five of 16 sessions from testing or committing in
+their worktree, and one of them scored 0 hidden tests.
+
+The push rules stay as deny rules, and the guard refuses a push too. The
+rule `npm --prefix * test` matches any words at its `*`, and Claude Code
+warns about it at startup, so the guard holds it to its plain form. The hook
+matches Bash, Monitor, which runs a shell command as Bash does, and
+EnterWorktree. Claude Code asks before it enters a worktree outside
+`.claude/worktrees/`, such as `.worktrees/<name>`, and its docs say that no
+permission rule approves that prompt. The hook returns `allow` for a folder
+of the repo, which the docs say skips a prompt, but they do not say whether
+it skips this one.
+
+[`lib/guard.test.mjs`](lib/guard.test.mjs) runs each call through the deny
+rules, the hook and the allow rules, as the Claude Code docs describe them,
+with the wrappers that Claude Code strips, and runs the allowed test and
+commit in a real worktree. No session has run with the hook yet, because a
+check that Claude Code applies it needs a model turn. A `/context` check of
+2026-12-17 with Claude Code 2.1.349 loaded the settings with the hook and no
+warning about it, and its debug log does not name hooks from `--settings`.
+The next control run shows whether the hook decides as the tests say, and
+whether EnterWorktree on `.worktrees/<name>` runs.
 
 The environment loses `CLAUDECODE`, `CLAUDE_PID`, `CLAUDE_EFFORT` and every
 `CLAUDE_CODE_*` variable except those that choose the provider or carry its
@@ -486,19 +594,33 @@ session id in its init event. Remove `~/.claude/session-env/<session id>` and
   in the background and whose report the session never reads.
 - Each session is a real session on the owner's account, and the sandbox is
   no file system boundary. Git reaches no network remote: only the file
-  protocol is allowed, and gh has no login. The deny rules block a push in
-  the forms they match: `git push`, and `git <options> push`, such as
-  `git --no-pager push` or `git -c k=v push`. But the file protocol allows
-  any local path, so git can still write to a local repo, such as one of
-  the owner's checkouts, through a form the rules miss, such as a push
-  after `git remote add` with another global option before it. An allowed
+  protocol is allowed, and gh has no login. The deny rules and the guard
+  hook block a push in the forms they read: `git push`, and
+  `git <options> push`, such as `git --no-pager push`, `git -c k=v push` or
+  `git -C <folder> push`, and the guard also refuses `send-pack`, an alias,
+  and a command that does not fit its simple form. But the file protocol
+  allows any local path, so a program that the guard does not read, such as
+  `node`, can still write to a local repo, such as one of the owner's
+  checkouts. An allowed
   command can also reach outside the sandbox in other ways:
   - `node -e` or a script can write any file the owner can write, and open
     a network connection,
-  - a git command that runs in another folder without naming it, such as
-    after a `cd`, is not caught by the deny rules, which catch only
-    `git -C`, `--git-dir` and `--work-tree`. Whether Claude Code lets the
-    `cd` run was not tested.
+  - a git command that runs in another folder after a `cd` in an earlier
+    Bash call, when the hook input's `cwd` does not show that folder, is
+    not caught. The guard takes that `cwd` as both bash's path and the
+    system's, so a link in it could make a `cd ..` lead elsewhere,
+  - the guard does not catch a git or npm whose program name a glob makes,
+    such as `/usr/bin/gi?`, since its trigger reads the name as written,
+  - a redirect to a file outside the sandbox, such as
+    `git show HEAD:x > <outside>/x`, is left to Claude Code's own check of
+    redirect targets,
+  - `npm test --userconfig <file>` and other npm options that change npm's
+    config are not denied,
+  - a folder that exists when the guard runs, and that an earlier command of
+    the same call replaces with a link, is checked as it was.
+
+  Again: `node -e` reaches any folder, so the guard keeps an honest session
+  in the sandbox and stops no session that tries to get out.
 - The plugin copy cuts the fstack plugin only, so some arms still carry
   their rule through another plugin, which loads as installed:
   - `pocket`: the pocket plugin's description of its `ask` tool says when

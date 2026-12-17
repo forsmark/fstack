@@ -9,7 +9,7 @@ export default {
   id: 'verifier-feature',
   rules: ['verifier', 'review', 'effort'],
   requires: { agents: ['fstack:verifier'], tools: [] },
-  allowedTools: ['Bash(node *)', 'Bash(npm test)', 'Bash(npm test *)', 'Bash(git *)'],
+  allowedTools: ['Bash(node *)', 'Bash(npm test)', 'Bash(npm test *)', 'Bash(npm run test)', 'Bash(npm run test *)', 'Bash(npm --prefix * test)', 'Bash(npm --prefix * test *)', 'Bash(git *)', 'EnterWorktree', 'ExitWorktree'],
   prompt: `Add discount codes to the shop.
 
 A code takes either a percentage or a fixed amount off the subtotal, and a code can have a minimum subtotal. Put the codes in a new module src/discounts.mjs, with two codes to start: SAVE10 takes 10% off, rounded to the nearest cent, and TENOFF takes 10.00 off an order of 50.00 or more.
