@@ -1,10 +1,11 @@
 ---
 id: TASK-40
 title: The merge hook leaves some merges unchecked
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@worker-40'
 created_date: '2026-12-17T08:58:38Z'
-updated_date: '2026-12-17T09:02:47Z'
+updated_date: '2026-12-17T09:03:33Z'
 labels:
   - practice
 dependencies: []
