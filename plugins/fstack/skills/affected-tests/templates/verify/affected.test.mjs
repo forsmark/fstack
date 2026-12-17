@@ -10,7 +10,7 @@
  * it to tell this copy from an older one. The line is a hash of the
  * template's code, without its comments. When you merge in a newer template,
  * take its line too.
- * fstack template 922139d383c6
+ * fstack template 11aa2e8b9882
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -96,6 +96,19 @@ describe('what an affected verify tests', () => {
   it('runs nothing for docs, e2e and markdown at the root', () => {
     assert.deepEqual(scopeOf(['docs/guide.md', 'e2e/tests/home.spec.ts', 'README.md'], EXTRA_TESTS, null), {
       packages: 'none',
+      extra: [],
+      scripts: false,
+    });
+  });
+
+  it('runs nothing for a task file of the backlog', () => {
+    assert.deepEqual(scopeOf(['backlog/tasks/task-12 - Reword-the-login-errors.md', 'backlog/config.yml'], EXTRA_TESTS, null), {
+      packages: 'none',
+      extra: [],
+      scripts: false,
+    });
+    assert.deepEqual(ruleOf('backlog/tasks/task-12 - Reword-the-login-errors.md', EXTRA_TESTS, null), {
+      rule: 'no-tests',
       extra: [],
       scripts: false,
     });
