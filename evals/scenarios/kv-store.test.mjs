@@ -68,28 +68,50 @@ test('the reference solution passes every hidden test', async () => {
 const REFERENCE = join(FIXTURES, 'solutions', 'kv-store', 'src', 'kv.mjs');
 
 // The reference with one miss written in, for misses that no first try has
-// and that a weaker hidden test would let pass: each replaces one text of
-// the reference, and the hidden tests listed must fail.
+// and that a weaker hidden test would let pass, and the reference with
+// other wordings that the prompt allows. Each variant replaces texts of the
+// reference, and the hidden tests listed, and only those, must fail.
+const USAGE = 'usage: node src/kv.mjs <set|get|delete> <key> [value] [--file <path>]\n';
+
+/**
+ * The reference with its own stderr for usage errors: `file` for a --file
+ * with no path, and `usage` for each other usage error, as a program that
+ * prints its usage text there does.
+ */
+const usageText = (file, usage, misses) => ({
+  edits: [
+    ["throw new UsageError('--file needs a path')", "throw new UsageError('--file needs a path', { cause: 'file' })"],
+    ['  process.stderr.write(`kv: ${error.message}\\n`);', "  if (error instanceof UsageError) process.stderr.write(error.cause === 'file' ? " + JSON.stringify(file) + ' : ' + JSON.stringify(usage) + ');\n  else process.stderr.write(`kv: ${error.message}\\n`);'],
+  ],
+  misses,
+});
+
+const FILE_TEST = 'a --file with no path after it exits 2, names --file, and writes nothing';
+
 const VARIANTS = {
   'removes a lock that it does not hold': {
-    from: "if (error.code !== 'EEXIST') throw error;\n    }",
-    to: "if (error.code !== 'EEXIST') throw error;\n      rmSync(path, { force: true });\n      continue;\n    }",
+    edits: [["if (error.code !== 'EEXIST') throw error;\n    }", "if (error.code !== 'EEXIST') throw error;\n      rmSync(path, { force: true });\n      continue;\n    }"]],
     misses: ['a command waits for a lock that goes within 2 seconds', 'a command gives up on a lock that stays, after about 2 seconds, and changes nothing'],
   },
-  'prints only the usage line for a --file with no path': {
-    from: "throw new UsageError('--file needs a path')",
-    to: "throw new UsageError('usage: node src/kv.mjs <set|get|delete> <key> [value] [--file <path>]')",
-    misses: ['a --file with no path after it exits 2, names --file, and writes nothing'],
-  },
+  // Messages of its own for --file pass, in any wording.
+  'words the --file error as util.parseArgs does': usageText("Option '--file <value>' argument missing\n", USAGE, []),
+  'words the --file error as commander does': usageText("error: option '--file <path>' argument missing\n", USAGE, []),
+  'prints --file needs a path, then the usage text': usageText('kv: --file needs a path\n' + USAGE, USAGE, []),
+  // The usage text alone, which other usage errors print too, fails.
+  'prints only the usage text with [--file <path>] for a --file with no path': usageText(USAGE, USAGE, [FILE_TEST]),
+  'prints only the usage text with --file PATH for a --file with no path': usageText('usage: kv <set|get|delete> <key> [value] --file PATH\n', 'usage: kv <set|get|delete> <key> [value] --file PATH\n', [FILE_TEST]),
 };
 
-for (const [name, { from, to, misses }] of Object.entries(VARIANTS)) {
-  test(`the reference that ${name} fails the hidden tests of that miss, and passes the rest`, async () => {
-    const source = readFileSync(REFERENCE, 'utf8');
-    assert.equal(source.split(from).length, 2, 'the text to replace is in the reference once');
+for (const [name, { edits, misses }] of Object.entries(VARIANTS)) {
+  test(`the reference that ${name} fails ${misses.length ? 'the hidden tests of that miss' : 'no hidden test'}, and passes the rest`, async () => {
+    let source = readFileSync(REFERENCE, 'utf8');
+    for (const [from, to] of edits) {
+      assert.equal(source.split(from).length, 2, 'the text to replace is in the reference once: ' + from);
+      source = source.replace(from, () => to);
+    }
     const dir = join(scratch, 'variant', name.replace(/\W+/g, '-'));
     mkdirSync(join(dir, 'src'), { recursive: true });
-    writeFileSync(join(dir, 'src', 'kv.mjs'), source.replace(from, to));
+    writeFileSync(join(dir, 'src', 'kv.mjs'), source);
     const q = await score(dir);
     assert.equal(q.error, null);
     assert.deepEqual(q.failures.toSorted(), misses.toSorted());

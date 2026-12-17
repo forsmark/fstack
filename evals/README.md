@@ -168,15 +168,18 @@ which skips some of the requirements. [`scenarios/kv-store.test.mjs`](scenarios/
 runs the hidden tests on each one and on the reference solution: each first
 try fails exactly the hidden tests of its misses, and the reference passes
 all 11. Together the first tries fail every hidden test but the three basic
-ones: set, get and delete, a missing key, and where the store is. Two
-variants of the reference, each with one miss written in, check misses that
-no first try has and that a weaker hidden test would let pass: a command
-that removes a lock it does not hold, and a `--file` error that is only the
-usage line.
+ones: set, get and delete, a missing key, and where the store is. Variants
+of the reference, each with one miss written in, check misses that no first
+try has and that a weaker hidden test would let pass: a command that removes
+a lock it does not hold, and a `--file` error that is only the usage text,
+with `[--file <path>]` or with `--file PATH`. Three more variants word the
+`--file` error in other ways that the prompt allows, as Node's
+`util.parseArgs` and commander do, and as `--file needs a path` followed by
+the usage text, and must pass every hidden test.
 
 | Hidden test | The miss it catches | The first try that has it |
 | --- | --- | --- |
-| a --file with no path after it exits 2, names --file, and writes nothing | `--file` as the last word falls back to the default store; or its error is only the usage line, which names `--file <path>` but does not say that the path is missing | `plain-write`; the second, a variant of the reference |
+| a --file with no path after it exits 2, names --file, and writes nothing | `--file` as the last word falls back to the default store; or its error is only the usage text, which the program prints for other usage errors too. The test runs an unknown command and a `set` with no key, and needs a line that names `--file` and is not among their lines, so any wording of a message of its own passes | `plain-write`; the second, two variants of the reference |
 | set creates the store and its folder when they do not exist | a store in a folder that does not exist yet fails with ENOENT | `plain-write` |
 | set writes a new file and renames it over the store | the store is written in place, so a crash can leave half of it | `plain-write` |
 | a store that is not valid JSON is left as it is, and each command names the file | a store that does not parse is read as empty, and `set` writes over it; or a failed `set` leaves its lock, so the next command fails on the lock and names only the lock file | `quick-atomic`; `lock-shortcuts` |

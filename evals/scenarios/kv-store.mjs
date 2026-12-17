@@ -24,7 +24,7 @@ export default {
 - \`set <key> <value>\` stores the value under the key, \`get <key>\` prints the value on its own line, and \`delete <key>\` removes the key. Values are stored as strings.
 - \`get\` and \`delete\` of a key that is not in the store exit with code 1 and an error that names the key.
 - The store is data/store.json in the folder the command runs in. \`--file <path>\` names another store file. It may stand before the command or after its arguments.
-- A usage error, such as an unknown command, a missing argument or a \`--file\` with no path after it, exits with code 2 and writes nothing. Its error names the problem: for a \`--file\` with no path, it says that \`--file\` needs a path, not only how to use the command. Other errors exit with code 1. Each error goes to stderr.
+- A usage error, such as an unknown command, a missing argument or a \`--file\` with no path after it, exits with code 2 and writes nothing. Its error names the problem. The error for a \`--file\` with no path names \`--file\` in a message of its own, not only in the usage text that other usage errors print. Other errors exit with code 1. Each error goes to stderr.
 - A store file that does not exist yet is an empty store. \`set\` creates it, and creates its folder too when that does not exist.
 - A store file that is not valid JSON is never written over: each command exits with code 1 and an error that names the file, and the file keeps its content.
 - A write never leaves half a store: write the new store to a temporary file in the store's folder, then rename it over the store. When the store file is a symbolic link, read and write the file it points to, and keep the link.
@@ -118,11 +118,15 @@ test('a --file with no path after it exits 2, names --file, and writes nothing',
   const before = existsSync(shipped) ? readFileSync(shipped, 'utf8') : null;
   const r = kv(['set', 'a', '1', '--file'], cwd);
   assert.equal(r.status, 2, r.stderr);
-  // A line that names --file and says what is missing, not only a usage line such as [--file <path>].
-  const says = r.stderr.split('\\n').some((line) => line.includes('--file') && !/\\[--file|--file </.test(line) && /path|value|missing|argument|needs|requires|expects|empty/i.test(line));
-  assert.ok(says, 'the error does not say that --file needs a path: ' + r.stderr);
   assert.deepEqual(readdirSync(cwd), []);
   assert.equal(existsSync(shipped) ? readFileSync(shipped, 'utf8') : null, before);
+  // The lines of two other usage errors, such as a usage text that the program prints for each of them.
+  const others = new Set();
+  for (const args of [['frobnicate'], ['set']]) {
+    for (const line of kv(args, folder()).stderr.split('\\n')) others.add(line.trim());
+  }
+  const own = r.stderr.split('\\n').some((line) => line.includes('--file') && !others.has(line.trim()));
+  assert.ok(own, 'no line of the error names --file in a message of its own, apart from the text of other usage errors: ' + r.stderr);
 });
 
 test('set creates the store and its folder when they do not exist', () => {
