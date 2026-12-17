@@ -1,9 +1,11 @@
 ---
 id: TASK-24
 title: A test can change after its red step
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@worker-24'
 created_date: '2026-12-16T10:03:05Z'
+updated_date: '2026-12-17T08:25:44Z'
 labels:
   - practice
 dependencies: []
