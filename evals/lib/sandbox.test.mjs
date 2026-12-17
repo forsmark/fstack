@@ -221,7 +221,7 @@ test('the hook of the settings runs the guard: it denies git on another folder, 
 
 test('each scenario lets a session test and commit in a worktree: npm --prefix <folder> test and the worktree tools', () => {
   for (const s of SCENARIOS) {
-    for (const rule of ['Bash(npm --prefix * test)', 'Bash(npm --prefix * test *)', 'Bash(git *)', 'EnterWorktree', 'ExitWorktree']) assert.ok(s.allowedTools.includes(rule), `${s.id}: ${rule}`);
+    for (const rule of ['Bash(npm run test)', 'Bash(npm run test *)', 'Bash(npm --prefix * test)', 'Bash(npm --prefix * test *)', 'Bash(git *)', 'EnterWorktree', 'ExitWorktree']) assert.ok(s.allowedTools.includes(rule), `${s.id}: ${rule}`);
   }
 });
 

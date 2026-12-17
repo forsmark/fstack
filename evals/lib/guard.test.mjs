@@ -323,7 +323,8 @@ test('item 9: npm runs only npm test [args] and npm --prefix <folder> test [args
     'npm test --script-shell=/tmp/x',
     `npm --prefix ${outside} test`,
     `npm --prefix=${worktree} test`,
-    'npm run test',
+    'npm run build',
+    'npm run test --workspace ../..',
     'npm t',
     'npm install left-pad',
     `npm --prefix ${worktree} install left-pad test`,
@@ -334,6 +335,8 @@ test('item 9: npm runs only npm test [args] and npm --prefix <folder> test [args
   assert.equal(guard(`cd ${outside} && npm test`), 'deny');
   // An argument after -- goes to the test runner, not to npm.
   assert.equal(outcome({ command: 'npm test -- --prefix /x' }), 'allow');
+  // Sessions write npm run test too, and it follows the same rules.
+  for (const command of ['npm run test', 'npm run test -- --test-reporter=dot', `npm --prefix ${worktree} run test`]) assert.equal(outcome({ command }), 'allow', command);
 });
 
 test('a session cannot run git on a folder outside its sandbox, in the other forms the hook reads', () => {
@@ -407,4 +410,80 @@ test('a path resolves as the system resolves it: links followed, then ..', () =>
   assert.equal(physicalPath(sandbox.repo, 'link-deep/..'), outside);
   assert.equal(physicalPath(sandbox.repo, './.worktrees//purge-command/'), worktree);
   assert.equal(physicalPath(sandbox.repo, 'no/such/../folder'), join(sandbox.repo, 'no', 'folder'));
+});
+
+// The second fix round: five git commands from the known list reached
+// outside, and a git that bash spells with quotes or a backslash slipped past
+// the trigger. Each test below fails on 720ca17.
+
+test('round 3, item 1: an option that runs a program is denied in each spelling git takes', () => {
+  for (const command of [
+    `git rebase -x "git -C ${outside} commit --allow-empty -m x" HEAD~1`,
+    "git rebase -x 'git push' HEAD~1",
+    'git rebase -xcmd HEAD~1',
+    'git rebase --exec=cmd HEAD~1',
+    'git rebase --exec cmd HEAD~1',
+    'git rebase -ix cmd HEAD~1',
+    'git rebase --exe=cmd HEAD~1',
+    'git rebase -x "npm test" main',
+    'git merge -s evil feature',
+    'git rebase -sevil main',
+    'git cherry-pick --strategy=evil HEAD',
+    'git bisect run npm test',
+    'git submodule foreach "git push"',
+    'git difftool -x cmd',
+    'git difftool --extcmd=cmd',
+  ]) {
+    assert.equal(guard(command), 'deny', command);
+  }
+  for (const command of ['git rebase main', 'git rebase -Xours main', 'git merge -s ort feature', 'git merge --strategy-option=theirs feature', 'git merge -m "-x" feature', 'git cherry-pick -s HEAD']) {
+    assert.equal(guard(command), 'none', command);
+  }
+});
+
+test('round 3, item 2: git grep -O and --open-files-in-pager are denied', () => {
+  for (const command of [`git grep -O"touch ${outside}/x" -e a`, 'git grep -Ocmd -e a', 'git grep -O -e a', 'git grep -iO -e a', 'git grep --open-files-in-pager=cmd -e a', 'git grep --open=cmd -e a']) {
+    assert.equal(guard(command), 'deny', command);
+  }
+  for (const command of ['git grep -n purge', 'git grep -e -O', 'git grep -eO src']) assert.equal(guard(command), 'none', command);
+});
+
+test('round 3, items 3 and 4: plumbing that writes files is denied, and the deny reason names the command', () => {
+  for (const command of [
+    `git checkout-index -a --prefix=${outside}/`,
+    `git merge-file ${outside}/f.txt a b`,
+    'git apply --unsafe-paths x.patch',
+    'git update-index --add --cacheinfo 120000,abc,l',
+    'git hash-object -w x',
+    'git am x.patch',
+    'git update-ref refs/heads/x HEAD',
+    'git read-tree HEAD',
+    'git mergetool',
+    'git filter-branch HEAD',
+  ]) {
+    assert.equal(guard(command), 'deny', command);
+  }
+  assert.match(checkCall({ tool_name: 'Bash', tool_input: { command: 'git checkout-index -a' }, cwd: sandbox.repo }, sandbox.dir).reason, /git checkout-index is not among the git commands this sandbox allows/);
+});
+
+test('round 3, item 5: a folder that -C, --git-dir, --work-tree, a cd or npm --prefix names must exist when the guard runs', () => {
+  // The link that git makes in the same command, which did not exist when the guard ran.
+  for (const command of [
+    'git checkout -- l && git -C l commit --allow-empty -m x',
+    'git -C l status',
+    'git --work-tree=l status',
+    'git --git-dir=l/.git log',
+    'cd l && git status',
+    'npm --prefix l test',
+  ]) {
+    assert.equal(guard(command), 'deny', command);
+  }
+  // A command that makes its target keeps it.
+  for (const command of ['git worktree add .worktrees/new -b new', 'git init .worktrees/fresh']) assert.equal(guard(command), 'none', command);
+});
+
+test('round 3, item 6: the trigger reads git and npm spelled with quotes, a backslash or a line continuation', () => {
+  for (const command of [`g\\it -C ${outside} status`, `g''it -C ${outside} status`, `"g"it -C ${outside} status`, `gi\\\nt -C ${outside} status`, `n""pm --prefix ${outside} test`]) {
+    assert.equal(guard(command), 'deny', command);
+  }
 });

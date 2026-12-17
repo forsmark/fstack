@@ -21,9 +21,12 @@
  * In that form it resolves each folder that git or npm works in or writes
  * to against the session's working folder, as the system does, and denies
  * the call when the folder is not the sandbox's repo or one of its
- * worktrees, or when it cannot tell the folder. It denies any push, any git
- * command it does not know, since an alias may stand behind it, and config
- * writes other than a short list of keys. It never allows a Bash call: the
+ * worktrees, when it cannot tell the folder, or when a folder that -C,
+ * --git-dir, --work-tree, a cd or npm --prefix names does not exist yet. It
+ * denies any push, any git command outside GIT_COMMANDS, an option that runs
+ * a program in any spelling, and config writes other than a short list of
+ * keys. It reads git and npm also when bash would join their name from
+ * quotes or a backslash. It never allows a Bash call: the
  * permission rules decide those. It allows an EnterWorktree call on a folder
  * of the repo, because Claude Code asks before it enters a worktree outside
  * `.claude/worktrees/`, and no rule approves that.
@@ -65,16 +68,40 @@ const GIT_FLAGS = new Set([
   '--man-path', '--info-path',
 ]);
 
-/** The git commands a session may run. Any other name may be an alias, of push or of anything. */
-const GIT_COMMANDS = new Set(
-  ('add am annotate apply archive bisect blame branch bundle cat-file check-attr check-ignore check-mailmap check-ref-format ' +
-    'checkout checkout-index cherry cherry-pick clean clone column commit commit-graph commit-tree config count-objects describe ' +
-    'diff diff-files diff-index diff-tree fetch for-each-ref format-patch fsck gc grep hash-object help init interpret-trailers ' +
-    'log ls-files ls-remote ls-tree merge merge-base merge-file merge-tree mktag mktree mv name-rev notes prune pull range-diff ' +
-    'read-tree rebase reflog remote repack replace rerere reset restore rev-list rev-parse revert rm shortlog show show-branch ' +
-    'show-ref sparse-checkout stash status stripspace submodule switch symbolic-ref tag update-index update-ref var ' +
-    'verify-commit verify-pack verify-tag version whatchanged worktree write-tree').split(' '),
+/**
+ * The git commands a session may run: the porcelain a session needs, and a
+ * few readers. Plumbing such as checkout-index, merge-file, update-index,
+ * hash-object and apply, and commands such as bisect, submodule, difftool
+ * and mergetool, can write outside a folder or run a program, so they are
+ * out. Any other name may also be an alias, of push or of anything.
+ */
+export const GIT_COMMANDS = new Set(
+  ('add archive blame branch cat-file checkout cherry-pick commit config describe diff fetch grep init log ls-files ls-tree ' +
+    'merge merge-base mv rebase reflog remote reset restore revert rev-parse rm shortlog show stash status switch tag version ' +
+    'worktree').split(' '),
 );
+
+/**
+ * The options of an allowed git command that run a program the command
+ * names: short letters, which git also takes stuck (-xcmd) or bundled
+ * (-ix cmd), and long names, which git also takes as a unique prefix.
+ */
+const RUNS_PROGRAM = {
+  rebase: { short: 'x', long: ['exec'] },
+  grep: { short: 'O', long: ['open-files-in-pager'] },
+  archive: { short: '', long: ['exec', 'remote'] },
+  fetch: { short: '', long: ['upload-pack'] },
+  remote: { short: '', long: [] },
+};
+
+/** The merge strategies built into git. Any other name runs the program git-merge-<name>. */
+const STRATEGIES = new Set(['ort', 'recursive', 'resolve', 'octopus', 'ours', 'subtree']);
+
+/** Short options that take a value, so the rest of a bundle, or the next word, is that value. */
+const VALUE_LETTERS = { merge: 'XmF', rebase: 'XC', grep: 'efABCm', 'cherry-pick': 'Xm', revert: 'Xm', archive: 'o', fetch: 'j' };
+
+/** The commands that take a strategy: by -s, and by --strategy. */
+const STRATEGY = { merge: 's', rebase: 's', 'cherry-pick': '', revert: '' };
 
 /** The config keys a session may set, with `git config` or `-c`. */
 export const CONFIG_KEYS = new Set(['user.name', 'user.email', 'commit.gpgsign', 'tag.gpgsign', 'init.defaultbranch']);
@@ -339,7 +366,8 @@ export function checkCall(input, root) {
   // The matcher Bash also brings Monitor commands, which run as Bash does.
   if (input.tool_name !== 'Bash' && input.tool_name !== 'Monitor') return null;
   const command = String(input.tool_input?.command ?? '');
-  if (!/\b(git|npm)\b/.test(command)) return null;
+  // bash runs g''it, "g"it, g\it and a line continuation inside the name as git, so the trigger reads the text without them.
+  if (!/\b(git|npm)\b/.test(command.replace(/\\\n/g, '').replace(/['"\\]/g, ''))) return null;
   let commands;
   try {
     commands = parseCommand(command);
@@ -366,10 +394,12 @@ export function checkCall(input, root) {
     return base == null ? null : physicalPath(base, path);
   }
 
-  function inWork(path, base, what) {
+  function inWork(path, base, what, mustExist = false) {
     const target = resolvePath(base, path);
     if (target == null) return `the hook cannot tell the folder of ${what} ${path}, after a cd it cannot follow`;
     if (!allowed(target)) return `${what} ${path} is ${target}, outside ${where}`;
+    // A folder that does not exist yet could become a link that the same command makes.
+    if (mustExist && !existsSync(target)) return `${what} ${path} does not exist when the hook runs`;
     return null;
   }
 
@@ -425,6 +455,7 @@ export function checkCall(input, root) {
         if (path == null) return 'git -C has no folder';
         dir = resolvePath(dir, path);
         if (dir == null) return `the hook cannot tell the folder of git -C ${path}, after a cd it cannot follow`;
+        if (!existsSync(dir)) return `the folder of git -C ${path} does not exist when the hook runs`;
       } else if (/^--(git-dir|work-tree)(=|$)/.test(a)) {
         const [name, value] = a.includes('=') ? [a.slice(0, a.indexOf('=')), a.slice(a.indexOf('=') + 1)] : [a, args[++k]];
         if (value == null) return `git ${name} has no folder`;
@@ -446,12 +477,14 @@ export function checkCall(input, root) {
     if (dir == null) return 'the hook cannot tell the working folder of git, after a cd it cannot follow';
     if (!allowed(dir)) return `git works in ${dir}, outside ${where}`;
     for (const [path, what] of named) {
-      const problem = inWork(path, dir, what);
+      const problem = inWork(path, dir, what, true);
       if (problem) return problem;
     }
     if (sub == null) return null;
     if (sub === 'push' || sub === 'send-pack') return 'a session never pushes';
-    if (!GIT_COMMANDS.has(sub)) return `git ${sub} is no git command the hook knows, and an alias may stand behind it`;
+    if (!GIT_COMMANDS.has(sub)) return `git ${sub} is not among the git commands this sandbox allows (${[...GIT_COMMANDS].join(', ')}); an alias may also stand behind a name it does not know`;
+    const runs = runsProgram(sub, rest);
+    if (runs) return runs;
     const targets = [];
     for (let j = 0; j < rest.length; j++) {
       const a = rest[j];
@@ -477,6 +510,8 @@ export function checkCall(input, root) {
       }
     } else if (sub === 'worktree' && rest[0] === 'move') {
       targets.push(pos([]).at(-1));
+    } else if (sub === 'worktree' && rest[0] === 'repair') {
+      targets.push(...pos([]).slice(1));
     } else if (sub === 'clone') {
       targets.push(pos(['-o', '--origin', '-b', '--branch', '--reference', '--reference-if-able', '--depth', '-j', '--jobs', '--filter', '--server-option', '--shallow-since', '--shallow-exclude', '--bundle-uri', '--ref-format', '--separate-git-dir', '-c', '--config'])[1]);
     } else if (sub === 'init') {
@@ -521,16 +556,54 @@ export function checkCall(input, root) {
       if (prefix == null) return 'npm --prefix has no folder';
       rest = args.slice(2);
     }
-    if (rest[0] !== 'test') return 'npm runs only `npm test [args]` and `npm --prefix <folder> test [args]`';
-    for (const a of rest.slice(1)) {
+    const script = rest[0] === 'test' ? 1 : rest[0] === 'run' && rest[1] === 'test' ? 2 : 0;
+    if (!script) return 'npm runs only `npm test [args]`, `npm run test [args]`, and either with --prefix <folder> first';
+    for (const a of rest.slice(script)) {
       if (a === '--') break;
       if (NPM_FOLDER_OPTION.test(a)) return `npm test ${a} changes the folder or the shell of the tests; use npm --prefix <folder> test`;
     }
-    if (prefix != null) return inWork(prefix, folder, 'the folder of npm --prefix');
+    if (prefix != null) return inWork(prefix, folder, 'the folder of npm --prefix', true);
     if (folder == null) return 'the hook cannot tell the working folder of npm, after a cd it cannot follow';
     if (!allowed(folder)) return `npm works in ${folder}, outside ${where}`;
     return null;
   }
+}
+
+/**
+ * Whether an option of git `sub` runs a program: one of RUNS_PROGRAM in any
+ * spelling, or a merge strategy that is not built in. Returns the reason.
+ */
+export function runsProgram(sub, args) {
+  const runs = RUNS_PROGRAM[sub] ?? { short: '', long: [] };
+  const letter = STRATEGY[sub] ?? '';
+  const longs = [...runs.long, ...(sub in STRATEGY ? ['strategy'] : [])];
+  for (let j = 0; j < args.length; j++) {
+    const a = args[j];
+    if (a === '--') break;
+    if (a.startsWith('--')) {
+      const [name, value] = a.includes('=') ? [a.slice(2, a.indexOf('=')), a.slice(a.indexOf('=') + 1)] : [a.slice(2), null];
+      // git takes a unique prefix of a long option, so --exe is --exec.
+      const hit = name && longs.find((long) => long.startsWith(name) && !(long === 'strategy' && name.startsWith('strategy-')));
+      if (!hit) continue;
+      if (hit !== 'strategy') return `git ${sub} --${hit} runs a program`;
+      const v = value ?? args[++j];
+      if (!STRATEGIES.has(v)) return `git ${sub} --strategy ${v} runs the program git-merge-${v}`;
+    } else if (a.startsWith('-') && a.length > 1) {
+      for (let c = 1; c < a.length; c++) {
+        if (runs.short.includes(a[c])) return `git ${sub} -${a[c]} runs a program`;
+        if ((VALUE_LETTERS[sub] ?? '').includes(a[c])) {
+          if (c === a.length - 1) j++;
+          break;
+        }
+        if (letter && a[c] === letter) {
+          const v = a.slice(c + 1) || args[++j];
+          if (!STRATEGIES.has(v)) return `git ${sub} -${letter} ${v} runs the program git-merge-${v}`;
+          break;
+        }
+      }
+    }
+  }
+  return null;
 }
 
 /** The words that are no option and no option's value. `valued` names the options that take one. */

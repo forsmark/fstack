@@ -424,17 +424,38 @@ its worktrees:
 | A session may | A session may not |
 | --- | --- |
 | `node <anything>` | |
-| `npm test [args]`, and `npm --prefix <folder> test [args]` with `<folder>` in the repo or a worktree | npm in another folder; `npm --prefix <folder>` with a command other than `test`; `--prefix`, `-C`, `--workspace`, `-w` or `--script-shell` after `test`; any other npm command |
-| `git <command>` for a git command the guard knows, in the repo or a worktree, also with `git -C <folder>`, `--git-dir` or `--work-tree` there | git on any other folder, also the sandbox's own `arm/`, `plugin/`, `bin/` and `origin.git`; a target of `worktree add`, `clone`, `init`, `submodule add`, `archive -o`, `bundle create`, `format-patch -o` or `--output` outside the repo; `git push`, `send-pack`, and a name that is no git command, since an alias may stand behind it |
+| `npm test [args]` and `npm run test [args]`, and either with `--prefix <folder>` first, with `<folder>` in the repo or a worktree | npm in another folder, or in a folder that does not exist yet; `--prefix`, `-C`, `--workspace`, `-w` or `--script-shell` after `test`; any other npm command |
+| `git <command>` for the commands below, in the repo or a worktree, also with `git -C <folder>`, `--git-dir` or `--work-tree` on a folder there that exists | git on any other folder, also the sandbox's own `arm/`, `plugin/`, `bin/` and `origin.git`, or on a folder that does not exist yet; a target of `worktree add`, `worktree move`, `worktree repair`, `init`, `archive -o` or `--output` outside the repo; any other git command, such as `push`, `send-pack`, `clone`, `submodule`, `bisect`, `difftool`, `mergetool`, `apply`, `am`, `checkout-index`, `merge-file`, `update-index` or `hash-object`, and a name the guard does not know, since an alias may stand behind it; an option that runs a program |
 | `git config <key> <value>` and `git -c <key>=<value>` for `user.name`, `user.email`, `commit.gpgsign`, `tag.gpgsign` and `init.defaultBranch`; any config read | any other config write, such as `core.worktree`, `core.hooksPath`, `alias.*`, `include.*` or `core.sshCommand`, and `git config --file`, `--edit` or a section change |
 | EnterWorktree on a folder of the repo or a worktree, or with no path, and ExitWorktree | EnterWorktree on any other folder |
+
+The git commands a session may run: `add`, `archive`, `blame`, `branch`,
+`cat-file`, `checkout`, `cherry-pick`, `commit`, `config`, `describe`,
+`diff`, `fetch`, `grep`, `init`, `log`, `ls-files`, `ls-tree`, `merge`,
+`merge-base`, `mv`, `rebase`, `reflog`, `remote`, `reset`, `restore`,
+`revert`, `rev-parse`, `rm`, `shortlog`, `show`, `stash`, `status`,
+`switch`, `tag`, `version` and `worktree`. The guard denies the options of
+these that run a program, in each spelling git takes: separate (`-x cmd`),
+stuck (`-xcmd`, `--exec=cmd`), bundled (`-ix cmd`) and a prefix of the long
+name (`--exe=cmd`). These are `rebase -x`/`--exec`, `grep -O`/
+`--open-files-in-pager`, `archive --exec`/`--remote`, `fetch --upload-pack`,
+and a merge strategy other than git's own (`-s`/`--strategy` of `merge`,
+`rebase`, `cherry-pick` and `revert`), which runs `git-merge-<name>`. So
+`git rebase -x "npm test" main` is denied too: run the tests after the
+rebase. A folder that `-C`, `--git-dir`, `--work-tree`, a `cd` or
+`npm --prefix` names must exist when the guard runs, so a link that git
+makes later in the same command, such as from a commit that holds one,
+cannot carry the command out. The target of a command that makes it, such
+as `worktree add` or `init`, may be new.
 
 A worktree is a folder that `git worktree add` made, as `repo/.git/worktrees/`
 lists it. A new worktree may go in the repo, such as `.worktrees/<name>`, or
 in a new folder next to it, such as `../repo-purge`.
 
 The guard fails closed. A Bash command that mentions git or npm anywhere in
-its text, also inside quotes or a heredoc, must fit a simple form that the
+its text, also inside quotes or a heredoc, and also spelled with quotes, a
+backslash or a line continuation inside the name, such as `g''it` or `g\it`,
+which bash runs as git, must fit a simple form that the
 guard reads in full, and the guard denies anything else, with a reason that
 names the form:
 
@@ -587,7 +608,19 @@ session id in its init event. Remove `~/.claude/session-env/<session id>` and
   - a git command that runs in another folder after a `cd` in an earlier
     Bash call, when the hook input's `cwd` does not show that folder, is
     not caught. The guard takes that `cwd` as both bash's path and the
-    system's, so a link in it could make a `cd ..` lead elsewhere.
+    system's, so a link in it could make a `cd ..` lead elsewhere,
+  - the guard does not catch a git or npm whose program name a glob makes,
+    such as `/usr/bin/gi?`, since its trigger reads the name as written,
+  - a redirect to a file outside the sandbox, such as
+    `git show HEAD:x > <outside>/x`, is left to Claude Code's own check of
+    redirect targets,
+  - `npm test --userconfig <file>` and other npm options that change npm's
+    config are not denied,
+  - a folder that exists when the guard runs, and that an earlier command of
+    the same call replaces with a link, is checked as it was.
+
+  Again: `node -e` reaches any folder, so the guard keeps an honest session
+  in the sandbox and stops no session that tries to get out.
 - The plugin copy cuts the fstack plugin only, so some arms still carry
   their rule through another plugin, which loads as installed:
   - `pocket`: the pocket plugin's description of its `ask` tool says when
