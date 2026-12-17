@@ -26,8 +26,10 @@
  *
  * Two removed lines count as unchanged: a last line that had no newline and
  * comes back with one, as a line added below it does, and an import on one
- * line that an import from the same module with each of its names replaces,
- * as a lint fix that merges two imports does.
+ * line that an import from the same module with each of its bindings
+ * replaces, as a lint fix that merges two imports does. A binding pairs the
+ * imported name with the local one, so `foo` from the default export and
+ * `{ foo }` differ.
  *
  * The owner approves a change of a frozen test with the line that the check
  * prints, in config-approvals.txt beside this file, as for a protected config:
@@ -102,28 +104,47 @@ export function hunks(diff) {
 }
 
 /**
- * The module and the names of a JavaScript or TypeScript import on one line,
- * such as `import { a, type B } from './x.js';`, or null for another line.
+ * The module and the bindings of a JavaScript or TypeScript import on one
+ * line, such as `import foo, { a, b as c, type D } from './x.js';`, or null
+ * for another line. Each binding pairs the imported name with the local one:
+ * `default as foo`, `a as a`, `b as c`, `* as ns`, with `type ` before it for
+ * a type import. So a name that moves between the default export and a named
+ * one is another binding.
  */
 export function importOf(text) {
   const match = /^\s*import\s+(type\s+)?(.*?)\s+from\s+(['"])([^'"]+)\3\s*;?\s*$/.exec(text);
   if (!match) return null;
-  const typed = (name) => (match[1] && !name.startsWith('type ') ? `type ${name}` : name);
-  const tidy = (name) => name.trim().replace(/\s+/g, ' ');
+  const tidy = (part) => part.trim().replace(/\s+/g, ' ');
+  const binding = (part, inBraces) => {
+    let rest = part;
+    let typed = Boolean(match[1]);
+    if (inBraces && /^type\s/.test(rest)) {
+      typed = true;
+      rest = rest.slice(5).trim();
+    }
+    let pair;
+    if (rest.startsWith('*')) pair = `* as ${rest.replace(/^\*\s*as\s*/, '')}`;
+    else if (!inBraces) pair = `default as ${rest}`;
+    else {
+      const [imported, local = imported] = rest.split(/\s+as\s+/);
+      pair = `${imported} as ${local}`;
+    }
+    return `${typed ? 'type ' : ''}${pair}`;
+  };
   const braces = /\{([^}]*)\}/.exec(match[2]);
-  const names = [
-    ...match[2].replace(/\{[^}]*\}/, '').split(',').map(tidy).filter(Boolean),
-    ...(braces ? braces[1].split(',').map(tidy).filter(Boolean) : []),
-  ].map(typed);
-  return names.length > 0 ? { module: match[4], names } : null;
+  const bindings = [
+    ...match[2].replace(/\{[^}]*\}/, '').split(',').map(tidy).filter(Boolean).map((part) => binding(part, false)),
+    ...(braces ? braces[1].split(',').map(tidy).filter(Boolean).map((part) => binding(part, true)) : []),
+  ];
+  return bindings.length > 0 ? { module: match[4], names: bindings } : null;
 }
 
 /**
  * The numbers of the removed lines of a diff that count as changed. Two kinds
  * count as unchanged: a last line that had no newline, when the same hunk adds
  * it again with one, as a line added below it does; and an import on one
- * line, when the diff adds an import from the same module that names each of
- * its names, as a lint fix that merges two imports does.
+ * line, when the diff adds an import from the same module that holds each of
+ * its bindings, as a lint fix that merges two imports does.
  */
 export function changedLines(diff) {
   const all = hunks(diff);
@@ -148,7 +169,7 @@ export function changedLines(diff) {
  */
 export function redSteps(root, mergeBase) {
   const format = `%H%x1e%s%x1e%(trailers:key=${TRAILER},valueonly,unfold,separator=%x1f)%x1e%B`;
-  const line = new RegExp(`^${TRAILER}\\s*:\\s*(.*?)\\s*$`, 'gim');
+  const line = new RegExp(`^\\s*${TRAILER}\\s*:\\s*(.*?)\\s*$`, 'gim');
   return git(root, ['log', '--no-merges', '-z', `--format=${format}`, `${mergeBase}..HEAD`])
     .split('\0')
     .filter(Boolean)

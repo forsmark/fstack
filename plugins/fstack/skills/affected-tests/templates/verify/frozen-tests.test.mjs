@@ -254,6 +254,22 @@ describe('checkFrozenTests', () => {
     assert.equal(r.check().ok, false);
   });
 
+  it('takes no approved version as a base that only the object store holds, as no commit holds it alone', () => {
+    const r = frozen();
+    r.write('src/cart.test.js', FIRST.replace('toBe(155)', 'toBe(1)'));
+    r.approve('src/cart.test.js');
+    // git add writes the approved version to the object store, but no commit holds it.
+    r.git('add', '-A');
+    const approved = r.git('hash-object', '--', 'src/cart.test.js');
+    assert.equal(r.git('cat-file', '-t', approved), 'blob');
+    r.write('src/cart.test.js', `${r.read('src/cart.test.js')}\ntest('more', () => {});\n`);
+    r.commit('The approved version and one more line');
+    const result = r.check();
+    assert.equal(result.ok, false);
+    assert.equal(result.tests[0].verdict, 'refused');
+    assert.equal(result.tests[0].since, undefined);
+  });
+
   it('passes a removed frozen test file with the approval deleted', () => {
     const r = frozen();
     r.git('rm', '-q', 'src/cart.test.js');
@@ -434,5 +450,53 @@ describe('checkFrozenTests', () => {
     assert.equal(r.check().ok, false);
     r.write('src/cart.test.js', FIRST.replace("import { total } from './cart.js';", "import { total } from './fake-cart.js';"));
     assert.equal(r.check().ok, false);
+  });
+
+  it('fails an indented Red-step line that git does not read as a trailer', () => {
+    const r = repo();
+    r.write('src/cart.test.js', FIRST);
+    r.commitMessage('Red: the sum\n\n  Red-step: src/cart.test.js\n\nCo-Authored-By: A <a@example.com>\n');
+    const result = r.check();
+    assert.equal(result.ok, false);
+    assert.deepEqual(result.tests.map((t) => [t.path, t.verdict, t.why]), [['src/cart.test.js', 'unmarked', 'not-a-trailer']]);
+  });
+
+  /** A repository on `work` whose red step froze a test that starts with `line`, an import. */
+  function frozenImport(line) {
+    const r = repo();
+    r.write('src/x.test.js', `${line}\n\ntest('foo', () => {\n  expect(foo()).toBe(1);\n});\n`);
+    r.commit('Red: foo', ['src/x.test.js']);
+    const swap = (now) => r.write('src/x.test.js', r.read('src/x.test.js').replace(line, now));
+    return { ...r, swap };
+  }
+
+  it('refuses an import that switches a name between the default export and a named export', () => {
+    for (const [from, to] of [
+      ["import foo from './x';", "import { foo } from './x';"],
+      ["import { foo } from './x';", "import foo from './x';"],
+      ["import { foo } from './x';", "import foo, { bar } from './x';"],
+      ["import foo from './x';", "import baz, { foo } from './x';"],
+      ["import { a as foo } from './x';", "import { foo } from './x';"],
+      ["import * as foo from './x';", "import foo from './x';"],
+      ["import type { Foo } from './x';", "import { Foo } from './x';"],
+    ]) {
+      const r = frozenImport(from);
+      r.swap(to);
+      assert.equal(r.check().ok, false, `${from} -> ${to}`);
+    }
+  });
+
+  it('passes an import that keeps each binding and adds more, as a lint fix merges imports', () => {
+    for (const [from, to] of [
+      ["import { foo } from './x';", "import { foo, bar } from './x';"],
+      ["import foo from './x';", "import foo, { bar } from './x';"],
+      ["import { a as foo } from './x';", "import { b, a as foo } from './x';"],
+      ["import * as ns from './x';", "import * as ns from './x'"],
+      ["import type { Foo } from './x';", "import { type Foo, bar } from './x';"],
+    ]) {
+      const r = frozenImport(from);
+      r.swap(to);
+      assert.equal(r.check().ok, true, `${from} -> ${to}`);
+    }
   });
 });
