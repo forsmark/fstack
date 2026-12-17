@@ -3,11 +3,11 @@ id: TASK-34
 title: >-
   The control arms cut a rule only from fstack, not from the other plugins that
   state it
-status: In Progress
+status: Done
 assignee:
   - '@worker-34'
 created_date: '2026-12-16T13:37:25Z'
-updated_date: '2026-12-17T08:58:20Z'
+updated_date: '2026-12-17T09:11:17Z'
 labels:
   - global-claude-md
 dependencies:
@@ -22,14 +22,30 @@ TASK-27 gives each arm of node evals/run.mjs --without <rule> its own copy of th
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each arm loads its own copy of each installed plugin that states a graded rule, and the copy for an arm without the rule holds no text that states it: the pocket plugin's tool description for the pocket rule, and the backlog practice and the spec-checks apply reference for the verifier rule.
-- [ ] #2 The /context check before each arm's first session shows that each copy loaded, and stops the run otherwise.
-- [ ] #3 A cut that no longer matches stops the run with a message, and --dry-run shows each copy's cuts.
-- [ ] #4 Tests with the fake claude cover the copies and the cuts, and evals/README.md no longer names these plugins as a limit.
+- [x] #1 Each arm loads its own copy of each installed plugin that states a graded rule, and the copy for an arm without the rule holds no text that states it: the pocket plugin's tool description for the pocket rule, and the backlog practice and the spec-checks apply reference for the verifier rule.
+- [x] #2 The /context check before each arm's first session shows that each copy loaded, and stops the run otherwise.
+- [x] #3 A cut that no longer matches stops the run with a message, and --dry-run shows each copy's cuts.
+- [x] #4 Tests with the fake claude cover the copies and the cuts, and evals/README.md no longer names these plugins as a limit.
 <!-- AC:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
 Owner decision 2026-12-17: start the open tasks and drafts 17 to 25 ("Start them").
+
+AC1 (b0a03e8): PLUGINS in evals/lib/arms.mjs:44 names fstack, pocket, backlog and spec-checks; makeArms (arms.mjs:222) gives each arm a copy of each, and run.mjs:560 copies them once at the start. CUTS (arms.mjs:80): the pocket arm cuts "When to use it" and its three bullets and "so you can continue" from plugins/pocket/hooks/register.tsx; the verifier arm cuts the backlog practice sentence "When the task carries an OpenSpec change, the verifier of that review gets ..." and, in the spec-checks apply reference, the section heading (now "What a verifier gets"), its first two sentences, the code review line, "An agent that another session started gives no work to a verifier", "A session that archives and merges ..." and the Done line. Tests arms.test.mjs:176 and :194 check that no agent, SKILL.md, reference or hooks module of a cut copy holds a sentence of the rule and that the installed plugin holds each; run.test.mjs:537 shows the without-pocket session loading the cut register.tsx. How the pocket copy loads: the pocket plugin has a manifest named pocket, and its tools come from the hooks module hooks/register.tsx; a --plugin-dir copy replaces it, module included. One real /context call of the without-pocket arm on 2026-12-17 (Claude Code 2.1.351, cost 0) showed: Plugin "pocket"/"spec-checks"/"fstack"/"backlog" from --plugin-dir overrides installed version; hooks module pocket@inline loaded; plugin.register: pocket (user, pocket@inline); no pocket@fstack line; mcp__pocket__ask at 865 tokens, against 1k in an earlier full arm with the installed plugin. contextProblem and pluginProblem both returned null. Brief mismatch: step 3 of "See each test go red first" in apply.md names no verifier after TASK-24, so no cut there.
+
+AC2: pluginProblem (arms.mjs:427), called at run.mjs:437, checks each copy: the debug line that it replaced the installed plugin and no managed-settings lock, its agents in Custom Agents, its skills in Skills, and for pocket "hooks module pocket@inline loaded", no hooks module pocket@ line of another origin, and the three MCP tools. run.test.mjs:480 runs the fake claude with a copy that did not replace its plugin (fstack, pocket, backlog), a locked copy (fstack, spec-checks), the installed pocket module, no pocket tools and no spec-checks skills: each run is INVALID with a /context preflight message naming the copy, and only the two /context calls start. arms.test.mjs:397 covers the same with the /context and debug log text of the real check.
+
+AC3: pluginFiles (arms.mjs:187) throws "<plugin> <file> holds N lines that start with ..., not 1" or "holds \"...\" N times, not 1. Update CUTS in evals/lib/arms.mjs." for every plugin; run.test.mjs:518 shows a changed pocket, backlog and spec-checks copy stop both --dry-run and a live run with exit 2 and no claude call; arms.test.mjs:258 the same at the function. node evals/run.mjs --dry-run --without verifier prints the cuts of fstack, backlog and spec-checks and "None" for pocket; --without pocket prints the four register.tsx line cuts and the sentence cut; both exit 0.
+
+AC4: the fake claude (evals/fixtures/fake-claude.mjs) takes one --plugin-dir per copy and fakes each copy's debug lines, agents, skills, module and tools, with FAKE_CLAUDE_PLUGIN_* variables that name one plugin. Tests: arms.test.mjs:176-298, :323, :397-435; sandbox.test.mjs:268-320; run.test.mjs:480-549. evals/README.md "The plugin copies" (:273) says how each copy loads and what each arm cuts; the Limits bullet that named pocket, backlog and spec-checks is gone, and only the effort arm stays there (:707, TASK-35). Checks on the clean tree at b0a03e8: node --test "evals/**/*.test.mjs" 165 pass 0 fail; node scripts/check-repo.mjs "every rule passes"; both dry runs exit 0.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Each arm of node evals/run.mjs --without <rule> now loads its own copy of each installed plugin that states a graded rule: fstack, pocket, backlog and spec-checks, each with --plugin-dir, copied once at the start of the run. The arm without the pocket rule cuts the "When to use it" part and "so you can continue" from the pocket ask tool, which every session sees. The arm without the verifier rule also cuts the backlog practice's verifier sentence and the spec-checks apply reference's sentences on when a verifier or a review runs, and keeps how to brief one. The /context check before each session now needs every copy: its debug line, its agents and skills, and for pocket the module pocket@inline and its three tools. A cut that stops matching stops the run with a message, and the dry run prints each copy's cuts. One real /context call of the without-pocket arm, cost 0, showed all four copies replace their installed plugins, the pocket module load as pocket@inline, and the cut ask description at 865 tokens. Checks: 165 eval tests pass, check-repo passes, both dry runs exit 0.
+
+Risks and follow-up: the check relies on the debug line "hooks module pocket@inline loaded" of Claude Code 2.1.351; a new wording stops the run, which is the safe side. The probe added pluginUsage entries pocket@inline, backlog@inline and spec-checks@inline to ~/.claude.json, beside the fstack@inline one from earlier runs; residue() does not find them, and the README now names them as left. The cut of the pocket description is a judgement: it keeps the Rules list, such as "meanwhile" and "Pocket: <n> open", as how to write a question. The effort arm still cuts nothing (TASK-35). Brief mismatch: step 3 of "See each test go red first" in apply.md names no verifier, so it has no cut.
+<!-- SECTION:FINAL_SUMMARY:END -->
