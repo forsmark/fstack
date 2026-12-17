@@ -140,15 +140,10 @@ cp ${CLAUDE_SKILL_DIR}/templates/settings.json .claude/settings.json
 Then install the merge hook, so each merge into `main` runs the protected-config check of `main` by itself:
 
 ```bash
-if [ -n "$(git config core.hooksPath)" ]; then
-  echo "core.hooksPath is set, so git reads no hook from the repo's own hooks folder. Ask the owner." >&2; false
-else
-  hooks="$(git rev-parse --git-common-dir)/hooks" && mkdir -p "$hooks" &&
-    cp scripts/verify/merge-hook.sh "$hooks/prepare-commit-msg" && chmod +x "$hooks/prepare-commit-msg"
-fi
+sh scripts/verify/merge-hook.sh --install
 ```
 
-A new repo has no `core.hooksPath`, so the command installs the hook. git keeps hooks out of a clone, so a fresh clone installs the hook again with the same command, from the header of `scripts/verify/merge-hook.sh`. `AGENTS.md` says so.
+It writes the hook into the repo's own hooks folder and sets `merge.ff=false`, so a merge that could fast-forward makes a merge commit, and the hook runs. It sets `pull.ff=only` too, so `git pull` still fast-forwards. A new repo has no `core.hooksPath` and no other hook, so the install prints what it did and exits 0. git keeps hooks and the repo's config out of a clone, so each verify runs the same install with the copy of `main`: a fresh clone gets the hook at its first verify. `AGENTS.md` says so.
 
 verify now checks the protected configs: it fails when a branch changes a lint, format or compiler config, `.gitignore`, which Prettier reads, the vendored spec-checks CLI, the `checks`, `extra` and `baseRefs` keys of `openspec/checks.json`, or the guard itself with `scripts/heavy-lock.mjs`, `scripts/verify/record.mjs` and `scripts/verify/frozen-tests.mjs`, without the owner's approval. The CLI, `openspec/checks.json`, `.gitignore` and the guard's files count as no config, so they leave the first configs open. An edit of `.gitignore` still waits for the owner. Leave `scripts/verify/protected-configs.txt` as it is. The repo has no config yet, so the first stack change adds its configs as first configs. The `AGENTS.md` template already holds the rule on approvals, and the rule on the merge hook, which runs `node scripts/verify/protected-configs.mjs --branch <branch>` with the code of `main` before each merge commit.
 
@@ -166,6 +161,7 @@ node --test "scripts/**/*.test.mjs"
 openspec validate --specs --strict
 backlog doctor
 cmp scripts/verify/merge-hook.sh "$(git rev-parse --git-common-dir)/hooks/prepare-commit-msg"
+test "$(git config merge.ff)" = false
 ```
 
 The spec checks say "no base" until `main` has a commit. Step 10 makes the first one, so that is expected.
