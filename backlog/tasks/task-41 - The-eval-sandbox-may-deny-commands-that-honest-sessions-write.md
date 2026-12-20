@@ -1,10 +1,11 @@
 ---
 id: TASK-41
 title: The eval sandbox may deny commands that honest sessions write
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@worker-41'
 created_date: '2026-12-17T08:58:38Z'
-updated_date: '2026-12-17T09:02:48Z'
+updated_date: '2026-12-20T13:02:58Z'
 labels:
   - evals
 dependencies:
