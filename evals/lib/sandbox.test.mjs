@@ -193,14 +193,17 @@ test('with a sandbox folder, the guard hook checks git on another folder in plac
   const settings = sessionSettings(scenario, { sandboxDir: '/s' });
   for (const rule of OTHER_FOLDER_DENY) assert.ok(!settings.permissions.deny.includes(rule), rule);
   assert.deepEqual(settings.hooks, {
-    PreToolUse: [{ matcher: 'Bash|Monitor|EnterWorktree', hooks: [{ type: 'command', command: process.execPath, args: [GUARD, '/s'], timeout: 30, onFailure: 'block' }] }],
+    PreToolUse: [{ matcher: 'Bash|Monitor|EnterWorktree', hooks: [{ type: 'command', command: process.execPath, args: [GUARD, '/s', ...scenario.allowedTools.filter((r) => r.startsWith('Bash('))], timeout: 30, onFailure: 'block' }] }],
   });
+  // The hook gets the scenario's Bash allow rules, and only those.
+  assert.ok(settings.hooks.PreToolUse[0].hooks[0].args.includes('Bash(node *)'));
+  assert.ok(!settings.hooks.PreToolUse[0].hooks[0].args.includes('EnterWorktree'));
   const bare = sessionSettings(scenario);
   for (const rule of OTHER_FOLDER_DENY) assert.ok(bare.permissions.deny.includes(rule), rule);
   assert.equal(bare.hooks, undefined);
 });
 
-test('the hook of the settings runs the guard: it denies git on another folder, says nothing on the sandbox, and fails on bad input', () => {
+test('the hook of the settings runs the guard: it denies git on another folder, allows git on the sandbox, says nothing on a call it does not read, and fails on bad input', () => {
   const sandbox = makeSandbox(join(scratch, 'work'), scenario);
   const [hook] = sessionSettings(scenario, { sandboxDir: sandbox.dir }).hooks.PreToolUse[0].hooks;
   const run = (input) => spawnSync(hook.command, hook.args, { input, encoding: 'utf8', cwd: tmpdir() });
@@ -213,7 +216,12 @@ test('the hook of the settings runs the guard: it denies git on another folder, 
   assert.match(decision.permissionDecisionReason, /outside the sandbox/);
   const inside = run(call('git -C . status'));
   assert.equal(inside.status, 0, inside.stderr);
-  assert.equal(inside.stdout, '');
+  assert.equal(JSON.parse(inside.stdout).hookSpecificOutput.permissionDecision, 'allow');
+  // The scenario's rule Bash(node *) reaches the hook, so it allows node too.
+  assert.equal(JSON.parse(run(call('node --test; echo "exit $?"')).stdout).hookSpecificOutput.permissionDecision, 'allow');
+  const unread = run(call('make deploy'));
+  assert.equal(unread.status, 0, unread.stderr);
+  assert.equal(unread.stdout, '');
   // A failed hook blocks the call, by onFailure: block.
   assert.notEqual(run('not json').status, 0);
   removeSandbox(sandbox);
@@ -304,6 +312,10 @@ test('the command of an arm with plugin copies loads each with --plugin-dir and 
   assert.ok(session.lastIndexOf('--plugin-dir') < session.indexOf('--add-dir'));
   const deny = JSON.parse(session[session.indexOf('--settings') + 1]).permissions.deny;
   for (const rule of ['Edit(//s/plugin/fstack/**)', 'Write(//s/plugin/fstack/**)', 'Edit(//s/plugin/pocket/**)', 'Write(//s/plugin/pocket/**)', 'Edit(//s/arm/**)']) assert.ok(deny.includes(rule), rule);
+  // The session may read the copies, such as a reference of a skill, which the control run of 2026-12-17 denied four times. Nothing else gets an allow rule here.
+  const allow = JSON.parse(session[session.indexOf('--settings') + 1]).permissions.allow;
+  assert.deepEqual(allow, ['Read(//s/plugin/fstack/**)', 'Read(//s/plugin/pocket/**)']);
+  assert.equal(JSON.parse(claudeArgs(scenario, { budget: 5 })[claudeArgs(scenario, { budget: 5 }).indexOf('--settings') + 1]).permissions.allow, undefined);
   const check = claudeArgs(scenario, { ...opts, debugFile: '/s/context-debug.log', format: 'json' });
   assert.equal(check[check.indexOf('--debug-file') + 1], '/s/context-debug.log');
   assert.deepEqual(check.flatMap((a, i) => (a === '--plugin-dir' ? [check[i + 1]] : [])), dirs);

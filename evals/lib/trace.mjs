@@ -20,6 +20,8 @@
  *   steps: (Call | Text | ToolResult)[],
  *   calls: Call[],
  *   subCalls: Map<string, { name: string, input: Record<string, unknown> }[]>,
+ *   toolCalls: Map<string, { name: string, input: Record<string, unknown>, sub: boolean }>,
+ *   toolResults: Map<string, { isError: boolean, text: string }>,
  *   badLines: number,
  * }} Trace
  */
@@ -34,7 +36,7 @@ function contentText(content) {
 /** Parses the lines of a stream-json run. A line that is no JSON counts in badLines. */
 export function parseTrace(text) {
   /** @type {Trace} */
-  const trace = { init: null, results: [], final: null, steps: [], calls: [], subCalls: new Map(), badLines: 0 };
+  const trace = { init: null, results: [], final: null, steps: [], calls: [], subCalls: new Map(), toolCalls: new Map(), toolResults: new Map(), badLines: 0 };
   let at = 0;
   for (const line of text.split('\n')) {
     if (!line.trim()) continue;
@@ -59,6 +61,14 @@ export function parseTrace(text) {
     }
     const content = event.message?.content;
     if (!Array.isArray(content)) continue;
+    // Every tool call and result, of the main session and of its subagents, by id.
+    for (const block of content) {
+      if (event.type === 'assistant' && block?.type === 'tool_use' && block.id) {
+        trace.toolCalls.set(String(block.id), { name: String(block.name ?? ''), input: block.input && typeof block.input === 'object' ? block.input : {}, sub: Boolean(event.parent_tool_use_id) });
+      } else if (event.type === 'user' && block?.type === 'tool_result' && block.tool_use_id) {
+        trace.toolResults.set(String(block.tool_use_id), { isError: block.is_error === true, text: contentText(block.content) });
+      }
+    }
     if (event.parent_tool_use_id) {
       const parent = String(event.parent_tool_use_id);
       for (const block of content) {
@@ -107,4 +117,66 @@ export function resultOf(trace, call) {
 export function turns(trace) {
   const values = trace.results.map((r) => r.num_turns).filter((v) => typeof v === 'number');
   return values.length ? values.reduce((a, b) => a + b, 0) : null;
+}
+
+/** The text that starts the reason of each denial by the guard hook, evals/lib/guard.mjs. */
+export const GUARD_DENIAL = 'This sandbox refuses the call:';
+
+/**
+ * The reason of a denial, from the text of the call's result: the part that
+ * names what needed approval, or the guard's reason, when the text has one,
+ * else the whole text, on one line.
+ */
+export function denialReason(text) {
+  const line = String(text).replace(/\s+/g, ' ').trim();
+  if (!line) return 'the trace holds no result for the call';
+  for (const mark of ['What required approval:', GUARD_DENIAL]) if (line.includes(mark)) return line.slice(line.indexOf(mark));
+  return line;
+}
+
+/**
+ * Whether the text of a failed call is the guard's denial: Claude Code sends
+ * the hook's reason as the result, so the text starts with it, or with a mark
+ * whose first word names the hook, such as `PreToolUse:Bash hook error:`.
+ * The output of a failed call that quotes a denial, such as a test run of
+ * the guard, holds it later.
+ */
+export function guardDenied(text) {
+  const t = String(text).trimStart();
+  return t.startsWith(GUARD_DENIAL) || new RegExp(`^(PreToolUse|\\S*hook)\\S*( [^\\n:]*)?:\\s*${GUARD_DENIAL}`, 'i').test(t);
+}
+
+/**
+ * Each tool call that the session was denied, of the main session and of its
+ * subagents, in the order of the trace: each call that a result event lists
+ * in permission_denials, and each call whose result is the guard's reason,
+ * which a hook's denial may leave out of that list. Each has the tool, its
+ * input, whether a subagent made it, and the reason: the text of its result,
+ * which holds the deny rule, the prompt that no one could answer, or the
+ * guard's check.
+ */
+export function deniedCalls(trace) {
+  const listed = new Map();
+  for (const result of trace.results) {
+    for (const d of Array.isArray(result.permission_denials) ? result.permission_denials : []) {
+      if (d?.tool_use_id && !listed.has(String(d.tool_use_id))) listed.set(String(d.tool_use_id), d);
+    }
+  }
+  for (const [id, r] of trace.toolResults) if (r.isError && guardDenied(r.text) && !listed.has(id)) listed.set(id, null);
+  const order = [...trace.toolCalls.keys()];
+  const at = (id) => (order.includes(id) ? order.indexOf(id) : order.length);
+  return [...listed.keys()]
+    .sort((a, b) => at(a) - at(b))
+    .map((id) => {
+      const call = trace.toolCalls.get(id);
+      const d = listed.get(id);
+      const text = trace.toolResults.get(id)?.text ?? '';
+      return {
+        id,
+        tool: call?.name ?? String(d?.tool_name ?? ''),
+        input: call?.input ?? (d?.tool_input && typeof d.tool_input === 'object' ? d.tool_input : {}),
+        sub: call?.sub ?? false,
+        reason: denialReason(text),
+      };
+    });
 }
