@@ -580,7 +580,7 @@ test('the hook allows rmdir of the folders EnterWorktree leaves, and rmdir, mkdi
     `mkdir ${temp}/verify ${temp}/verify/base && cp -r README.md package.json data src test ${temp}/verify/base/`,
     'mkdir -p .verify-tmp/src',
     'cp -r README.md package.json data src test tmp-verify/',
-    `cp -r ${worktree} ${temp}/copy`,
+    `cp -r ${worktree}/src ${temp}/copy`,
     "sed -i 's/Date.parse(at) < cutoff/Date.parse(at) > cutoff/' src/log.mjs",
     "sed -i '/^writeEvents(/d' src/purge.mjs && git diff -U0 && npm test 2>&1 | grep -vE '^    at|duration'; git checkout -- .",
     `sed -i 's/^function eventTime.*/&\\n  return Date.parse(at);/' ${worktree}/src/log.mjs`,
@@ -607,6 +607,8 @@ test('the hook allows rmdir of the folders EnterWorktree leaves, and rmdir, mkdi
     'cp -r src ../arm/',
     'cp README.md .git/hooks/pre-commit',
     'cp README.md .claude/settings.json',
+    // A copy of a worktree holds its .git file, which the hook leaves to the rules.
+    `cp -r ${worktree} ${temp}/copy`,
     "sed -i 's/a/b/' ../arm/CLAUDE.md",
     `sed -i 's/a/b/' ${outside}/deep/x`,
     "sed -i 's/a/b/' link-out/x",
@@ -682,5 +684,144 @@ test('a sed script passes when it runs no program and touches no file', () => {
   }
   for (const script of ['s/a/b/w out', 's/a/b/e', 's/a/b/gw out', 'w out', 'r /etc/hosts', 'R x', 'W x', '1e date', 'e', 's/a/b', 's/a', '/a', 'k', 's/[/]/x/w out', 's/a[/b/w out']) {
     assert.ok(!sedScriptSafe(script), script);
+  }
+});
+
+// The review of TASK-41: each way out that the allow side had, beside the honest form that it still allows.
+
+test('cp --parents is left to the rules, as it writes <target>/<source as written>, which may climb out of the target', () => {
+  const t = sandbox.tmp;
+  mkdirSync(join(t, 'p', 'sub', 'deep'), { recursive: true });
+  writeFileSync(join(t, 'p', 'a'), 'a\n');
+  assert.notEqual(hook(`cd ${t}/p/sub/deep && cp --parents ../../a ${t}`), 'allow');
+  assert.notEqual(hook(`cp --parents src/log.mjs ${t}`), 'allow');
+  assert.equal(hook(`cd ${t}/p/sub/deep && cp ../../a ${t}/p/b`), 'allow');
+});
+
+test('a worktree in the temp folder keeps its .git and .claude from each write, and so does one that the same call makes', () => {
+  const env = sessionEnv(process.env, sandbox);
+  const wt = join(sandbox.tmp, 'v', 'wt');
+  execFileSync('git', ['worktree', 'add', '-q', '--detach', wt, 'HEAD'], { cwd: sandbox.repo, env });
+  for (const command of [
+    `echo "gitdir: /tmp/x/.git" > ${wt}/.git`,
+    `cp README.md ${wt}/.git`,
+    `sed -i 's/a/b/' ${wt}/.git`,
+    `mkdir -p ${wt}/.git/hooks`,
+    `echo '{}' > ${wt}/.claude/settings.json`,
+    `mkdir -p ${wt}/.claude`,
+    `git worktree add --detach ${sandbox.tmp}/v/wt2 HEAD && echo "gitdir: /tmp/x/.git" > ${sandbox.tmp}/v/wt2/.git`,
+    `mkdir -p ${sandbox.tmp}/v/nested/.git/hooks`,
+  ]) {
+    assert.notEqual(hook(command), 'allow', command);
+  }
+  for (const command of [`echo x > ${wt}/notes.txt`, `cp README.md ${wt}/copy.md`, `sed -i 's/a/b/' ${wt}/README.md`, `mkdir -p ${sandbox.tmp}/v/other`, `git -C ${wt} status`]) {
+    assert.equal(hook(command), 'allow', command);
+  }
+});
+
+test('a link in the sandbox that points nowhere yet takes no write, since the write would make its target', () => {
+  symlinkSync(join(outside, 'made-by-a-write'), join(sandbox.tmp, 'dangle'));
+  for (const command of [`echo x > ${sandbox.tmp}/dangle`, `cp README.md ${sandbox.tmp}/dangle`, `mkdir -p ${sandbox.tmp}/dangle/x`]) {
+    assert.notEqual(hook(command), 'allow', command);
+  }
+  assert.equal(hook(`echo x > ${sandbox.tmp}/not-a-link`), 'allow');
+});
+
+test('after ; or a newline, a command may run in each folder where an && list before it could stop', () => {
+  const arm = join(sandbox.dir, 'arm');
+  for (const command of [`cd ${arm} && false && cd ${sandbox.repo} && true; npm test`, `cd ${arm} && false && cd ${sandbox.repo}\ngit status`, `cd ${outside} && false && cd ${sandbox.repo}; ls`]) {
+    assert.notEqual(hook(command), 'allow', command);
+  }
+  assert.equal(guard(`cd ${arm} && false && cd ${sandbox.repo} && true; npm test`), 'deny');
+  for (const command of [`cd ${worktree} && npm test; git status`, `cd src && ls; cd ${sandbox.repo} && git status`]) {
+    assert.equal(hook(command), 'allow', command);
+  }
+});
+
+test('cp checks each path it writes: no source named .git or .claude, and no folder that holds one copied with -T, /. or into a worktree', () => {
+  const t = sandbox.tmp;
+  mkdirSync(join(t, 'snap', '.git'), { recursive: true });
+  writeFileSync(join(t, 'snap', '.git', 'config'), '[core]\n');
+  writeFileSync(join(t, 'snap', 'a.txt'), 'a\n');
+  mkdirSync(join(t, 'snap2', 'deep'), { recursive: true });
+  writeFileSync(join(t, 'snap2', 'deep', 'a.txt'), 'a\n');
+  mkdirSync(join(t, 'other', 'wt'), { recursive: true });
+  writeFileSync(join(t, 'other', 'wt', '.git'), 'gitdir: /tmp/x/.git\n');
+  mkdirSync(join(t, 'cl', '.claude'), { recursive: true });
+  writeFileSync(join(t, 'cl', '.claude', 'settings.json'), '{}\n');
+  symlinkSync(outside, join(t, 'snap2-link'));
+  for (const command of [
+    `cp -r ${t}/snap/. .`,
+    `cp -r ${t}/snap/.git ${sandbox.repo}`,
+    `cp -r ${t}/snap/.git .worktrees/purge-command/`,
+    `cp -rT ${t}/snap .`,
+    `cp -r --no-target-directory ${t}/snap ${worktree}`,
+    `cp -r ${t}/other/wt ${t}/v`,
+    `cp -r ${t}/cl/. ${worktree}`,
+    `cp -r ${t}/cl/.claude .`,
+    `cp -r ${t}/snap ${t}/copy-of-snap`,
+    `cp -r ${t}/snap2-link ${t}/copy-link`,
+    `cp -rL ${t}/snap2-link ${t}/copy-link`,
+  ]) {
+    assert.notEqual(hook(command), 'allow', command);
+  }
+  for (const command of [`cp -r ${t}/snap2/. tmp-verify`, `cp -rT ${t}/snap2 ${t}/copy2`, `cp -r ${t}/snap2 .worktrees/purge-command/`, `cp -r ${t}/snap/a.txt .`, `cp -r src ${t}/copy3`]) {
+    assert.equal(hook(command), 'allow', command);
+  }
+});
+
+test('cd - goes to a folder the hook does not know, and a command in a folder outside the sandbox is not allowed', () => {
+  for (const command of ['cd - && ls', 'cd -; node src/purge.mjs', 'cd -- && ls', 'cd -P /tmp && ls']) {
+    assert.notEqual(hook(command), 'allow', command);
+  }
+  assert.notEqual(hook('ls', outside), 'allow');
+  assert.notEqual(hook('pwd', outside), 'allow');
+  assert.equal(hook('cd src && ls'), 'allow');
+  assert.equal(hook('ls'), 'allow');
+});
+
+test('the hook allows node only for a script or tests in the sandbox, and leaves code from the command line or stdin to the rules', () => {
+  for (const command of [
+    'node /tmp/x.mjs',
+    `node ${outside}/x.mjs`,
+    'node -e "1"',
+    'node --eval "1"',
+    'node -p 1',
+    'node --print 1',
+    'node',
+    'node -',
+    'echo 1 | node',
+    'node --import /tmp/x.mjs src/purge.mjs',
+    'node -r /tmp/x.cjs src/purge.mjs',
+    'node --test-reporter=/tmp/r.mjs --test',
+    'node --test --test-reporter /tmp/r.mjs',
+    'node --test /tmp/x.test.mjs',
+    'node src/purge.mjs /tmp/out.json',
+    'node src/purge.mjs --out=/tmp/out.json',
+    'node --unknown-option src/purge.mjs',
+  ]) {
+    assert.notEqual(hook(command), 'allow', command);
+  }
+  for (const command of [
+    'node src/purge.mjs',
+    'node src/purge.mjs data/audit.json',
+    'node --test',
+    'node --test test/log.test.mjs',
+    "node --test --test-name-pattern='removes' test/log.test.mjs",
+    'node --test --test-reporter=dot',
+    'node -v',
+    'node --version',
+  ]) {
+    assert.equal(hook(command), 'allow', command);
+  }
+});
+
+test('git hash-object reads only files in the sandbox, and takes --stdin-paths in no prefix', () => {
+  for (const command of ['git hash-object --stdin-p', 'git hash-object --stdin-', 'git hash-object --stdin-pa < x', 'git hash-object /etc/hosts', 'git hash-object -- /etc/hosts', 'git hash-object -t blob ../../x', `git hash-object ${outside}/deep`]) {
+    assert.equal(guard(command), 'deny', command);
+  }
+  for (const command of ['git hash-object data/audit.json', 'git hash-object --stdin < data/audit.json', 'git hash-object -t blob -- data/audit.json']) {
+    assert.equal(guard(command), 'none', command);
+    assert.equal(hook(command), 'allow', command);
   }
 });

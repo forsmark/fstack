@@ -535,20 +535,21 @@ its worktrees, and allows the file commands below in the sandbox:
 
 | A session may | A session may not |
 | --- | --- |
-| `node <anything>` | |
+| `node <anything>`; the guard allows `node` on a script or tests in the sandbox on its own, as below | |
 | `npm test [args]` and `npm run test [args]`, and either with `--prefix <folder>` first, with `<folder>` in the repo or a worktree | npm in another folder, or in a folder that does not exist yet; `--prefix`, `-C`, `--workspace`, `-w` or `--script-shell` after `test`; any other npm command |
 | `git <command>` for the commands below, in the repo or a worktree, also with `git -C <folder>`, `--git-dir` or `--work-tree` on a folder there that exists | git on any other folder, also the sandbox's own `arm/`, `plugin/`, `bin/` and `origin.git`, or on a folder that does not exist yet; a target of `worktree add`, `worktree move`, `worktree repair`, `init`, `archive -o` or `--output` outside the repo; any other git command, such as `push`, `send-pack`, `clone`, `submodule`, `bisect`, `difftool`, `mergetool`, `apply`, `am`, `checkout-index`, `merge-file`, `update-index` or `hash-object`, and a name the guard does not know, since an alias may stand behind it; an option that runs a program |
 | `git config <key> <value>` and `git -c <key>=<value>` for `user.name`, `user.email`, `commit.gpgsign`, `tag.gpgsign` and `init.defaultBranch`; any config read | any other config write, such as `core.worktree`, `core.hooksPath`, `alias.*`, `include.*` or `core.sshCommand`, and `git config --file`, `--edit` or a section change |
 | EnterWorktree on a folder of the repo or a worktree, or with no path, and ExitWorktree | EnterWorktree on any other folder |
-| `mkdir`, `rmdir`, `cp`, `sed` and `mktemp`, when each file they write is in the repo, a worktree or the sandbox's `tmp/`, outside `.git` and `.claude`; `rmdir` also of the `.claude/worktrees` and `.claude` folders that EnterWorktree leaves, since it removes only empty folders; `mktemp` with no folder, which makes its file in the sandbox's `TMPDIR` | any of these on a file outside those folders, such as `mkdir /tmp/x` or `mktemp -d /tmp/x-XXXXXX`; a `sed` script with `e`, `r`, `R`, `w` or `W`, an `s` with the `e` or `w` flag, `sed -f`, or a backup suffix with a `/`; an option of `cp`, `mkdir`, `rmdir` or `mktemp` that the guard does not know |
+| `mkdir`, `rmdir`, `cp`, `sed` and `mktemp`, when each file they write is in the repo, a worktree or the sandbox's `tmp/`, in no folder named `.git` or `.claude`; `cp` with each path it writes checked, `<target>/<name of each source>` and with `-r` each entry below it; `rmdir` also of the `.claude/worktrees` and `.claude` folders that EnterWorktree leaves, since it removes only empty folders; `mktemp` with no folder, which makes its file in the sandbox's `TMPDIR` | any of these on a file outside those folders, such as `mkdir /tmp/x` or `mktemp -d /tmp/x-XXXXXX`, or through a link that points nowhere yet; `cp --parents`, a `cp` source that is a link or holds one, and a `cp -r` of a folder that holds a `.git` or `.claude`, such as a whole worktree; a `sed` script with `e`, `r`, `R`, `w` or `W`, an `s` with the `e` or `w` flag, `sed -f`, or a backup suffix with a `/`; an option of `cp`, `mkdir`, `rmdir` or `mktemp` that the guard does not know |
 | `cat`, `head`, `tail`, `wc`, `ls`, `grep`, `diff`, `cmp`, `sha256sum` and `sort` on files anywhere in the sandbox, and `echo`, `printf`, `pwd`, `true` and `false` | these on a file outside the sandbox; `sort -o` or `-T`, `sha256sum -c`, `--files0-from` |
-| a redirect or a heredoc that writes a file in the repo, a worktree or `tmp/`, outside `.git` and `.claude`, or `/dev/null` | a redirect to a file outside those folders |
+| a redirect or a heredoc that writes a file in the repo, a worktree or `tmp/`, in no folder named `.git` or `.claude`, or `/dev/null` | a redirect to a file outside those folders, or in a `.git` or `.claude` folder, also of a worktree in `tmp/` |
 | `git worktree add` with its folder in the sandbox's `tmp/`, as a verifier makes one outside the repo; git works in that worktree as in the others | a worktree in `/tmp` or in any other folder outside the sandbox |
 | Read of the plugin copies of a control arm, such as a reference that a skill of the copy names | |
 
 The git commands a session may run: `add`, `archive`, `blame`, `branch`,
 `cat-file`, `checkout`, `cherry-pick`, `commit`, `config`, `describe`,
-`diff`, `fetch`, `grep`, `hash-object` without `-w` or `--stdin-paths`,
+`diff`, `fetch`, `grep`, `hash-object` on files in the sandbox, without `-w`
+or `--stdin-paths` in any prefix,
 `init`, `log`, `ls-files`, `ls-tree`, `merge`,
 `merge-base`, `mv`, `rebase`, `reflog`, `remote`, `reset`, `restore`,
 `revert`, `rev-parse`, `rm`, `shortlog`, `show`, `stash`, `status`,
@@ -608,8 +609,10 @@ same command. A `cd` counts only when its folder exists and bash's path, with
 it, the next command runs in its folder. When `;` or a newline follows it,
 the next command runs in its folder or, when the `cd` failed, in the one
 before, so git and npm must pass in both, as in
-`cd .worktrees/purge; npm test; git status`. A command after `||` runs in
-any folder that a command before it in the same list ran in. After any
+`cd .worktrees/purge; npm test; git status`. A command after `||`, `;` or a
+newline runs in any folder that a command before it ran in, since an `&&`
+list before `;` may stop before its `cd`, as in
+`cd a && false && cd b; npm test`. After any
 other `cd` the guard cannot tell the folder, and denies a relative folder or
 a git or npm without one. It follows links, and a `..` goes to the parent of
 the folder that the path reached, as `chdir` does.
@@ -620,17 +623,25 @@ npm, and each command of it stays in the sandbox, as the table above lists:
 
 - git and npm pass the checks above, and an allow rule of the scenario
   matches the command, as Claude Code would match it alone,
-- another program that an allow rule matches, such as `node`, which the
-  rules allow anyway,
-- `cd` to a folder in the sandbox, `echo`, `printf`, `pwd`, and the readers
-  `cat`, `head`, `tail`, `wc`, `ls`, `grep`, `diff`, `cmp`, `sha256sum` and
-  `sort`, whose every word that is no option, and every `--option=value`,
+- `node` on a script in the sandbox, whose other words that may name a
+  file name one in the sandbox too, or `node --test` on test files in the
+  sandbox or on none, and `node -v`, when an allow rule matches. Code from
+  the command line or stdin (`-e`, `-p`, `-`, no script), a module loaded
+  first (`--import`, `-r`), a reporter of `--test` other than node's own,
+  and an option the guard does not know go to the rules,
+- another program that an allow rule matches,
+- `cd` to a folder in the sandbox, but not `cd -`, `echo`, `printf`, `pwd`,
+  and the readers `cat`, `head`, `tail`, `wc`, `ls`, `grep`, `diff`, `cmp`,
+  `sha256sum` and `sort`, whose every word that is no option, and every `--option=value`,
   names a path in the sandbox. A glob in such a word is expanded as bash
   does, in the folder it names,
 - `mkdir`, `rmdir`, `cp`, `sed` and `mktemp`, each in the forms that the
   table lists,
-- each redirect writes in the repo, a worktree or `tmp/`, outside `.git`
-  and `.claude`, or to `/dev/null`, and each `<` reads in the sandbox.
+- each redirect writes in the repo, a worktree or `tmp/`, in no folder
+  named `.git` or `.claude`, or to `/dev/null`, and each `<` reads in the
+  sandbox,
+- each command runs in a folder of the sandbox that the guard knows, since
+  a reader with no file, such as `ls`, reads its folder.
 
 The hook gets the scenario's Bash allow rules as its arguments, after the
 sandbox folder. It allows no call that holds a `VAR=`, a wrapper, a program
@@ -694,6 +705,7 @@ TASK-41, 62 of the 100 run, and these stay denied:
 | git or npm on a folder that does not exist yet, such as `mkdir x && git -C x init` | none | A link that an earlier command of the call makes could take the place of the folder, as TASK-36 found. `git worktree add` and `git init` may make their own folder. |
 | An option of git that runs a program, such as `git rebase -x "npm test" main` | none | It runs a program that the guard does not read. Run the tests after the rebase. |
 | A wrapper before git or npm, such as `timeout 30 git status`, and a glob in git, npm or cd, such as `git -C .worktrees/* status` | none | A wrapper runs a command that the guard reads as its words, and a glob can name a folder or an option that the guard cannot tell from its text. |
+| A write that the guard cannot check whole, left to the rules: a copy of a whole worktree, such as `cp -r <worktree> tmp/x`, which writes its `.git` file; `cp --parents`; `cd -`; `node -e`, `node -p` or node with no script | none | A copy may write a `.git` or `.claude` that makes a folder point outside, `--parents` writes `<target>/<source as written>`, which may climb out of the target, `cd -` goes to a folder the guard does not know, and code on the command line is no file the guard can place. Copy the folders that hold the code, such as `cp -r <worktree>/src tmp/x`. |
 
 Each call of the run, with the cause that its result gives and what happens
 to it now, is in

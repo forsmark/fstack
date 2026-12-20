@@ -135,9 +135,21 @@ export function denialReason(text) {
 }
 
 /**
+ * Whether the text of a failed call is the guard's denial: Claude Code sends
+ * the hook's reason as the result, so the text starts with it, or with a mark
+ * whose first word names the hook, such as `PreToolUse:Bash hook error:`.
+ * The output of a failed call that quotes a denial, such as a test run of
+ * the guard, holds it later.
+ */
+export function guardDenied(text) {
+  const t = String(text).trimStart();
+  return t.startsWith(GUARD_DENIAL) || new RegExp(`^(PreToolUse|\\S*hook)\\S*( [^\\n:]*)?:\\s*${GUARD_DENIAL}`, 'i').test(t);
+}
+
+/**
  * Each tool call that the session was denied, of the main session and of its
  * subagents, in the order of the trace: each call that a result event lists
- * in permission_denials, and each call whose result holds the guard's reason,
+ * in permission_denials, and each call whose result is the guard's reason,
  * which a hook's denial may leave out of that list. Each has the tool, its
  * input, whether a subagent made it, and the reason: the text of its result,
  * which holds the deny rule, the prompt that no one could answer, or the
@@ -150,7 +162,7 @@ export function deniedCalls(trace) {
       if (d?.tool_use_id && !listed.has(String(d.tool_use_id))) listed.set(String(d.tool_use_id), d);
     }
   }
-  for (const [id, r] of trace.toolResults) if (r.isError && r.text.includes(GUARD_DENIAL) && !listed.has(id)) listed.set(id, null);
+  for (const [id, r] of trace.toolResults) if (r.isError && guardDenied(r.text) && !listed.has(id)) listed.set(id, null);
   const order = [...trace.toolCalls.keys()];
   const at = (id) => (order.includes(id) ? order.indexOf(id) : order.length);
   return [...listed.keys()]

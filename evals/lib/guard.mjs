@@ -35,12 +35,14 @@
  * It allows a Bash call, so that Claude Code asks nothing, when the call is
  * in the simple form and each of its commands stays in the sandbox: git and
  * npm that pass the checks above and that an allow rule of the scenario
- * matches; a program that an allow rule matches, such as node; a cd, echo,
- * or a reader such as cat, grep or ls on files in the sandbox; and mkdir,
- * rmdir, cp, sed and mktemp that write only in the repo, a worktree or the
- * sandbox's temp folder, outside .git and .claude. Each redirect must write
- * there too. Every other call it leaves to the permission rules, which ask,
- * and so deny. It allows an EnterWorktree call on a folder of the repo,
+ * matches; node on a script or tests in the sandbox, which an allow rule
+ * matches; another program that an allow rule matches; a cd, echo, or a
+ * reader such as cat, grep or ls on files in the sandbox; and mkdir, rmdir,
+ * cp, sed and mktemp that write only in the repo, a worktree or the
+ * sandbox's temp folder, in no folder named .git or .claude. Each redirect
+ * must write there too, and each command must run in a folder of the
+ * sandbox that the hook knows. Every other call it leaves to the permission
+ * rules, which ask, and so deny. It never allows what it cannot read. It allows an EnterWorktree call on a folder of the repo,
  * because Claude Code asks before it enters a worktree outside
  * `.claude/worktrees/`, and no rule approves that.
  *
@@ -51,7 +53,7 @@
  * Run as a hook: `node guard.mjs <sandbox folder> [allow rule ...]`, with the
  * hook input on stdin. It prints the hook's decision as JSON, or nothing.
  */
-import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve as lexical, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -412,13 +414,14 @@ export function checkCall(input, root, rules = []) {
   // The folders the next command may run in: each is the physical folder and
   // the path bash keeps for it (cd -L). null when the hook cannot tell.
   let here = [{ physical: physicalPath('/', cwd), logical: lexical(cwd) }];
-  // Each folder that a command of the current list of && and || has run in.
-  // A command after || runs when one before it failed, such as a cd, so in any of them.
-  let seen = [];
+  // Each folder that a command of the call has run in. A command after || runs
+  // when one before it failed, such as a cd, and a command after ; or a newline
+  // runs when an && list before it stopped early, before a cd of that list,
+  // so either may run in any of them.
+  let seen = [...here];
   let approvable = true;
   for (const cmd of commands) {
-    if (['', ';', '\n'].includes(cmd.before)) seen = here && [...here];
-    else if (cmd.before === '||') here = seen && unique([...seen]);
+    if (['||', ';', '\n'].includes(cmd.before)) here = seen && unique([...seen]);
     if (mentions) {
       const problem = checkCommand(cmd);
       if (problem) return deny(problem);
@@ -551,7 +554,20 @@ export function checkCall(input, root, rules = []) {
     if (!GIT_COMMANDS.has(sub)) return `git ${sub} is not among the git commands this sandbox allows (${[...GIT_COMMANDS].join(', ')}); an alias may also stand behind a name it does not know`;
     const runs = runsProgram(sub, rest);
     if (runs) return runs;
-    if (sub === 'hash-object' && rest.some((a) => a === '-w' || a === '--stdin-paths' || /^-[a-z]*w/.test(a))) return 'git hash-object runs only to print a hash, without -w or --stdin-paths';
+    if (sub === 'hash-object') {
+      // git takes a unique prefix of a long option, so --stdin-p is --stdin-paths.
+      if (rest.some((a) => /^-[a-z]*w/.test(a) || (a.length > '--stdin'.length && '--stdin-paths'.startsWith(a)))) return 'git hash-object runs only to print a hash, without -w or --stdin-paths';
+      let files = false;
+      for (let j = 0; j < rest.length; j++) {
+        const a = rest[j];
+        if (!files && a === '--') files = true;
+        else if (!files && (a === '-t' || a === '--path')) j++;
+        else if (files || !a.startsWith('-')) {
+          const path = resolvePath(dir, a);
+          if (!readable(path)) return `git hash-object reads ${a}, which is ${path}, outside the sandbox`;
+        }
+      }
+    }
     const targets = [];
     for (let j = 0; j < rest.length; j++) {
       const a = rest[j];
@@ -637,20 +653,32 @@ export function checkCall(input, root, rules = []) {
   }
 
   // The allow side. A path may be read anywhere in the sandbox, and written
-  // in the repo and its worktrees, but not in their .git or .claude, and in
-  // the sandbox's temp folder.
+  // in the repo and its worktrees and in the sandbox's temp folder, but in no
+  // folder named .git or .claude.
 
   function readable(path) {
     return path != null && within(sandbox, path);
   }
 
   function writable(path) {
-    if (path == null) return false;
-    if (within(tmp, path)) return true;
-    const folder = folders.filter((f) => within(f, path)).sort((x, y) => y.length - x.length)[0];
-    if (!folder) return false;
-    const top = path.slice(folder.length + 1).split(sep)[0];
-    return top !== '.git' && top !== '.claude';
+    if (path == null || dangling(path)) return false;
+    // The most specific work folder first: a worktree in the temp folder keeps its own .git and .claude.
+    const folder = folders.filter((f) => within(f, path)).sort((x, y) => y.length - x.length)[0] ?? (within(tmp, path) ? tmp : null);
+    if (folder == null) return false;
+    // Not only at the top: a worktree that the same call makes, or one that cp copies, has its .git below.
+    return !path.slice(folder.length + 1).split(sep).some((part) => part === '.git' || part === '.claude');
+  }
+
+  /** Whether a link is on the path: physicalPath follows each link whose target exists, so one left points nowhere yet, and a write would make its target. */
+  function dangling(path) {
+    for (let p = path; within(sandbox, p) && p !== sandbox; p = dirname(p)) {
+      try {
+        if (lstatSync(p).isSymbolicLink()) return true;
+      } catch {
+        // Not there yet.
+      }
+    }
+    return false;
   }
 
   /**
@@ -689,6 +717,8 @@ export function checkCall(input, root, rules = []) {
 
   /** Whether the guard allows one simple command, with its redirects, as part of a call it allows. */
   function approve({ words, redirects }) {
+    // A command runs in a folder of the sandbox that the hook knows, as a reader with no file reads that folder.
+    if (here == null || !here.every((h) => readable(h.physical))) return false;
     for (const r of redirects) {
       if (r.glob) return false;
       if (['/dev/null', '/dev/stdout', '/dev/stderr'].includes(r.path)) continue;
@@ -699,7 +729,8 @@ export function checkCall(input, root, rules = []) {
     const first = words[0].text;
     const args = words.slice(1);
     if (words[0].glob || SHELL_WORDS.has(first) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(first)) return false;
-    if (first === 'cd') return args.length === 1 && !args[0].glob && allRead(args);
+    // cd - goes to OLDPWD, which the hook does not know.
+    if (first === 'cd') return args.length === 1 && !args[0].glob && !args[0].text.startsWith('-') && allRead(args);
     if (first === 'git' || first === 'npm') return checkCommand({ words }) == null && byRule(words);
     if (QUIET.has(first)) return true;
     if (first in READERS) return approveReader(first, args);
@@ -708,6 +739,7 @@ export function checkCall(input, root, rules = []) {
     if (first === 'cp') return approveCp(args);
     if (first === 'sed') return approveSed(args);
     if (first === 'mktemp') return approveMktemp(args);
+    if (first === 'node') return approveNode(args) && byRule(words);
     return byRule(words);
   }
 
@@ -765,9 +797,18 @@ export function checkCall(input, root, rules = []) {
     return approveFiles(args, ['-p', '--parents', '-v', '--verbose', '--ignore-fail-on-non-empty'], [], (ws) => ws.every(left)) ?? false;
   }
 
+  /**
+   * Whether cp writes only where a write is allowed: each path it writes,
+   * <target>/<name of each source> into a folder, or the target, and with -r
+   * each entry below. It refuses --parents, which writes <target>/<source as
+   * written>, a source that is a link or holds one, and a folder of more than
+   * COPY_LIMIT entries.
+   */
   function approveCp(args) {
     const operands = [];
     let into = null;
+    let recursive = false;
+    let noTarget = false;
     for (let j = 0; j < args.length; j++) {
       const a = args[j].text;
       if (a === '--') {
@@ -778,14 +819,114 @@ export function checkCall(input, root, rules = []) {
         into = args[++j];
         if (!into) return false;
       } else if (a.startsWith('--target-directory=')) into = { text: a.slice(a.indexOf('=') + 1), glob: args[j].glob };
-      else if (/^--(recursive|archive|force|interactive|no-clobber|verbose|update|dereference|no-dereference|parents|no-target-directory|preserve(=[a-z,]+)?|no-preserve=[a-z,]+|backup(=\w+)?)$/.test(a)) continue;
-      else if (/^-[rRafinvpuLPHdT]+$/.test(a)) continue;
-      else if (a.startsWith('-')) return false;
+      else if (/^--(recursive|archive)$/.test(a)) recursive = true;
+      else if (a === '--no-target-directory') noTarget = true;
+      else if (/^--(force|interactive|no-clobber|verbose|update|dereference|no-dereference|preserve(=[a-z,]+)?|no-preserve=[a-z,]+|backup(=\w+)?)$/.test(a)) continue;
+      else if (/^-[rRafinvpuLPHdT]+$/.test(a)) {
+        if (/[rRa]/.test(a)) recursive = true;
+        if (a.includes('T')) noTarget = true;
+      } else if (a.startsWith('-')) return false;
       else operands.push(args[j]);
     }
     const target = into ?? operands.pop();
-    if (!target || !operands.length || target.glob) return false;
-    return allRead(operands) && allWritten([target]);
+    if (!target || !operands.length || target.glob || (noTarget && (into || operands.length > 1))) return false;
+    if (!allRead(operands) || operands.some(isLink)) return false;
+    const targets = pathsOf(target);
+    if (targets == null) return false;
+    for (const to of targets) {
+      const folder = into != null || operands.length > 1 || (!noTarget && isFolder(to));
+      for (const word of operands) {
+        for (const from of pathsOf(word)) {
+          // cp names the copy by the source as written, so src/. copies into the target itself.
+          const names = unique([basename(from), ...(word.glob ? [] : [basename(word.text.replace(/\/+$/, '') || '/')])]);
+          const inside = names.map((name) => physicalPath(to, name));
+          // A target that does not exist yet may become a folder before cp runs.
+          const dests = noTarget ? [to] : folder ? inside : existsSync(to) ? [to] : [to, ...inside];
+          if (!dests.every((dest) => copies(from, dest, recursive))) return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  /** Whether a source of cp, as written, is a link: cp -r copies the link itself, and physicalPath has followed it. */
+  function isLink(word) {
+    if (word.glob) return false;
+    const dirs = pathsOf({ text: dirname(word.text), glob: false });
+    const name = basename(word.text);
+    return dirs == null || dirs.some((dir) => {
+      try {
+        return lstatSync(join(dir, name)).isSymbolicLink();
+      } catch {
+        return false;
+      }
+    });
+  }
+
+  function isFolder(path) {
+    try {
+      return statSync(path).isDirectory();
+    } catch {
+      return false;
+    }
+  }
+
+  /** Whether each path that copying `from` to `dest` writes may be written: with -r, each entry of a folder too. */
+  function copies(from, dest, recursive) {
+    let stat;
+    try {
+      stat = lstatSync(from);
+    } catch {
+      // A source that does not exist yet: a file cp would copy, or a folder the hook cannot read.
+      return !recursive && writable(dest);
+    }
+    if (stat.isSymbolicLink() || !writable(dest)) return false;
+    if (!recursive || !stat.isDirectory()) return true;
+    let count = 0;
+    const walk = (dir, rel) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        if (++count > COPY_LIMIT || entry.isSymbolicLink()) return false;
+        const path = join(rel, entry.name);
+        if (!writable(join(dest, path))) return false;
+        if (entry.isDirectory() && !walk(join(dir, entry.name), path)) return false;
+      }
+      return true;
+    };
+    return walk(from, '');
+  }
+
+  /**
+   * Whether node runs a script or tests in the sandbox: the script, each test
+   * file, and each other word that may name a file must be in the sandbox, and
+   * node --test with no file runs the tests of its folder. Code from the
+   * command line or stdin, a module it loads first, an option it does not know
+   * and a call with no script are left to the rules; node -v only prints.
+   */
+  function approveNode(args) {
+    if (args.length === 1 && ['-v', '--version'].includes(args[0].text)) return true;
+    let test = false;
+    let j = 0;
+    for (; j < args.length; j++) {
+      const a = args[j].text;
+      if (a === '--') {
+        j++;
+        break;
+      }
+      if (!a.startsWith('-') || a === '-') break;
+      const name = a.includes('=') ? a.slice(0, a.indexOf('=')) : a;
+      const value = a.includes('=') ? a.slice(a.indexOf('=') + 1) : null;
+      if (name === '--test') test = true;
+      else if (NODE_FLAGS.has(name) && value == null) continue;
+      else if (NODE_VALUED.has(name)) {
+        const v = value ?? args[++j]?.text;
+        if (v == null || (name === '--test-reporter' && !NODE_REPORTERS.has(v))) return false;
+      } else return false;
+    }
+    const rest = args.slice(j);
+    if (test) return rest.every((w) => !w.text.startsWith('-')) && allRead(rest);
+    const script = rest[0];
+    if (!script || script.glob || script.text === '-') return false;
+    return allRead([script]) && approveReader(null, rest.slice(1));
   }
 
   function approveSed(args) {
@@ -924,6 +1065,14 @@ export function ruleMatches(rule, text) {
 }
 
 /** Programs that read nothing and write only to their output. */
+/** The most entries in a folder that cp -r copies, for the hook to check each path. */
+const COPY_LIMIT = 5000;
+
+/** The options of node that take no value, beside --test, and those that take one, and the reporters of node --test, which may also name a module. */
+const NODE_FLAGS = new Set(['--test-only', '--experimental-test-coverage', '--no-warnings', '--enable-source-maps', '--trace-warnings', '--trace-uncaught', '--test-force-exit', '--no-deprecation']);
+const NODE_VALUED = new Set(['--test-name-pattern', '--test-skip-pattern', '--test-reporter', '--test-concurrency', '--test-timeout', '--test-shard', '--stack-trace-limit']);
+const NODE_REPORTERS = new Set(['spec', 'tap', 'dot', 'junit', 'lcov']);
+
 const QUIET = new Set(['echo', 'printf', 'pwd', 'true', 'false']);
 
 /**

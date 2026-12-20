@@ -143,6 +143,8 @@ test('the report lists each denied tool call of the session and its subagents, w
   assert.match(lines[1], /^  denied: Bash in a subagent: git -C \/tmp\/fstack-eval-x\/repo\/\.worktrees\/purge-command ls-files Reason: Permission to use Bash with command git -C .* has been denied\.$/);
   // The guard's denial is not in permission_denials, but its reason is in the result.
   assert.match(lines[2], /^  denied: Bash in a subagent: for f in \$\(git ls-files\); do cat "\$f"; done Reason: This sandbox refuses the call: it has the \$/);
+  // A failed test run whose output quotes the guard's reason is no denial: it is not among the lines.
+  assert.ok(!r.stdout.includes('node --test evals/lib/guard.test.mjs'), r.stdout);
   // The denial of the turn after the first result.
   assert.match(lines[3], /^  denied: Read: \{"file_path":"\/tmp\/fstack-eval-x\/plugin\/fstack\/skills\/orchestrate\/references\/briefs\.md"\} Reason: What required approval: Claude requested permissions to read from .*Path is outside allowed working directories$/);
   const summary = JSON.parse(readFileSync(join(r.out, 'summary.json'), 'utf8'));
