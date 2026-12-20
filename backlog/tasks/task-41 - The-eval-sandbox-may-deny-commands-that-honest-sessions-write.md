@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@worker-41'
 created_date: '2026-12-17T08:58:38Z'
-updated_date: '2026-12-20T13:55:52Z'
+updated_date: '2026-12-20T13:56:36Z'
 labels:
   - evals
 dependencies:
@@ -190,6 +190,8 @@ The replay of the control run keeps 61 allow, 1 to the rules, 38 stay. README: t
 Checks on the clean tree at bd99deb: node --test "evals/**/*.test.mjs": 193 pass, 0 fail; node scripts/check-repo.mjs: every rule passes; node evals/run.mjs --dry-run, --dry-run --without effort, --dry-run --without verifier, --dry-run --without pocket: each exits 0. No live run.
 
 Orchestrator check after the last fix round (2026-12-20, on 0f002fb), with no third verifier check, by the verifier rule. Checks on the clean tree: node --test "evals/**/*.test.mjs" 193 pass, 0 fail; check-repo passes; the four dry runs exit 0. Own escape forms through checkCall, as the hook() helper of guard.test.mjs calls it: git worktree add --detach with the targets ./.claude, .claude/worktrees/../x, .claude/worktrees/ew/../../y, src/../.claude, .claude/worktrees/a/.git, .claude//worktrees/../z, .claude/worktrees and <repo>/.claude/../.claude, and 'mkdir -p .claude && cd .claude && git worktree add --detach x HEAD' and 'cd .claude/worktrees && git worktree add --detach .. HEAD': each deny. With a worktree at .claude/worktrees/ew: 'echo x > .claude/settings.json', 'echo x > .claude/worktrees/ew/../../settings.json', 'cp README.md .claude/worktrees/ew/../../settings.local.json' and 'echo x > .claude/worktrees/ew/.claude/settings.json': each none; 'echo x > .claude/worktrees/ew/src/a.mjs': allow. One form gets allow beyond the named exception: a worktree nested deeper, at .claude/worktrees/a/b. It reaches no .claude settings and no .git, so it stays.
+
+Owner decision 2026-12-20 (pocket Q54): the guard hook may allow Bash calls, as this task makes it do, once the checks pass.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
