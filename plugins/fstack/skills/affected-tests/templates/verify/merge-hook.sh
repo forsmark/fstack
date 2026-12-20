@@ -61,9 +61,10 @@
 # branch, runs no check: task branches merge into the base in the main
 # checkout. A HEAD without the check, as before the repo adopted it, runs none.
 #
-# The project keeps this file as it is: the fstack audit compares it, and the
-# installed hook, with the template. The next line names the version of the
-# template for the audit: a hash of its code, without its comments.
+# The project keeps this file as it is: the fstack audit compares it with the
+# template, and the installed hook with the base's copy of it, which verify
+# installs. The next line names the version of the template for the audit: a
+# hash of its code, without its comments.
 # fstack template a2b572d4cb7e
 
 check=scripts/verify/protected-configs.mjs

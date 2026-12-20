@@ -356,6 +356,40 @@ test('a clone without the merge hook misses it, and an older, a foreign or a ski
   assert.equal(state().state, 'ok');
 });
 
+test('the installed merge hook is compared with the copy that verify installs, not with the template', () => {
+  const dir = fullRepo();
+  const hook = join(dir, '.git/hooks/prepare-commit-msg');
+  const state = () => affectedCheck(audit(dir, env()), 'merge-hook');
+  const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.com', GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.com' };
+  const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', env: gitEnv });
+  // A project's copy from before the newest template, installed and committed on the base.
+  const older = readFileSync(MERGE_HOOK, 'utf8').replace(/^# fstack template .*\n/m, '');
+  writeFileSync(join(dir, 'scripts/verify/merge-hook.sh'), older);
+  git('add', '-A');
+  git('commit', '-q', '-m', 'Set up the project');
+  writeFileSync(hook, older);
+  assert.equal(state().state, 'ok', state().detail);
+  // The template's copy is not the one that verify installs.
+  writeFileSync(hook, readFileSync(MERGE_HOOK, 'utf8'));
+  assert.equal(state().state, 'old');
+  assert.match(state().detail, /another copy of the merge hook than main:scripts\/verify\/merge-hook\.sh, which the clone installs\. Its next verify installs it/);
+  // The base's copy decides, not the working tree's.
+  writeFileSync(hook, older);
+  writeFileSync(join(dir, 'scripts/verify/merge-hook.sh'), readFileSync(MERGE_HOOK, 'utf8'));
+  assert.equal(state().state, 'ok', state().detail);
+  // The copy of CONFIG.base, as verify.mjs names it.
+  git('switch', '-q', '-c', 'trunk');
+  edit(dir, 'scripts/verify.mjs', (text) => text.replace("base: 'main',", "base: 'trunk',"));
+  git('add', '-A');
+  git('commit', '-q', '-m', 'Take the new hook on trunk');
+  assert.equal(state().state, 'old');
+  assert.match(state().detail, /than trunk:scripts\/verify\/merge-hook\.sh/);
+  writeFileSync(hook, readFileSync(MERGE_HOOK, 'utf8'));
+  assert.equal(state().state, 'ok', state().detail);
+  // The project's own copy is the file check's to judge.
+  assert.equal(affectedCheck(audit(dir, env()), 'file-verify/merge-hook.sh').state, 'ok');
+});
+
 test('with core.hooksPath set, the merge hook needs a hook there that calls it, and the list must protect that hook', () => {
   const dir = fullRepo();
   const state = () => affectedCheck(audit(dir, env()), 'merge-hook');
@@ -695,6 +729,8 @@ test('each template that new-project copies names its own fingerprint', () => {
     // A new template needs a line too. After a change to a template, write the fingerprint that this names in its line.
     assert.notEqual(fingerprintIn(text), null, `${file} has no fstack template line. Add one, with ${fingerprint(text)}.`);
     assert.equal(fingerprintIn(text), fingerprint(text), `the fstack template line of ${file}`);
+    // The shell reading takes each line that starts with # as a comment, and trims each line, also in a here-document.
+    if (isShell(text)) assert.doesNotMatch(text, /<</, `${file} holds a here-document, which the fingerprint of a shell script misreads. Teach withoutComments() and withoutFormatting() to skip it first.`);
   }
   for (const file of LAYOUT_TEMPLATES) assert.ok(files.includes(file), file);
   const text = readFileSync(join(AFFECTED_TEMPLATES, 'verify/record.test.mjs'), 'utf8');
@@ -801,9 +837,34 @@ for (const [file, { code, comment }] of Object.entries(KEPT)) {
     // The template's code, with other comments.
     writeFileSync(path, template.replace(comment[0], comment[1]));
     assert.equal(state().state, 'old');
-    assert.equal(state().detail, `scripts/${file} has the code of template ${version}, and only its comments differ. Take the template's copy.`);
+    assert.equal(state().detail, `scripts/${file} has the code of template ${version}, and only its comments differ. Take the template's copy: it changes no code, and later audits can name its version.`);
   });
 }
+
+test('a copy of merge-hook.sh with another shebang, or none, reads as a shell script', () => {
+  const dir = fullRepo();
+  const file = 'verify/merge-hook.sh';
+  const path = join(dir, 'scripts', file);
+  const template = readFileSync(path, 'utf8');
+  const version = fingerprint(template);
+  const state = () => affectedCheck(audit(dir, env()), `file-${file}`);
+  for (const first of ['#!/usr/bin/busybox sh\n', '']) {
+    const copy = template.replace('#!/bin/sh\n', first);
+    assert.equal(isShell(copy), false, 'the copy alone reads as JavaScript');
+    // The template's line: the shebang is code, so the copy is an edited one.
+    writeFileSync(path, copy);
+    assert.equal(state().detail, `scripts/${file} is an edited copy: it names template ${version}, the current one, and its code differs from the template's.`, JSON.stringify(first));
+    // Another line, or none.
+    writeFileSync(path, copy.replace(`# fstack template ${version}`, '# fstack template 0123456789ab'));
+    assert.equal(state().detail, `scripts/${file} is an older copy: it follows template 0123456789ab, and the template is ${version}.`, JSON.stringify(first));
+    writeFileSync(path, copy.replace(/^.*fstack template.*\n/m, ''));
+    assert.equal(state().detail, `scripts/${file} is an older copy: it has no fstack template line, and the template is ${version}.`, JSON.stringify(first));
+  }
+  // The template's code, reindented: the shell reading keeps the line breaks.
+  writeFileSync(path, template.replace('    tries=$((tries + 1))\n', '\ttries=$((tries + 1))\n'));
+  assert.equal(state().state, 'ok');
+  assert.match(state().detail, /is the template, formatted/);
+});
 
 /** A copy of the record.test.mjs template edited for a single-package repo whose testFiltered passes no filters. */
 function singlePackage(text) {

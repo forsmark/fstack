@@ -56,8 +56,13 @@ The project keeps most of them as they are, such as `heavy-lock.mjs`,
 `verify/protected-configs.mjs` and `verify/merge-hook.sh`, and the audit
 compares such a copy with the template, apart from formatting. When a copy
 differs, the line tells how: an older copy names another line or none, and an
-edited copy names the template's line. A copy with the template's code and
-other comments is old too, and the audit says so.
+edited copy names the template's line. An older copy can hold edits too: a
+copy made before its template had a line names none, and a line that names an
+older version cannot show that the copy stayed as it was. So an update merges
+the template's code into an older copy, and shows the owner each difference
+that the template does not explain before it goes. A copy with the template's
+code and other comments is old too, and the audit says so. Taking the
+template's copy changes no code, and brings the line.
 
 A project edits four templates for its layout: CONFIG in `verify.mjs`, the
 layout in `verify/affected.mjs`, and the tests that follow them in
