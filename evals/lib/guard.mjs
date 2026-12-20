@@ -41,7 +41,9 @@
  * cp, sed and mktemp that write only in the repo, a worktree or the
  * sandbox's temp folder, in no folder named .git or .claude. Each redirect
  * must write there too, and each command must run in a folder of the
- * sandbox that the hook knows. Every other call it leaves to the permission
+ * sandbox that the hook knows. No worktree, and no git or npm, works in a
+ * .git or .claude folder but .claude/worktrees/<name>, so a write there
+ * cannot pass as a write in a worktree. Every other call it leaves to the permission
  * rules, which ask, and so deny. It never allows what it cannot read. It allows an EnterWorktree call on a folder of the repo,
  * because Claude Code asks before it enters a worktree outside
  * `.claude/worktrees/`, and no rule approves that.
@@ -347,7 +349,24 @@ export function physicalPath(base, path) {
 /** Whether a path is the folder or in it. */
 const within = (folder, path) => path === folder || path.startsWith(folder.endsWith(sep) ? folder : `${folder}${sep}`);
 
-/** The folders that git and npm may work in: the repo, and each worktree of it in the sandbox. */
+/**
+ * Whether a folder, as a path relative to the sandbox, has a part named .git
+ * or .claude, other than in .claude/worktrees/<name>, where EnterWorktree
+ * makes a worktree. A worktree there would open .git or .claude to writes.
+ */
+function hiddenPart(rel) {
+  const parts = rel.split(sep).filter(Boolean);
+  for (let i = 0; i < parts.length; i++) {
+    if (parts[i] === '.claude' && parts[i + 1] === 'worktrees' && i + 2 < parts.length && !['.git', '.claude'].includes(parts[i + 2])) i += 2;
+    else if (parts[i] === '.git' || parts[i] === '.claude') return true;
+  }
+  return false;
+}
+
+/** Why the guard keeps git, npm and a worktree out of a folder. */
+const HIDDEN = 'in a .git or .claude folder, which git, npm and a worktree stay out of, so that no write lands there; EnterWorktree makes its worktree in .claude/worktrees/<name>';
+
+/** The folders that git and npm may work in: the repo, and each worktree of it in the sandbox, but none in a .git or .claude. */
 function workFolders(sandbox) {
   const repo = physicalPath('/', join(sandbox, 'repo'));
   const folders = [repo];
@@ -363,7 +382,8 @@ function workFolders(sandbox) {
       const folder = physicalPath('/', dirname(readFileSync(join(meta, name, 'gitdir'), 'utf8').trim()));
       const top = folder.slice(sandbox.length + 1).split(sep)[0];
       // A worktree may be in the sandbox's temp folder, as a verifier makes one outside the repo.
-      if (within(sandbox, folder) && folder !== sandbox && (!RESERVED.has(top) || top === 'tmp') && folder !== join(sandbox, 'tmp')) folders.push(folder);
+      const fits = within(sandbox, folder) && folder !== sandbox && (!RESERVED.has(top) || top === 'tmp') && folder !== join(sandbox, 'tmp');
+      if (fits && !hiddenPart(folder.slice(sandbox.length + 1))) folders.push(folder);
     } catch {
       // A worktree entry without its gitdir file.
     }
@@ -396,6 +416,7 @@ export function checkCall(input, root, rules = []) {
     if (typeof path !== 'string' || path === '') return null;
     const target = physicalPath(physicalPath('/', cwd), path);
     if (!allowed(target)) return deny(`${path} is ${target}, outside ${where}`);
+    if (hidden(target)) return deny(`${path} is ${target}, ${HIDDEN}`);
     return { decision: 'allow', reason: `${path} is a folder of the sandbox's repo` };
   }
   // The matcher Bash also brings Monitor commands, which run as Bash does.
@@ -442,13 +463,20 @@ export function checkCall(input, root, rules = []) {
     return here ? here.map((h) => h.physical) : [null];
   }
 
-  function inWork(path, base, what, mustExist = false) {
+  function inWork(path, base, what, mustExist = false, works = false) {
     const target = resolvePath(base, path);
     if (target == null) return `the hook cannot tell the folder of ${what} ${path}, after a cd it cannot follow`;
     if (!allowed(target)) return `${what} ${path} is ${target}, outside ${where}`;
+    if (works && hidden(target)) return `${what} ${path} is ${target}, ${HIDDEN}`;
     // A folder that does not exist yet could become a link that the same command makes.
     if (mustExist && !existsSync(target)) return `${what} ${path} does not exist when the hook runs`;
     return null;
+  }
+
+  /** Whether a path is in a .git or .claude folder of the work folder that holds it, as hiddenPart reads it. */
+  function hidden(path) {
+    const folder = folders.filter((f) => within(f, path)).sort((x, y) => y.length - x.length)[0];
+    return folder != null && hiddenPart(path.slice(folder.length + 1));
   }
 
   /** The reason to deny one simple command of a call that mentions git or npm, or null. */
@@ -545,8 +573,10 @@ export function checkCall(input, root, rules = []) {
     const rest = args.slice(k + 1);
     if (dir == null) return 'the hook cannot tell the working folder of git, after a cd it cannot follow';
     if (!allowed(dir)) return `git works in ${dir}, outside ${where}`;
+    if (hidden(dir)) return `git works in ${dir}, ${HIDDEN}`;
     for (const [path, what] of named) {
-      const problem = inWork(path, dir, what, true);
+      // A work tree there would check files out into that folder; a git dir there is the repo's own.
+      const problem = inWork(path, dir, what, true, what.endsWith('--work-tree'));
       if (problem) return problem;
     }
     if (sub == null) return null;
@@ -613,6 +643,11 @@ export function checkCall(input, root, rules = []) {
       const problem = inWork(path, dir, `the target of git ${sub}`);
       if (problem) return problem;
     }
+    if (sub === 'worktree' && ['add', 'move'].includes(rest[0])) {
+      const path = rest[0] === 'add' ? pos(['-b', '-B', '--reason'])[1] : pos([]).at(-1);
+      const target = path == null ? null : resolvePath(dir, path);
+      if (target != null && within(sandbox, target) && hiddenPart(target.slice(sandbox.length + 1))) return `the target of git worktree ${rest[0]} ${path} is ${target}, ${HIDDEN}`;
+    }
     return null;
   }
 
@@ -646,9 +681,10 @@ export function checkCall(input, root, rules = []) {
       if (a === '--') break;
       if (NPM_FOLDER_OPTION.test(a)) return `npm test ${a} changes the folder or the shell of the tests; use npm --prefix <folder> test`;
     }
-    if (prefix != null) return inWork(prefix, base, 'the folder of npm --prefix', true);
+    if (prefix != null) return inWork(prefix, base, 'the folder of npm --prefix', true, true);
     if (base == null) return 'the hook cannot tell the working folder of npm, after a cd it cannot follow';
     if (!allowed(base)) return `npm works in ${base}, outside ${where}`;
+    if (hidden(base)) return `npm works in ${base}, ${HIDDEN}`;
     return null;
   }
 
@@ -664,7 +700,7 @@ export function checkCall(input, root, rules = []) {
     if (path == null || dangling(path)) return false;
     // The most specific work folder first: a worktree in the temp folder keeps its own .git and .claude.
     const folder = folders.filter((f) => within(f, path)).sort((x, y) => y.length - x.length)[0] ?? (within(tmp, path) ? tmp : null);
-    if (folder == null) return false;
+    if (folder == null || hiddenPart(folder.slice(sandbox.length + 1))) return false;
     // Not only at the top: a worktree that the same call makes, or one that cp copies, has its .git below.
     return !path.slice(folder.length + 1).split(sep).some((part) => part === '.git' || part === '.claude');
   }
@@ -926,7 +962,11 @@ export function checkCall(input, root, rules = []) {
     if (test) return rest.every((w) => !w.text.startsWith('-')) && allRead(rest);
     const script = rest[0];
     if (!script || script.glob || script.text === '-') return false;
-    return allRead([script]) && approveReader(null, rest.slice(1));
+    const after = rest.slice(1);
+    // An option of the script with a path stuck to it, such as -o/tmp/x, is no path the reader checks can place; --opt=<path> is.
+    // The script reads its own options, also after --, so each word counts.
+    if (after.some((w) => w.text.startsWith('-') && w.text.includes('/') && !/^--[^=/]+=/.test(w.text))) return false;
+    return allRead([script]) && approveReader(null, after);
   }
 
   function approveSed(args) {

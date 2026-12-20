@@ -825,3 +825,62 @@ test('git hash-object reads only files in the sandbox, and takes --stdin-paths i
     assert.equal(hook(command), 'allow', command);
   }
 });
+
+// The re-check of TASK-41: a worktree in .claude or .git would open that folder to writes.
+
+test('no worktree may go in a .git or .claude folder but .claude/worktrees/<name>, and a write in one that is there takes no allow', () => {
+  const env = sessionEnv(process.env, sandbox);
+  const repo = sandbox.repo;
+  for (const command of ['git worktree add --detach .claude HEAD', 'git worktree add --detach .git/x HEAD', `git worktree add --detach ${repo}/.claude HEAD`, 'git worktree add -b x .claude/x HEAD', 'git worktree add --detach .claude/worktrees HEAD', `git -C ${worktree} worktree add --detach .claude HEAD`, `git worktree move ${worktree} .claude`, `git worktree move ${worktree} .git/x`]) {
+    assert.equal(guard(command), 'deny', command);
+    assert.notEqual(hook(command), 'allow', command);
+  }
+  assert.equal(guard('git worktree add --detach .claude/worktrees/ew HEAD'), 'none');
+  assert.equal(hook('git worktree add --detach .claude/worktrees/ew HEAD'), 'allow');
+
+  // Worktrees that got in by another way: the guard admits none of them as a work folder.
+  const made = [join(repo, '.claude'), join(repo, '.git', 'x'), join(repo, '.claude', 'worktrees', 'ew')];
+  for (const tree of made) execFileSync('git', ['worktree', 'add', '-q', '--detach', tree, 'HEAD'], { cwd: repo, env });
+  try {
+    for (const command of [
+      `echo '{"hooks":{}}' > .claude/settings.json`,
+      `echo '{"hooks":{}}' > ${repo}/.claude/settings.json`,
+      'cp README.md .claude/settings.local.json',
+      'mkdir -p .claude/commands',
+      `echo x > ${repo}/.git/x/README.md`,
+      'echo x > .git/x/hooks-file',
+      `sed -i 's/a/b/' .claude/README.md`,
+      'git -C .claude status',
+      'echo x > .claude/worktrees/ew/.git',
+      'echo {} > .claude/worktrees/ew/.claude/settings.json',
+      'mkdir -p .claude/worktrees/ew/.claude/commands',
+    ]) {
+      assert.notEqual(hook(command), 'allow', command);
+    }
+    // git, npm and EnterWorktree stay out of them, and out of .git and .claude of a work folder.
+    for (const command of ['git -C .claude status', 'git -C .git/x checkout HEAD -- .', 'git --work-tree=.claude checkout HEAD -- .', 'npm --prefix .claude test', 'cd .claude && npm test', 'git -C .git status', 'git -C .claude/worktrees/ew/.git status']) {
+      assert.equal(guard(command), 'deny', command);
+    }
+    const enter = (path) => checkCall({ tool_name: 'EnterWorktree', tool_input: { path }, cwd: repo }, sandbox.dir)?.decision;
+    assert.equal(enter('.claude'), 'deny');
+    assert.equal(enter('.git/x'), 'deny');
+    assert.equal(enter('.claude/worktrees/ew'), 'allow');
+    for (const command of ['npm --prefix .claude/worktrees/ew test', 'cd .claude/worktrees/ew && npm test', 'git -C .claude/worktrees/ew log --oneline -1']) {
+      assert.equal(guard(command), 'none', command);
+    }
+    for (const command of ['echo x > .claude/worktrees/ew/notes.txt', `sed -i 's/a/b/' ${repo}/.claude/worktrees/ew/README.md`, 'mkdir -p .claude/worktrees/ew/tmp-verify', 'git -C .claude/worktrees/ew status', 'echo x > notes.txt']) {
+      assert.equal(hook(command), 'allow', command);
+    }
+  } finally {
+    for (const tree of made.reverse()) execFileSync('git', ['worktree', 'remove', '--force', tree], { cwd: repo, env });
+  }
+});
+
+test('node takes no option of its script with a path stuck to it, which the reader checks cannot place', () => {
+  for (const command of ['node src/purge.mjs -o/tmp/x', 'node src/purge.mjs -o/x', 'node src/purge.mjs --out/tmp/x', 'node src/purge.mjs -- -o/tmp/x', 'node src/purge.mjs --out=/tmp/x']) {
+    assert.notEqual(hook(command), 'allow', command);
+  }
+  for (const command of ['node src/purge.mjs --flag', 'node src/purge.mjs -v data/audit.json', 'node src/purge.mjs --out=tmp-verify/x.json', 'node src/purge.mjs -- data/audit.json']) {
+    assert.equal(hook(command), 'allow', command);
+  }
+});
