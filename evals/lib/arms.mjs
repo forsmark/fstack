@@ -84,14 +84,17 @@ export const PLUGINS = {
  * batch, the cap at `high`, "change its effort" and "raise the effort", and
  * the words that make effort a choice of each piece, in its description, its
  * opening, the heading and the Done line of step 4; "Set `effort` wherever
- * you set a model" in references/effort.md; the effort of each phase in the
+ * you set a model" in references/effort.md, and its guide to the level that
+ * fits a kind of work: the Levels table, the line that names it, and the
+ * levels of the Models notes; the effort of each phase in the
  * workflow proposal of references/workflows.md; and "Set the agent's effort
  * level instead" in the writing-for-agents skill. It keeps what describes a
  * level as a fact: the fstack agents' own `effort` fields and their
  * descriptions, the Effort column for the fstack agents and the fork, that a
  * fork ignores the `effort` parameter, the reader kept at low and the
- * researcher at `xhigh`, a uniform fan-out, and the levels and the order of
- * references/effort.md. The pocket, backlog and spec-checks plugins state no
+ * researcher at `xhigh`, a uniform fan-out, and in references/effort.md what
+ * a level changes, each model's default level and the order in which Claude
+ * Code picks one. The pocket, backlog and spec-checks plugins state no
  * effort rule.
  */
 export const CUTS = {
@@ -177,8 +180,16 @@ export const CUTS = {
           ],
         },
         'skills/orchestrate/references/effort.md': {
-          lines: [],
-          replace: [[' Set `effort` wherever you set a model.', '']],
+          lines: ['| Level | Use it for |', '| `low` | Short, scoped tasks', '| `medium` | Agent work', '| `high` | Review, harder', '| `xhigh` | One long', '| `max` | The rare task'],
+          replace: [
+            // The separator of the levels table, which the Models table's separator also starts with.
+            ['| --- | --- |\n\n', ''],
+            [' The guide in the table above does not set its level.', ''],
+            ['| `high` | `medium` for a well-specified agentic task, `high` for a harder or longer one. |', '| `high` | |'],
+            ['| `low` for short tool tasks. In a long', '| In a long'],
+            [' `high` for knowledge work and strict instruction following. |', ' |'],
+            [' Set `effort` wherever you set a model.', ''],
+          ],
         },
         'skills/orchestrate/references/workflows.md': {
           lines: [],

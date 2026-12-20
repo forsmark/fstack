@@ -210,7 +210,8 @@ test('the pocket copy without the pocket rule keeps the ask tool and how to writ
  * Each sentence of fstack that tells Claude to set or pass an effort level
  * for an agent: pass it on the Agent call, high for a whole task of a batch,
  * the cap at `high`, change or raise it, set it with a model, the effort of
- * each workflow phase, and the words that make effort a choice of each piece.
+ * each workflow phase, the words that make effort a choice of each piece, and
+ * the guide in references/effort.md to the level that fits a kind of work.
  */
 const EFFORT_RULE = [
   /each agent's model and effort/,
@@ -225,34 +226,56 @@ const EFFORT_RULE = [
   /Set `effort` wherever you set a model/,
   /which agent, and the effort/,
   /Set the agent's effort level instead/,
+  /\| Level \| Use it for \|/,
+  /The guide in the table above does not set its level/,
+  /`medium` for a well-specified agentic task/,
+  /`low` for short tool tasks/,
+  /`high` for knowledge work and strict instruction following/,
 ];
 
 /**
  * Each line of the plugin copies without the effort rule that names effort,
+ * and each line of their Markdown files that names a level or the Agent call,
  * by file, by its first words. Each describes a level as a fact: what a level
- * is, the level that an fstack agent's definition sets, that a fork ignores
- * the parameter, how Claude Code picks a level, and a uniform fan-out.
+ * is, the level that an fstack agent's definition sets, a model's default
+ * level, that a fork ignores the parameter, how Claude Code picks a level, and
+ * a uniform fan-out. Or it uses the word for something else, such as a high
+ * reproduction rate, the model of the Agent call, or the level of the code
+ * review, which is the verifier arm's rule.
  */
 const EFFORT_KEPT = {
   'fstack agents/reader.md': ['description: Read-only lookup on Haiku 5.5 at low effort.', 'effort: low'],
-  'fstack agents/researcher.md': ['description: Researches one open question on Opus at xhigh effort', 'effort: xhigh'],
+  'fstack agents/researcher.md': ['description: Researches one open question on Opus at xhigh effort', 'effort: xhigh', '1. The answer, in a few lines, with your confidence'],
   'fstack agents/verifier.md': ["description: Checks finished work against the brief's criteria on Opus at medium effort", 'effort: medium'],
   'fstack agents/worker.md': ['description: Does one scoped task end to end on Opus at medium effort', 'effort: medium'],
-  'fstack skills/diagnose/SKILL.md': ['This phase is the skill.'],
+  'fstack skills/diagnose/SKILL.md': ['This phase is the skill.', '- [ ] **Deterministic**', '- [ ] The failure repeats across runs.'],
   'fstack skills/orchestrate/SKILL.md': [
     '| Fork | The piece needs this conversation',
     '| Role | Agent | Model | Effort |',
+    '| A lookup, a search, or one path of a parallel read | `fstack:reader` | Haiku 5.5 | low |',
+    '| One open question that needs many sources and judgement',
+    '| One scoped task, such as a change with its tests | `fstack:worker` | Opus | medium |',
+    '| One whole task of a batch, such as a backlog task that carries an OpenSpec change | `fstack:worker` | Opus | medium |',
+    '| A check of finished work, or a verdict on findings | `fstack:verifier` | Opus | medium |',
     'The fstack agents set their own model and effort.',
     '- Haiku 5.5 costs five times more per token',
+    '- The researcher runs on Opus at `xhigh`',
+    '- When one narrow read needs judgement',
     "- An agent with no model runs on the session's model. [references/effort.md]",
     '- An agent at low effort skips searches and checks more often. Give it a checklist.',
     '- Keep each fan-out uniform: the same agent, model, effort and tools.',
+    '- For a larger change, such as a new feature or a change across several modules, also run the `code-review` skill at `high`',
   ],
+  'fstack skills/orchestrate/references/briefs.md': ['- Always set the budget. The researcher runs at `xhigh`', '- Start a fan-out of researchers only when the user asks for it. Each one runs on Opus at `xhigh`.'],
   'fstack skills/orchestrate/references/effort.md': [
     '# Effort',
     'Effort sets how many tokens a model spends on a reply',
+    '`fstack:researcher` runs at `xhigh` by default, also for a short question.',
     'At a lower level a model makes fewer tool calls',
     '| Opus 5.5 | `medium` |',
+    '| Sonnet 5.5 | `high` | |',
+    '| Haiku 5.5 | `medium` | In a long agent prompt at `low`',
+    '| Fable 5.2 | `high` | Most of the gain is already at `high`. |',
     '1. `CLAUDE_CODE_EFFORT_LEVEL`',
     '2. The `effort` parameter of the Agent call.',
     "3. The `effort` field of the agent's definition.",
@@ -261,7 +284,7 @@ const EFFORT_KEPT = {
     "A fork runs at the session's level and ignores the `effort` parameter.",
   ],
   'fstack skills/orchestrate/references/workflows.md': ['- **Uniform fan-outs.** The agents of one phase use the same agent, model, effort'],
-  'fstack skills/writing-for-agents/SKILL.md': ['- Apply the no-op test to effort words too.'],
+  'fstack skills/writing-for-agents/SKILL.md': ['- Apply the no-op test to effort words too.', '- "fast, deterministic, low-overhead" becomes *tight*'],
 };
 
 test('each plugin copy without the effort rule holds no sentence that tells Claude to set or pass effort, and keeps each fact on a level', () => {
@@ -272,11 +295,13 @@ test('each plugin copy without the effort rule holds no sentence that tells Clau
     const without = loadable(source(name), pluginFiles(source(name), 'effort', name));
     for (const [path, text] of Object.entries(without)) {
       for (const sentence of EFFORT_RULE) assert.doesNotMatch(text, sentence, `${name} ${path}`);
-      const lines = text.split('\n').filter((l) => /effort/i.test(l));
+      // A level word also fills code, such as Math.max, so only the Markdown files are read for it.
+      const namesEffort = (l) => /effort/i.test(l) || (path.endsWith('.md') && /\b(low|medium|high|xhigh|max)\b|Agent call/.test(l));
+      const lines = text.split('\n').filter(namesEffort);
       if (lines.length) named[`${name} ${path}`] = lines;
     }
   }
-  // Every line left that names effort is a kept fact, so a new sentence of the rule in a plugin fails here.
+  // Every line left that names effort, a level or the Agent call is a kept fact, so a new sentence of the rule in a plugin fails here.
   assert.deepEqual(Object.keys(named).sort(), Object.keys(EFFORT_KEPT).sort());
   for (const [file, lines] of Object.entries(named)) {
     const kept = EFFORT_KEPT[file];
