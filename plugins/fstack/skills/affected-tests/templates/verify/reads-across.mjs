@@ -6,6 +6,10 @@
  * It reads paths off the text, so a path that code builds from variables stays
  * unseen. That is why a file that climbs to the repository root must be listed
  * by hand, in READS_THE_WHOLE_REPO.
+ *
+ * The project keeps this file as it is. The next line names the version of
+ * the template for the fstack audit: a hash of its code, without its comments.
+ * fstack template ab58f588680d
  */
 import { dirname, join, normalize } from 'node:path';
 import {

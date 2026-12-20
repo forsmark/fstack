@@ -49,6 +49,9 @@
  * of protected configs protects this file, so a branch that changes it to pass
  * waits for the owner, and the merge hook refuses it. The project keeps this
  * file as it is: the fstack audit compares it with the template.
+ * The next line names the version of the template for the audit: a hash of
+ * its code, without its comments.
+ * fstack template 4ecbc242cdc5
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';

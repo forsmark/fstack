@@ -50,8 +50,19 @@ a project's scripts folder, and the project owns them:
   protected config, so the merge hook refuses a branch that changes it.
 
 A project also edits two files of its own, the list of protected configs and
-the approvals. The audit checks only that they exist, and compares
-`verify/protected-configs.mjs` with the template, apart from formatting.
+the approvals. The audit checks only that they exist. Every other template
+carries an `fstack template` line, a hash of its code without its comments.
+The project keeps most of them as they are, such as `heavy-lock.mjs`,
+`verify/protected-configs.mjs` and `verify/merge-hook.sh`, and the audit
+compares such a copy with the template, apart from formatting. When a copy
+differs, the line tells how: an older copy names another line or none, and an
+edited copy names the template's line. An older copy can hold edits too: a
+copy made before its template had a line names none, and a line that names an
+older version cannot show that the copy stayed as it was. So an update merges
+the template's code into an older copy, and shows the owner each difference
+that the template does not explain before it goes. A copy with the template's
+code and other comments is old too, and the audit says so. Taking the
+template's copy changes no code, and brings the line.
 
 A project edits four templates for its layout: CONFIG in `verify.mjs`, the
 layout in `verify/affected.mjs`, and the tests that follow them in
@@ -63,6 +74,8 @@ names it declares at the top level and imports from its own modules. For
 not the bodies of the functions, so a merge that takes a new line takes the
 whole code of the new template. A change to a template's code also changes its
 line, and a change to a comment on a line of its own does not. A comment with
-code before or after it on the same line counts as code. The test of the
+code before or after it on the same line counts as code. In
+`verify/merge-hook.sh` the line is a `#` comment, and the shebang counts as
+code. The indent and the blank lines of a shell script do not count. The test of the
 audit, `update-project/scripts/audit.test.mjs`, fails until the line changes,
 and names the new line.

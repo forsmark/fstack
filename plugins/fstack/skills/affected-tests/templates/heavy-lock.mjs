@@ -44,6 +44,10 @@
  * or the sh that runs the job. Under the lock, sh runs the job and turns its
  * signal into that status, so a job that exits 129 to 159 by itself reads as
  * ended by a signal there.
+ *
+ * The project keeps this file as it is. The next line names the version of
+ * the template for the fstack audit: a hash of its code, without its comments.
+ * fstack template ed9a032c861a
  */
 import { spawnSync } from 'node:child_process';
 import {
