@@ -209,8 +209,9 @@ test('the pocket copy without the pocket rule keeps the ask tool and how to writ
 /**
  * Each sentence of fstack that tells Claude to set or pass an effort level
  * for an agent: pass it on the Agent call, high for a whole task of a batch,
- * the cap at `high`, change or raise it, set it with a model, the effort of
- * each workflow phase, the words that make effort a choice of each piece, and
+ * the cap at `high`, change or raise it, keep the reader at low, set it with
+ * a model, the effort of each workflow phase, the words that make effort a
+ * choice of each piece, and
  * the guide in references/effort.md to the level that fits a kind of work.
  */
 const EFFORT_RULE = [
@@ -221,6 +222,7 @@ const EFFORT_RULE = [
   /For any other agent, pass `effort` on the Agent call/,
   /Change its effort before you change its model/,
   /raise the effort before you add instructions/,
+  /Keep the reader at low/,
   /Raise an agent above `high`/,
   /a model and an effort level/,
   /Set `effort` wherever you set a model/,

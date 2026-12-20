@@ -81,7 +81,8 @@ export const PLUGINS = {
  * The effort arm cuts each sentence of fstack that tells Claude to set or
  * pass an effort level for an agent: in the orchestrate skill, "pass `effort`
  * on the Agent call" of step 4, the high level passed for a whole task of a
- * batch, the cap at `high`, "change its effort" and "raise the effort", and
+ * batch, the cap at `high`, "change its effort", "raise the effort" and
+ * "Keep the reader at low", and
  * the words that make effort a choice of each piece, in its description, its
  * opening, the heading and the Done line of step 4; "Set `effort` wherever
  * you set a model" in references/effort.md, and its guide to the level that
@@ -91,8 +92,8 @@ export const PLUGINS = {
  * level instead" in the writing-for-agents skill. It keeps what describes a
  * level as a fact: the fstack agents' own `effort` fields and their
  * descriptions, the Effort column for the fstack agents and the fork, that a
- * fork ignores the `effort` parameter, the reader kept at low and the
- * researcher at `xhigh`, a uniform fan-out, and in references/effort.md what
+ * fork ignores the `effort` parameter, that a reader at a higher effort
+ * makes more tool calls, the researcher at `xhigh`, a uniform fan-out, and in references/effort.md what
  * a level changes, each model's default level and the order in which Claude
  * Code picks one. The pocket, backlog and spec-checks plugins state no
  * effort rule.
@@ -176,6 +177,7 @@ export const CUTS = {
             [' For any other agent, pass `effort` on the Agent call.', ''],
             [' Change its effort before you change its model.', ''],
             [' When its work comes back shallow, raise the effort before you add instructions.', ''],
+            [' Keep the reader at low and give it one narrow question.', ' Give the reader one narrow question.'],
             ['Done when each agent has an agent type, a model and an effort level.', 'Done when each agent has an agent type and a model.'],
           ],
         },
