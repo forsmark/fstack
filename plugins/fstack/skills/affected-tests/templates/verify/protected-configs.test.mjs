@@ -2,6 +2,10 @@
  * The protected configs. Each scenario runs in a scratch git repository with
  * a list of its own, so no file of this repository changes, and a project
  * that edits its list or names its scripts folder otherwise keeps these tests.
+ *
+ * The project keeps this file as it is. The next line names the version of
+ * the template for the fstack audit: a hash of its code, without its comments.
+ * fstack template 264f689cf251
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';

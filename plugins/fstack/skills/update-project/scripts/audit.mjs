@@ -470,14 +470,32 @@ function regexEnd(text, start) {
 }
 
 /**
+ * Whether a file is a shell script: its first line is a shebang that names a
+ * shell, such as `#!/bin/sh`. The audit reads any other file as JavaScript.
+ */
+export function isShell(text) {
+  return /^#![ \t]*(?:\S*\/)?(?:env[ \t]+)?(?:sh|bash|dash|ksh|zsh)(?:\s|$)/.test(text.split('\n', 1)[0]);
+}
+
+/**
  * The code of a file without its formatting. Each run of whitespace becomes
  * one space, and the space next to a bracket or a comma goes. A comma before
  * a closing bracket goes too. A string in double quotes with no quote in it
  * reads as the same string in single quotes, and `return (a);` reads as
  * `return a;`. A formatter such as Prettier changes only these. A space
  * between two words, such as in 'a b', stays, so a change to it still counts.
+ *
+ * In a shell script, where a line break ends a command, only the indent, the
+ * space at the end of a line and the blank lines go.
  */
 export function withoutFormatting(text) {
+  if (isShell(text)) {
+    return text
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .join('\n');
+  }
   const all = tokens(text);
   const edits = [];
   all.forEach((t, k) => {
@@ -507,25 +525,32 @@ export function withoutFormatting(text) {
 }
 
 /**
- * The line that names the version of a template that a project edits for its
- * layout: CONFIG in verify.mjs, the layout in verify/affected.mjs, and the
- * tests that follow them in verify/affected.test.mjs and verify/record.test.mjs.
- * A copy keeps the line when it changes the layout, and takes the template's
- * line when it merges a newer template.
+ * The line that names the version of a template: each template that
+ * new-project copies has one, other than the two files of PROJECT_OWNED. A copy
+ * keeps the line when it changes the layout, and takes the template's line
+ * when it merges a newer template. It is a comment line of its own: `*` or
+ * `//` in JavaScript, `#` in a shell script.
  */
 const FINGERPRINT = /^[ \t]*(?:\*|\/\/)[ \t]*fstack template ([0-9a-f]{12})\b/m;
+const SHELL_FINGERPRINT = /^[ \t]*#[ \t]*fstack template ([0-9a-f]{12})\b/m;
 
 /** The fingerprint that a file's line names, or null when it has no such line. */
 export function fingerprintIn(text) {
-  return FINGERPRINT.exec(text)?.[1] ?? null;
+  return (isShell(text) ? SHELL_FINGERPRINT : FINGERPRINT).exec(text)?.[1] ?? null;
 }
 
 /**
  * A file without the comments that fill whole lines: each comment with only
  * whitespace before it and after it on its lines. A comment after code, or
  * before code on the same line, stays.
+ *
+ * In a shell script such a comment is a line that starts with `#`, after its
+ * indent. The shebang on the first line is code, so it stays. The script reads
+ * line by line, so a line of a here-document or of a quoted string that
+ * starts with `#` reads as a comment too. The templates hold no such line.
  */
 export function withoutComments(text) {
+  if (isShell(text)) return text.split('\n').filter((line, k) => !line.trimStart().startsWith('#') || (k === 0 && line.startsWith('#!'))).join('\n');
   let out = '';
   let at = 0;
   for (const t of tokens(text)) {
@@ -625,9 +650,19 @@ function contentOf(file) {
 
 /**
  * The templates that a project makes its own: the list of protected configs
- * and the owner's approvals. The audit checks only that they exist.
+ * and the owner's approvals. The audit checks only that they exist, and they
+ * carry no fstack template line.
  */
 export const PROJECT_OWNED = ['verify/protected-configs.txt', 'verify/config-approvals.txt'];
+
+/**
+ * The templates that a project edits for its layout: CONFIG in verify.mjs, the
+ * layout in verify/affected.mjs, and the tests that follow them. A copy of one
+ * is `ok` when it names the template's line and holds each of its tests or
+ * names. A copy of any other template is `ok` only when it matches the
+ * template, apart from formatting.
+ */
+export const LAYOUT_TEMPLATES = ['verify.mjs', 'verify/affected.mjs', 'verify/affected.test.mjs', 'verify/record.test.mjs'];
 
 /** The ask rules that new-project writes into the project's .claude/settings.json. */
 export const SETTINGS_TEMPLATE = join(NEW_PROJECT_TEMPLATES, 'settings.json');
@@ -639,21 +674,23 @@ function templateCheck(file, theirs, template) {
   if (PROJECT_OWNED.includes(file)) return check(id, 'ok', `scripts/${file}, the project's own`);
   if (theirs === template) return check(id, 'ok', `scripts/${file} is the template`);
   if (withoutFormatting(theirs) === withoutFormatting(template)) return check(id, 'ok', `scripts/${file} is the template, formatted`);
-  if (fingerprintIn(template)) {
-    // The template's code decides, also when its own line is out of date.
-    const version = fingerprint(template);
-    const named = fingerprintIn(theirs);
-    if (named !== version) {
-      const from = named ? `follows template ${named}` : 'has no fstack template line';
-      return check(id, 'old', `scripts/${file} is an older copy: it ${from}, and the template is ${version}.`);
-    }
-    const content = contentOf(file);
-    const held = new Set(content.of(theirs));
-    const lacks = content.of(template).filter((item) => !held.has(item));
-    if (lacks.length > 0) return check(id, 'old', `scripts/${file} names template ${version} but lacks its ${content.what} ${lacks.map((t) => `'${t}'`).join(', ')}. It is an older or an edited copy.`);
-    return check(id, 'ok', `scripts/${file} follows template ${version}, with the project's edits`);
+  if (!fingerprintIn(template)) return check(id, 'old', `scripts/${file} differs from the template. It is an older or an edited copy.`);
+  // The template's code decides, also when its own line is out of date.
+  const version = fingerprint(template);
+  const named = fingerprintIn(theirs);
+  const older = () => check(id, 'old', `scripts/${file} is an older copy: it ${named ? `follows template ${named}` : 'has no fstack template line'}, and the template is ${version}.`);
+  if (!LAYOUT_TEMPLATES.includes(file)) {
+    // The project keeps such a file as the template is, so any difference is a gap. The line says which.
+    if (fingerprint(theirs) === version) return check(id, 'old', `scripts/${file} has the code of template ${version}, and only its comments differ. Take the template's copy.`);
+    if (named !== version) return older();
+    return check(id, 'old', `scripts/${file} is an edited copy: it names template ${version}, the current one, and its code differs from the template's.`);
   }
-  return check(id, 'old', `scripts/${file} differs from the template. It is an older or an edited copy.`);
+  if (named !== version) return older();
+  const content = contentOf(file);
+  const held = new Set(content.of(theirs));
+  const lacks = content.of(template).filter((item) => !held.has(item));
+  if (lacks.length > 0) return check(id, 'old', `scripts/${file} names template ${version} but lacks its ${content.what} ${lacks.map((t) => `'${t}'`).join(', ')}. It is an older or an edited copy.`);
+  return check(id, 'ok', `scripts/${file} follows template ${version}, with the project's edits`);
 }
 
 function affectedTestsPart(repo) {

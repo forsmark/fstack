@@ -62,7 +62,9 @@
 # checkout. A HEAD without the check, as before the repo adopted it, runs none.
 #
 # The project keeps this file as it is: the fstack audit compares it, and the
-# installed hook, with the template.
+# installed hook, with the template. The next line names the version of the
+# template for the audit: a hash of its code, without its comments.
+# fstack template a2b572d4cb7e
 
 check=scripts/verify/protected-configs.mjs
 # The line that a hook in the folder of core.hooksPath adds to call the merge

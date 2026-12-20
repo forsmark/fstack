@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { after, test } from 'node:test';
-import { AFFECTED_TEMPLATES, MERGE_HOOK, NEW_PROJECT_TEMPLATES, audit, mergeHookCall, compareVersions, definitionOfDone, designLoopSection, fingerprint, fingerprintIn, format, hasTestRunner, mergeStyle, moduleNames, oneTestCommand, pluginEnabled, testTitles, withoutComments, withoutFormatting } from './audit.mjs';
+import { AFFECTED_TEMPLATES, LAYOUT_TEMPLATES, MERGE_HOOK, NEW_PROJECT_TEMPLATES, PROJECT_OWNED, audit, mergeHookCall, compareVersions, definitionOfDone, designLoopSection, fingerprint, fingerprintIn, format, hasTestRunner, isShell, mergeStyle, moduleNames, oneTestCommand, pluginEnabled, testTitles, withoutComments, withoutFormatting } from './audit.mjs';
 
 // git and the audit run with no global or system config of the developer, such as a core.hooksPath.
 process.env.GIT_CONFIG_GLOBAL = '/dev/null';
@@ -618,7 +618,7 @@ test('a changed protected-config module is old, and an edited list or approvals 
   const result = audit(dir, env());
   const affected = states(result, 'affected-tests');
   assert.equal(affected['file-verify/protected-configs.mjs'], 'old');
-  assert.match(affectedCheck(result, 'file-verify/protected-configs.mjs').detail, /differs from the template/);
+  assert.match(affectedCheck(result, 'file-verify/protected-configs.mjs').detail, /is an edited copy: it names template [0-9a-f]{12}, the current one/);
   assert.equal(affected['file-verify/protected-configs.txt'], 'ok');
   assert.equal(affected['file-verify/config-approvals.txt'], 'ok');
   assert.equal(affected['protected-configs'], 'ok');
@@ -680,16 +680,23 @@ test('a layout with PROJECTS but without packageOf and runsOf is old, and names 
   assert.equal(audit(dir, env()).parts.find((p) => p.name === 'affected-tests').checks.find((c) => c.id === 'projects').state, 'ok');
 });
 
-test('each template with an fstack template line names its own fingerprint', () => {
-  const files = readdirSync(AFFECTED_TEMPLATES, { recursive: true }).filter((file) => file.endsWith('.mjs'));
-  const marked = files.filter((file) => fingerprintIn(readFileSync(join(AFFECTED_TEMPLATES, file), 'utf8')));
-  // Each template that a project edits for its layout has the line.
-  assert.deepEqual(marked.sort(), ['verify.mjs', join('verify', 'affected.mjs'), join('verify', 'affected.test.mjs'), join('verify', 'record.test.mjs')].sort());
-  for (const file of marked) {
+test('each template that new-project copies names its own fingerprint', () => {
+  const files = readdirSync(AFFECTED_TEMPLATES, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name).slice(AFFECTED_TEMPLATES.length + 1).split(sep).join('/'));
+  assert.ok(files.includes('verify/merge-hook.sh') && files.includes('heavy-lock.mjs'), files.join(', '));
+  for (const file of files) {
     const text = readFileSync(join(AFFECTED_TEMPLATES, file), 'utf8');
-    // After a change to the template, write the fingerprint that this names in its line.
+    if (PROJECT_OWNED.includes(file)) {
+      // The project's own files carry no line: the audit checks only that they exist.
+      assert.equal(fingerprintIn(text), null, file);
+      continue;
+    }
+    // A new template needs a line too. After a change to a template, write the fingerprint that this names in its line.
+    assert.notEqual(fingerprintIn(text), null, `${file} has no fstack template line. Add one, with ${fingerprint(text)}.`);
     assert.equal(fingerprintIn(text), fingerprint(text), `the fstack template line of ${file}`);
   }
+  for (const file of LAYOUT_TEMPLATES) assert.ok(files.includes(file), file);
   const text = readFileSync(join(AFFECTED_TEMPLATES, 'verify/record.test.mjs'), 'utf8');
   assert.notEqual(fingerprint(text.replace('records nothing', 'records none')), fingerprint(text));
   assert.equal(fingerprint(text.replace(/\n/g, '\n\n')), fingerprint(text));
@@ -707,7 +714,96 @@ test('the fstack template line is a comment line of its own', () => {
   assert.equal(fingerprintIn(' * fstack template 0123456789abcdef\n'), null);
   assert.equal(fingerprintIn('fstack template 0123456789ab\n'), null);
   assert.equal(fingerprintIn('//\nfstack template 0123456789ab\n'), null);
+  // In a shell script it is a # comment, and only there.
+  assert.equal(fingerprintIn('#!/bin/sh\n# fstack template 0123456789ab\n'), '0123456789ab');
+  assert.equal(fingerprintIn('#!/bin/sh\n  # fstack template 0123456789ab\n'), '0123456789ab');
+  assert.equal(fingerprintIn('#!/bin/sh\necho "fstack template 0123456789ab"\n'), null);
+  assert.equal(fingerprintIn('#!/bin/sh\n# fstack template 0123456789abcdef\n'), null);
+  assert.equal(fingerprintIn('#!/usr/bin/env node\n# fstack template 0123456789ab\n'), null);
 });
+
+test('a shell script is one whose shebang names a shell', () => {
+  for (const text of ['#!/bin/sh\n', '#!/bin/sh -e\n', '#!/usr/bin/env bash\n', '#!/bin/dash']) assert.equal(isShell(text), true, text);
+  for (const text of ['#!/usr/bin/env node\n', '#!/bin/shell\n', '# a note\n#!/bin/sh\n', 'const a = 1;\n', '']) assert.equal(isShell(text), false, text);
+});
+
+test('the fingerprint of a shell script reads its code, without its # comments and its indent', () => {
+  const text = readFileSync(MERGE_HOOK, 'utf8');
+  assert.ok(isShell(text));
+  // A change to the code changes the fingerprint: a command, a string, a line break, the shebang.
+  for (const [from, to] of [
+    ['wait=${MERGE_HOOK_LOCK_WAIT:-10}', 'wait=${MERGE_HOOK_LOCK_WAIT:-20}'],
+    ["echo \"merge hook: set pull.ff=only", "echo \"merge hook: set pull.ff = only"],
+    ['  install_hook\n  exit\n', '  install_hook; exit\n'],
+    ['#!/bin/sh\n', '#!/bin/bash\n'],
+  ]) {
+    assert.ok(text.includes(from), from);
+    assert.notEqual(fingerprint(text.replace(from, to)), fingerprint(text), from);
+  }
+  // A change to a # comment line, the fstack template line included, to the indent or to the blank lines keeps it.
+  for (const [from, to] of [
+    ['# The merge hook. Before git commits', '# The merge hook. Before git makes'],
+    ['  # One install at a time:', '    # Only one install at a time:'],
+    [`# fstack template ${fingerprint(text)}`, '# fstack template 0123456789ab'],
+    ['    tries=$((tries + 1))\n', '\ttries=$((tries + 1))   \n\n'],
+  ]) {
+    assert.ok(text.includes(from), from);
+    assert.equal(fingerprint(text.replace(from, to)), fingerprint(text), from);
+  }
+  // A comment after code on its line counts as code.
+  assert.notEqual(fingerprint('#!/bin/sh\necho a # one\n'), fingerprint('#!/bin/sh\necho a # two\n'));
+  assert.equal(withoutComments('#!/bin/sh\n# a\n  # b\necho a # c\n'), '#!/bin/sh\necho a # c\n');
+  assert.equal(withoutFormatting('#!/bin/sh\n\n  if true; then\n\t\techo a  b \n  fi\n'), '#!/bin/sh\nif true; then\necho a  b\nfi');
+});
+
+/**
+ * Templates that a project keeps as they are, with a change to their code and
+ * a change to a comment: a JS module and the shell script of the merge hook.
+ */
+const KEPT = {
+  'heavy-lock.mjs': {
+    code: ['const twoHours = 2 * 60 * 60;', 'const twoHours = 60;'],
+    comment: ['One heavy job at a time on this machine.', 'One heavy job at a time on this computer.'],
+  },
+  'verify/merge-hook.sh': {
+    code: ['wait=${MERGE_HOOK_LOCK_WAIT:-10}', 'wait=${MERGE_HOOK_LOCK_WAIT:-30}'],
+    comment: ['# The merge hook. Before git commits', '# The merge hook. Before git makes'],
+  },
+};
+
+for (const [file, { code, comment }] of Object.entries(KEPT)) {
+  test(`an older and an edited ${file} are old, and the audit tells which`, () => {
+    const dir = fullRepo();
+    const path = join(dir, 'scripts', file);
+    const template = readFileSync(path, 'utf8');
+    const version = fingerprint(template);
+    assert.equal(fingerprintIn(template), version);
+    assert.ok(template.includes(code[0]) && template.includes(comment[0]), file);
+    const state = () => affectedCheck(audit(dir, env()), `file-${file}`);
+    assert.equal(state().state, 'ok');
+
+    // An edited copy: the template's line, with other code.
+    writeFileSync(path, template.replace(code[0], code[1]));
+    assert.equal(state().state, 'old');
+    assert.equal(state().detail, `scripts/${file} is an edited copy: it names template ${version}, the current one, and its code differs from the template's.`);
+
+    // A copy of an earlier template, with that template's line and its code.
+    writeFileSync(path, template.replace(code[0], code[1]).replace(`fstack template ${version}`, 'fstack template 0123456789ab'));
+    assert.equal(state().state, 'old');
+    assert.equal(state().detail, `scripts/${file} is an older copy: it follows template 0123456789ab, and the template is ${version}.`);
+
+    // A copy from before the template had the line.
+    writeFileSync(path, template.replace(code[0], code[1]).replace(/^.*fstack template.*\n/m, ''));
+    assert.equal(state().state, 'old');
+    assert.equal(state().detail, `scripts/${file} is an older copy: it has no fstack template line, and the template is ${version}.`);
+    assert.match(format(audit(dir, env())), /Parts with gaps: affected-tests/);
+
+    // The template's code, with other comments.
+    writeFileSync(path, template.replace(comment[0], comment[1]));
+    assert.equal(state().state, 'old');
+    assert.equal(state().detail, `scripts/${file} has the code of template ${version}, and only its comments differ. Take the template's copy.`);
+  });
+}
 
 /** A copy of the record.test.mjs template edited for a single-package repo whose testFiltered passes no filters. */
 function singlePackage(text) {

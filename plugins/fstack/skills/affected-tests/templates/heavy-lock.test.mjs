@@ -1,3 +1,6 @@
+// The project keeps this file as it is. The next line names the version of
+// the template for the fstack audit: a hash of its code, without its comments.
+// fstack template adacd9bb3b24
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
