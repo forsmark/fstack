@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@worker-35'
 created_date: '2026-12-16T13:37:25Z'
-updated_date: '2026-12-20T12:56:11Z'
+updated_date: '2026-12-20T13:00:58Z'
 labels:
   - global-claude-md
 dependencies:
@@ -62,6 +62,8 @@ Checks on the clean tree at fc7bfa5: node --test "evals/**/*.test.mjs": 173 pass
 Verifier round 1 (2026-12-20, on bef61bf, a merge of main into the branch): 7 of 8 criteria passed, all three breaks went red. Criterion 5 failed: references/effort.md kept its Levels table with the 'Use it for' column, 'The guide in the table above does not set its level.', and the levels that the Models notes name for a kind of task. They state the CLAUDE.md level list that the arm cuts. The verifier also found that the effort copies test read only lines with the word effort, so '- For a review agent, pass `high` on the Agent call.' passed.
 
 Fix c00606a: CUTS.effort.plugins.fstack cuts the six table lines, the table separator, the guide line and the level clauses of the Sonnet and Haiku notes. The cut effort.md keeps what a level changes, each model's default level, the pick order and the fork line. EFFORT_RULE holds five more patterns for the cut texts. The test now also reads each line of the Markdown files that names a level word or the Agent call, and EFFORT_KEPT lists each such line, each a fact or another use of the word, such as a high reproduction rate or the code-review level of the verifier rule. A sentence '- For a review agent, pass high on the Agent call.' added to orchestrate SKILL.md fails it. Checks on the clean tree at c00606a: node --test "evals/**/*.test.mjs" 173 pass, 0 fail; check-repo passes; --dry-run --without effort, verifier and pocket each exit 0.
+
+Verifier re-check (2026-12-20, on a9964db): criteria 2 to 4 passed, and the three breaks went red. Criterion 1 failed on one kept sentence of orchestrate SKILL.md step 4: 'Keep the reader at low and give it one narrow question.' It tells Claude which level fits the reader, as the cut 'fstack:reader runs at low' of CLAUDE.md does. Fix ea8a242: the copy says 'Give the reader one narrow question.', and EFFORT_RULE holds /Keep the reader at low/. No third check, by the verifier rule. Checks on the clean tree at ea8a242: 173 pass, 0 fail; check-repo passes; the three dry runs exit 0. Known limit that the re-check named: the test reads lines with the words effort, low, medium, high, xhigh, max or 'Agent call', so a rule sentence in other words, such as 'give a review agent more thinking', passes it.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
