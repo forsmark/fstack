@@ -206,6 +206,172 @@ test('the pocket copy without the pocket rule keeps the ask tool and how to writ
   for (const rule of ['verifier', 'effort']) assert.deepEqual(pluginFiles(source('pocket'), rule, 'pocket'), {}, rule);
 });
 
+/**
+ * Each sentence of fstack that tells Claude to set or pass an effort level
+ * for an agent: pass it on the Agent call, high for a whole task of a batch,
+ * the cap at `high`, change or raise it, keep the reader at low, set it with
+ * a model, the effort of each workflow phase, the words that make effort a
+ * choice of each piece, and
+ * the guide in references/effort.md to the level that fits a kind of work.
+ */
+const EFFORT_RULE = [
+  /each agent's model and effort/,
+  /sets the agent and the effort of each piece/,
+  /Pick the agent and its effort/,
+  /high, passed on the Agent call/,
+  /For any other agent, pass `effort` on the Agent call/,
+  /Change its effort before you change its model/,
+  /raise the effort before you add instructions/,
+  /Keep the reader at low/,
+  /Raise an agent above `high`/,
+  /a model and an effort level/,
+  /Set `effort` wherever you set a model/,
+  /which agent, and the effort/,
+  /Set the agent's effort level instead/,
+  /\| Level \| Use it for \|/,
+  /The guide in the table above does not set its level/,
+  /`medium` for a well-specified agentic task/,
+  /`low` for short tool tasks/,
+  /`high` for knowledge work and strict instruction following/,
+];
+
+/**
+ * Each line of the plugin copies without the effort rule that names effort,
+ * and each line of their Markdown files that names a level or the Agent call,
+ * by file, by its first words. Each describes a level as a fact: what a level
+ * is, the level that an fstack agent's definition sets, a model's default
+ * level, that a fork ignores the parameter, how Claude Code picks a level, and
+ * a uniform fan-out. Or it uses the word for something else, such as a high
+ * reproduction rate, the model of the Agent call, or the level of the code
+ * review, which is the verifier arm's rule.
+ */
+const EFFORT_KEPT = {
+  'fstack agents/reader.md': ['description: Read-only lookup on Haiku 5.5 at low effort.', 'effort: low'],
+  'fstack agents/researcher.md': ['description: Researches one open question on Opus at xhigh effort', 'effort: xhigh', '1. The answer, in a few lines, with your confidence'],
+  'fstack agents/verifier.md': ["description: Checks finished work against the brief's criteria on Opus at medium effort", 'effort: medium'],
+  'fstack agents/worker.md': ['description: Does one scoped task end to end on Opus at medium effort', 'effort: medium'],
+  'fstack skills/diagnose/SKILL.md': ['This phase is the skill.', '- [ ] **Deterministic**', '- [ ] The failure repeats across runs.'],
+  'fstack skills/orchestrate/SKILL.md': [
+    '| Fork | The piece needs this conversation',
+    '| Role | Agent | Model | Effort |',
+    '| A lookup, a search, or one path of a parallel read | `fstack:reader` | Haiku 5.5 | low |',
+    '| One open question that needs many sources and judgement',
+    '| One scoped task, such as a change with its tests | `fstack:worker` | Opus | medium |',
+    '| One whole task of a batch, such as a backlog task that carries an OpenSpec change | `fstack:worker` | Opus | medium |',
+    '| A check of finished work, or a verdict on findings | `fstack:verifier` | Opus | medium |',
+    'The fstack agents set their own model and effort.',
+    '- Haiku 5.5 costs five times more per token',
+    '- The researcher runs on Opus at `xhigh`',
+    '- When one narrow read needs judgement',
+    "- An agent with no model runs on the session's model. [references/effort.md]",
+    '- An agent at low effort skips searches and checks more often. Give it a checklist.',
+    '- Keep each fan-out uniform: the same agent, model, effort and tools.',
+    '- For a larger change, such as a new feature or a change across several modules, also run the `code-review` skill at `high`',
+  ],
+  'fstack skills/orchestrate/references/briefs.md': ['- Always set the budget. The researcher runs at `xhigh`', '- Start a fan-out of researchers only when the user asks for it. Each one runs on Opus at `xhigh`.'],
+  'fstack skills/orchestrate/references/effort.md': [
+    '# Effort',
+    'Effort sets how many tokens a model spends on a reply',
+    '`fstack:researcher` runs at `xhigh` by default, also for a short question.',
+    'At a lower level a model makes fewer tool calls',
+    '| Opus 5.5 | `medium` |',
+    '| Sonnet 5.5 | `high` | |',
+    '| Haiku 5.5 | `medium` | In a long agent prompt at `low`',
+    '| Fable 5.2 | `high` | Most of the gain is already at `high`. |',
+    '1. `CLAUDE_CODE_EFFORT_LEVEL`',
+    '2. The `effort` parameter of the Agent call.',
+    "3. The `effort` field of the agent's definition.",
+    '5. `CLAUDE_CODE_SUBAGENT_EFFORT`',
+    "6. The session's level, from `/effort` or `--effort`.",
+    "A fork runs at the session's level and ignores the `effort` parameter.",
+  ],
+  'fstack skills/orchestrate/references/workflows.md': ['- **Uniform fan-outs.** The agents of one phase use the same agent, model, effort'],
+  'fstack skills/writing-for-agents/SKILL.md': ['- Apply the no-op test to effort words too.', '- "fast, deterministic, low-overhead" becomes *tight*'],
+};
+
+test('each plugin copy without the effort rule holds no sentence that tells Claude to set or pass effort, and keeps each fact on a level', () => {
+  const full = Object.values(loadable(PLUGIN)).join('\n');
+  for (const sentence of EFFORT_RULE) assert.match(full, sentence);
+  const named = {};
+  for (const name of Object.keys(PLUGINS)) {
+    const without = loadable(source(name), pluginFiles(source(name), 'effort', name));
+    for (const [path, text] of Object.entries(without)) {
+      for (const sentence of EFFORT_RULE) assert.doesNotMatch(text, sentence, `${name} ${path}`);
+      // A level word also fills code, such as Math.max, so only the Markdown files are read for it.
+      const namesEffort = (l) => /effort/i.test(l) || (path.endsWith('.md') && /\b(low|medium|high|xhigh|max)\b|Agent call/.test(l));
+      const lines = text.split('\n').filter(namesEffort);
+      if (lines.length) named[`${name} ${path}`] = lines;
+    }
+  }
+  // Every line left that names effort, a level or the Agent call is a kept fact, so a new sentence of the rule in a plugin fails here.
+  assert.deepEqual(Object.keys(named).sort(), Object.keys(EFFORT_KEPT).sort());
+  for (const [file, lines] of Object.entries(named)) {
+    const kept = EFFORT_KEPT[file];
+    assert.equal(lines.length, kept.length, `${file}: ${lines.join(' | ')}`);
+    for (const line of lines) assert.ok(kept.some((start) => line.startsWith(start)), `${file} keeps a line that is not a fact on a level: ${line}`);
+  }
+  const fstack = loadable(PLUGIN, pluginFiles(PLUGIN, 'effort', 'fstack'));
+  // Step 4 keeps the agent table, with the level that the worker's own definition sets for a whole task.
+  assert.match(fstack['skills/orchestrate/SKILL.md'], /^## 4\. Pick the agent\n/m);
+  assert.match(fstack['skills/orchestrate/SKILL.md'], /\| One whole task of a batch, such as a backlog task that carries an OpenSpec change \| `fstack:worker` \| Opus \| medium \|/);
+  assert.match(fstack['skills/orchestrate/SKILL.md'], /^Done when each agent has an agent type and a model\.$/m);
+  // The other plugins state no effort rule, so the effort arm leaves them as they are.
+  for (const name of ['pocket', 'backlog', 'spec-checks']) assert.deepEqual(pluginFiles(source(name), 'effort', name), {}, name);
+});
+
+/**
+ * The text that a plugin cut must leave, computed another way than
+ * pluginFiles does: split the source at its blank lines, drop each cut line
+ * from its paragraph, drop a paragraph that held only cut lines with its
+ * blank line, then make each replacement. The newline that ends the file
+ * stays out of the split, so a last paragraph that goes leaves it.
+ */
+function expectedCut(text, { lines, replace }) {
+  const end = text.endsWith('\n') ? '\n' : '';
+  const kept = [];
+  for (const block of text.slice(0, text.length - end.length).split('\n\n')) {
+    const left = block.split('\n').filter((l) => !lines.some((start) => l.startsWith(start)));
+    if (block !== '' && left.length === 0) continue;
+    kept.push(left.join('\n'));
+  }
+  let out = kept.join('\n\n') + end;
+  for (const [from, to] of replace) {
+    const parts = out.split(from);
+    assert.equal(parts.length, 2, `"${from}" is found once`);
+    out = parts.join(to);
+  }
+  return out;
+}
+
+test('each cut file of each arm is its source without the cut lines and their paragraph blank lines, with the replacements made, and no other change', () => {
+  let files = 0;
+  for (const [rule, cut] of Object.entries(CUTS)) {
+    for (const [name, fileCuts] of Object.entries(cut.plugins)) {
+      const out = pluginFiles(source(name), rule, name);
+      for (const [file, fileCut] of Object.entries(fileCuts)) {
+        const text = readFileSync(join(source(name), file), 'utf8');
+        assert.deepEqual(out[file].split('\n'), expectedCut(text, fileCut).split('\n'), `${rule} ${name} ${file}`);
+        files += 1;
+      }
+    }
+  }
+  // pocket 1, verifier 4, effort 4.
+  assert.equal(files, 9);
+});
+
+test('the guard of the cut files fails on a cut that also drops an unrelated line', () => {
+  const fileCut = CUTS.verifier.plugins.fstack['skills/orchestrate/SKILL.md'];
+  const text = readFileSync(join(PLUGIN, 'skills', 'orchestrate', 'SKILL.md'), 'utf8');
+  const out = pluginFiles(PLUGIN, 'verifier', 'fstack')['skills/orchestrate/SKILL.md'].split('\n');
+  assert.deepEqual(out, expectedCut(text, fileCut).split('\n'));
+  // The first cut line of the source is at the same index as the line after the cut in the output, since no line before it goes.
+  // A cut that took that line too drops a line that it does not name.
+  const first = text.split('\n').findIndex((l) => l.startsWith(fileCut.lines[0]));
+  assert.ok(first > 0 && out[first] !== undefined && !fileCut.lines.some((s) => out[first].startsWith(s)));
+  const dropped = out.filter((_, i) => i !== first);
+  assert.notDeepEqual(dropped, expectedCut(text, fileCut).split('\n'));
+});
+
 test('each plugin cut changes its file, removes each line it names, and leaves no two blank lines where the source had none', () => {
   for (const [rule, cut] of Object.entries(CUTS)) {
     for (const name of Object.keys(cut.plugins)) assert.ok(PLUGINS[name], `${rule}: ${name} is in PLUGINS`);
@@ -308,8 +474,11 @@ test('a plugin cut whose line or sentence is missing or found twice, or whose fi
   assert.throws(() => pluginFiles(copy, 'verifier', 'fstack'), /the fstack plugin in .+ holds no skills\/orchestrate\/SKILL\.md\. Update CUTS/);
 });
 
-test('a cut of the pocket, backlog or spec-checks plugin that no longer matches stops the arm with a message', () => {
+test('a cut of the pocket, backlog or spec-checks plugin, or an effort cut of fstack, that no longer matches stops the arm with a message', () => {
   for (const [name, rule, file, from, to, message] of [
+    ['fstack', 'effort', 'skills/orchestrate/SKILL.md', '- Raise an agent above `high`', '- Lift an agent above `high`', /fstack skills\/orchestrate\/SKILL\.md holds 0 lines that start with "- Raise an agent above `high` only when the user asks for it\.", not 1\. Update CUTS/],
+    ['fstack', 'effort', 'skills/orchestrate/SKILL.md', 'For any other agent, pass `effort`', 'For any other agent, give `effort`', /fstack skills\/orchestrate\/SKILL\.md holds " For any other agent, pass `effort` on the Agent call\." 0 times, not 1\. Update CUTS/],
+    ['fstack', 'effort', 'skills/orchestrate/references/effort.md', 'Set `effort` wherever you set a model.', 'Set `effort` wherever you set a model. Set `effort` wherever you set a model.', /fstack skills\/orchestrate\/references\/effort\.md holds " Set `effort` wherever you set a model\." 2 times, not 1\. Update CUTS/],
     ['pocket', 'pocket', 'hooks/register.tsx', 'When to use it:', 'When to call it:', /pocket hooks\/register\.tsx holds 0 lines that start with "When to use it:", not 1\. Update CUTS/],
     ['backlog', 'verifier', 'skills/practice/SKILL.md', 'the verifier of that review gets', 'the verifier gets', /backlog skills\/practice\/SKILL\.md holds " When the task carries an OpenSpec change, the verifier of that review gets .+" 0 times, not 1\. Update CUTS/],
     ['spec-checks', 'verifier', 'skills/practice/references/apply.md', 'Done when the verifier saw', 'Done once the verifier saw', /spec-checks skills\/practice\/references\/apply\.md holds 0 lines that start with "Done when the verifier saw each test on the break list", not 1/],
@@ -336,6 +505,13 @@ test('makeArms gives each arm of a comparison a copy of each plugin, cut only in
   assert.deepEqual(Object.keys(byName['spec-checks'].files), ['skills/practice/references/apply.md']);
   assert.deepEqual(byName.pocket.files, {});
   assert.deepEqual(byName.pocket.cuts, {});
+  const effort = Object.fromEntries(makeArms('effort', GLOBAL, plugins)[1].plugins.map((p) => [p.name, Object.keys(p.files)]));
+  assert.deepEqual(effort, {
+    fstack: ['skills/orchestrate/SKILL.md', 'skills/orchestrate/references/effort.md', 'skills/orchestrate/references/workflows.md', 'skills/writing-for-agents/SKILL.md'],
+    pocket: [],
+    backlog: [],
+    'spec-checks': [],
+  });
   const pocket = Object.fromEntries(makeArms('pocket', GLOBAL, plugins)[1].plugins.map((p) => [p.name, Object.keys(p.files)]));
   assert.deepEqual(pocket, { fstack: [], pocket: ['hooks/register.tsx'], backlog: [], 'spec-checks': [] });
   assert.equal(makeArms(null, GLOBAL, plugins)[0].plugins, undefined);

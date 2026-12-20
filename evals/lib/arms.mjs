@@ -77,6 +77,26 @@ export const PLUGINS = {
  * when one must run: the verifier agent, its row in the orchestrate table,
  * its brief template, the diagnose skill's "When a verifier checks the fix",
  * and the apply reference's criteria, break list and break steps.
+ *
+ * The effort arm cuts each sentence of fstack that tells Claude to set or
+ * pass an effort level for an agent: in the orchestrate skill, "pass `effort`
+ * on the Agent call" of step 4, the high level passed for a whole task of a
+ * batch, the cap at `high`, "change its effort", "raise the effort" and
+ * "Keep the reader at low", and
+ * the words that make effort a choice of each piece, in its description, its
+ * opening, the heading and the Done line of step 4; "Set `effort` wherever
+ * you set a model" in references/effort.md, and its guide to the level that
+ * fits a kind of work: the Levels table, the line that names it, and the
+ * levels of the Models notes; the effort of each phase in the
+ * workflow proposal of references/workflows.md; and "Set the agent's effort
+ * level instead" in the writing-for-agents skill. It keeps what describes a
+ * level as a fact: the fstack agents' own `effort` fields and their
+ * descriptions, the Effort column for the fstack agents and the fork, that a
+ * fork ignores the `effort` parameter, that a reader at a higher effort
+ * makes more tool calls, the researcher at `xhigh`, a uniform fan-out, and in references/effort.md what
+ * a level changes, each model's default level and the order in which Claude
+ * Code picks one. The pocket, backlog and spec-checks plugins state no
+ * effort rule.
  */
 export const CUTS = {
   pocket: {
@@ -145,7 +165,44 @@ export const CUTS = {
     rules: ['effort'],
     paragraphs: ['Set an effort level for each agent you start.', '- `low` for a lookup'],
     replace: [['A fork ignores `effort` and runs at this session\'s level. Start a fresh agent', 'Start a fresh agent']],
-    plugins: {},
+    plugins: {
+      fstack: {
+        'skills/orchestrate/SKILL.md': {
+          lines: ['- Raise an agent above `high` only when the user asks for it.'],
+          replace: [
+            ["each agent's model and effort, the brief", "each agent's model, the brief"],
+            [' This skill then sets the agent and the effort of each piece.', ' This skill then sets the agent of each piece.'],
+            ['## 4. Pick the agent and its effort', '## 4. Pick the agent'],
+            ['| `fstack:worker` | Opus | high, passed on the Agent call |', '| `fstack:worker` | Opus | medium |'],
+            [' For any other agent, pass `effort` on the Agent call.', ''],
+            [' Change its effort before you change its model.', ''],
+            [' When its work comes back shallow, raise the effort before you add instructions.', ''],
+            [' Keep the reader at low and give it one narrow question.', ' Give the reader one narrow question.'],
+            ['Done when each agent has an agent type, a model and an effort level.', 'Done when each agent has an agent type and a model.'],
+          ],
+        },
+        'skills/orchestrate/references/effort.md': {
+          lines: ['| Level | Use it for |', '| `low` | Short, scoped tasks', '| `medium` | Agent work', '| `high` | Review, harder', '| `xhigh` | One long', '| `max` | The rare task'],
+          replace: [
+            // The separator of the levels table, which the Models table's separator also starts with.
+            ['| --- | --- |\n\n', ''],
+            [' The guide in the table above does not set its level.', ''],
+            ['| `high` | `medium` for a well-specified agentic task, `high` for a harder or longer one. |', '| `high` | |'],
+            ['| `low` for short tool tasks. In a long', '| In a long'],
+            [' `high` for knowledge work and strict instruction following. |', ' |'],
+            [' Set `effort` wherever you set a model.', ''],
+          ],
+        },
+        'skills/orchestrate/references/workflows.md': {
+          lines: [],
+          replace: [['2. the agents of each phase: how many, which agent, and the effort,', '2. the agents of each phase: how many, and which agent,']],
+        },
+        'skills/writing-for-agents/SKILL.md': {
+          lines: [],
+          replace: [[" Set the agent's effort level instead, and raise it when the work comes back shallow.", '']],
+        },
+      },
+    },
   },
 };
 

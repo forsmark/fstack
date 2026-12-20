@@ -280,7 +280,9 @@ control run of 2026-12-16, sessions without the rule in CLAUDE.md still
 called the verifier. Each session also sees the description of the pocket
 plugin's `mcp__pocket__ask` tool, which says when to pocket a question and
 to go on. The backlog practice and the spec-checks apply reference name the
-verifier too, and a session loads them when it takes up their skill. So
+verifier too, and a session loads them when it takes up their skill. Step 4
+of the orchestrate skill states the effort rule: pass `effort` on the Agent
+call for any agent other than an fstack agent or a fork. So
 each arm loads its own copy of each plugin in `PLUGINS` of `lib/arms.mjs`:
 `fstack`, `pocket`, `backlog` and `spec-checks`. The full arm's copies are
 the plugins as they are. The arm without a rule cuts its text:
@@ -289,7 +291,7 @@ the plugins as they are. The arm without a rule cuts its text:
 | --- | --- |
 | `pocket` | In the pocket plugin's `hooks/register.tsx`, the "When to use it" part of the `ask` tool's description: its heading and its three bullets, which say to pocket a decision that can wait and go on, to decide the rest, and to ask in the chat only when work cannot go on. In the same description, "so you can continue". In the three texts on the `meanwhile` field, the Rules bullet, the field's description and the message for a missing field, "your default", so each says only that the field holds what you do until the answer comes. |
 | `verifier` | In fstack's `agents/verifier.md`, the sentence "Use after a unit of work and before you report it done." In fstack's `skills/orchestrate/SKILL.md`, the three bullets of step 7 that state the verifier, re-check and review rule, and "Step 7 sets the limit: one re-check, and no third check." in step 6. In backlog's `skills/practice/SKILL.md`, "When the task carries an OpenSpec change, the verifier of that review gets the criteria and the break list ...". In spec-checks' `skills/practice/references/apply.md`, the section's heading "The verifier sees the tests go red", which becomes "What a verifier gets", its first two sentences, "When a code review runs beside the verifier ...", "An agent that another session started gives no work to a verifier ...", "A session that archives and merges the change itself ..." and the Done line. |
-| `effort` | Nothing yet. The orchestrate skill and the agent descriptions state effort levels too. |
+| `effort` | In fstack's `skills/orchestrate/SKILL.md`, "For any other agent, pass `effort` on the Agent call." in step 4, the bullet "Raise an agent above `high` only when the user asks for it ...", "Change its effort before you change its model.", "When its work comes back shallow, raise the effort before you add instructions.", "Keep the reader at low and give it one narrow question.", which becomes "Give the reader one narrow question.", the level "high, passed on the Agent call" of a whole task of a batch, which becomes "medium", the level that `fstack:worker` sets itself, and the words that make effort a choice for each piece: "and effort" in the skill's description, "and the effort" in its opening, "and its effort" in the heading of step 4, and "and an effort level" in its Done line. In `references/effort.md`, "Set `effort` wherever you set a model.", and its guide to the level for a kind of work: the Levels table with its "Use it for" column, "The guide in the table above does not set its level.", and the levels that the Models table names for a kind of task, such as "`medium` for a well-specified agentic task". In `references/workflows.md`, "and the effort" in the agents of each phase of a proposal. In `skills/writing-for-agents/SKILL.md`, "Set the agent's effort level instead, and raise it when the work comes back shallow." |
 
 Each arm keeps what tells how to use a tool or brief an agent, not when one
 must run. The pocket arm keeps the `ask` tool, what it does and its rules
@@ -297,9 +299,24 @@ for writing a question. The verifier arm keeps the `fstack:verifier` agent
 itself, its row in the orchestrate table, its brief template in
 `references/briefs.md`, the diagnose skill's "When a verifier checks the
 fix", and the apply reference's criteria, break list and the steps in which
-a verifier breaks the code. A test checks that no agent, `SKILL.md`,
-reference or hooks module of a cut copy holds a sentence of the rule, and
-that the installed plugin holds each. `CUTS` in `lib/arms.mjs` gives the
+a verifier breaks the code. The effort arm keeps each fact on a level: the
+`effort` field of each fstack agent and the level that its description
+names, the Effort column of the orchestrate table for the fstack agents and
+the fork, that a fork ignores the `effort` parameter, that a reader at a
+higher effort makes more tool calls, the researcher at `xhigh`, a uniform
+fan-out, and in
+`references/effort.md` what a level changes, each model's default level and
+the order in which Claude Code picks one. The pocket,
+backlog and spec-checks plugins state no effort rule. A test checks that no
+agent, `SKILL.md`, reference or hooks module of a cut copy holds a sentence
+of the rule, and that the installed plugin holds each. For the effort arm,
+it also checks that each line of the copies that names effort, and each
+line of their Markdown files that names a level or the Agent call, is one of
+the kept facts, so a new sentence of the rule in a plugin fails the test. A
+second test checks each cut file of each arm as a whole: its lines must be
+the source's, without the cut lines and their paragraph blank lines, with
+the replacements made, as a plainer split by paragraphs computes them. So a
+cut that also drops a line it does not name fails. `CUTS` in `lib/arms.mjs` gives the
 plugin cuts by plugin and by file: the first words of each line that goes,
 such as a bullet, and each sentence with the text that replaces it. Every
 other byte of the file stays, except that lines that make a paragraph of
@@ -713,8 +730,6 @@ session id in its init event. Remove `~/.claude/session-env/<session id>` and
 
   Again: `node -e` reaches any folder, so the guard keeps an honest session
   in the sandbox and stops no session that tries to get out.
-- The arm without `effort` cuts no plugin text yet: the fstack plugin's
-  orchestrate skill and agent descriptions state effort levels.
 - The `effort` check reads only whether a call names an effort. It does not
   check that an fstack agent gets the level that `CLAUDE.md` states for it,
   because its definition sets that level and the call does not show it.
