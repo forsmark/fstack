@@ -30,7 +30,11 @@ a project's scripts folder, and the project owns them:
   `node scripts/verify/protected-configs.mjs --branch <branch>` from the base:
   the merge hook, `verify/merge-hook.sh`, which each clone installs as its
   `prepare-commit-msg` hook, runs it before each merge commit in the main
-  checkout, with HEAD's copy of the check. The owner approves one file at one content, or one set
+  checkout, with HEAD's copy of the check. verify installs the base's copy
+  of the hook by itself, and sets `merge.ff=false`, so a merge that could
+  fast-forward makes a merge commit too. The hook runs a project's own
+  `prepare-commit-msg` after its check, and a husky hook calls it with one
+  line. The owner approves one file at one content, or one set
   of protected keys, with a line in `config-approvals.txt`. The project's
   `.claude/settings.json` asks the owner before an Edit or Write of that file
   in every permission mode. A write through Bash or a script stays open
