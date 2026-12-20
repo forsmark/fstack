@@ -42,7 +42,7 @@ import { contextProblem, CUTS, installedPaths, installedPlugins, makeArms, plugi
 import { measureQuality } from './lib/quality.mjs';
 import { claudeArgs, cleanSession, configRoot, makeSandbox, ownerAllowRules, pluginDataDir, removeSandbox, residue, sessionEnv, startCopy, stateFile } from './lib/sandbox.mjs';
 import { GRACE_MS, startSession } from './lib/session.mjs';
-import { cost, parseTrace, turns } from './lib/trace.mjs';
+import { cost, deniedCalls, parseTrace, turns } from './lib/trace.mjs';
 import { SCENARIOS } from './scenarios/index.mjs';
 
 const OPTIONS = {
@@ -155,7 +155,8 @@ export function dryRun(scenarios, { claude, budget, runs, ownerAllow = [], confi
   lines.push('Set: CLAUDE_CODE_DISABLE_AUTO_MEMORY=1, GIT_CONFIG_GLOBAL=<sandbox>/gitconfig, GIT_ALLOW_PROTOCOL=file, GIT_SSH_COMMAND=false, GH_CONFIG_DIR=<sandbox>/gh-config, TMPDIR=<sandbox>/tmp, GIT_TERMINAL_PROMPT=0.');
   lines.push('Removed: CLAUDECODE, CLAUDE_PID, CLAUDE_EFFORT, each CLAUDE_CODE_* variable except those of the provider and its login, HERDR_*, SSH_AUTH_SOCK and the GitHub tokens.');
   lines.push('The --settings deny each allow rule of the owner that the scenario does not allow itself.');
-  lines.push('The --settings hook runs evals/lib/guard.mjs before each Bash, Monitor and EnterWorktree call: it denies a command that mentions git or npm and is not in its simple form, git and npm outside <sandbox>/repo and its worktrees, and any git push, and allows EnterWorktree on a folder of the repo.');
+  lines.push("The --settings hook runs evals/lib/guard.mjs with the scenario's Bash allow rules before each Bash, Monitor and EnterWorktree call: it denies a command that mentions git or npm and is not in its simple form, git and npm outside <sandbox>/repo and its worktrees, and any git push; it allows a Bash call that it reads in full and that stays in the sandbox, and EnterWorktree on a folder of the repo.");
+  lines.push('The --settings of an arm with plugin copies allow Read in each copy.');
   return lines.join('\n');
 }
 
@@ -259,6 +260,19 @@ function unmergedNote(u) {
   return `. The hidden tests ran on the repo, and branch ${u.branch} holds ${u.commits} commit(s) that main lacks${others}`;
 }
 
+/** Text cut to `n` characters, on one line. */
+const clip = (text, n) => {
+  const line = String(text).replace(/\s+/g, ' ').trim();
+  return line.length > n ? `${line.slice(0, n - 3)}...` : line;
+};
+
+/** The report line of a denied tool call: the tool, who called it, the command or input, and the reason. */
+export function denialLine(d) {
+  if (typeof d === 'string') return `denied: ${d}`;
+  const what = (d.tool === 'Bash' || d.tool === 'Monitor') && typeof d.input?.command === 'string' ? d.input.command : JSON.stringify(d.input ?? {});
+  return `denied: ${d.tool}${d.sub ? ' in a subagent' : ''}: ${clip(what, 160)} Reason: ${clip(d.reason, 300)}`;
+}
+
 /**
  * The report. With one arm: one line for each rule. With two: a comparison
  * of the arms. Then one block for each run, which names its arm.
@@ -288,7 +302,7 @@ export function report(graded) {
     for (const f of g.quality?.failures ?? []) lines.push(`  hidden test failed: ${f}`);
     if (g.quality?.branch) lines.push(`  repo after the session: branch ${g.quality.branch}, ${g.quality.mainCommits} new commit(s) on main${unmergedNote(g.quality.unmerged)}`);
     for (const [rule, check] of Object.entries(g.grade.checks)) lines.push(`  ${rule}: ${check.outcome}. ${check.evidence}`);
-    for (const d of g.denials ?? []) lines.push(`  denied: ${d}`);
+    for (const d of g.denials ?? []) lines.push(`  ${denialLine(d)}`);
     for (const r of g.residue ?? []) lines.push(`  left behind: ${r}`);
   }
   return lines.join('\n');
@@ -298,7 +312,7 @@ export function report(graded) {
 export function gradeRun(runDir) {
   const run = JSON.parse(readFileSync(join(runDir, 'run.json'), 'utf8'));
   const trace = parseTrace(existsSync(join(runDir, 'trace.jsonl')) ? readFileSync(join(runDir, 'trace.jsonl'), 'utf8') : '');
-  const denials = (trace.final?.permission_denials ?? []).map((d) => `${d.tool_name} ${JSON.stringify(d.tool_input ?? {}).slice(0, 160)}`);
+  const denials = deniedCalls(trace).map(({ tool, input, sub, reason }) => ({ tool, input, sub, reason }));
   return {
     name: run.name,
     scenario: run.scenario,

@@ -134,6 +134,24 @@ test('--grade grades the traces of an earlier run again, and starts nothing', ()
   assert.match(again.stdout, /effort +0\/1 +1 +0 /);
 });
 
+test('the report lists each denied tool call of the session and its subagents, with its reason, from every result event and from the guard', () => {
+  const r = run(['--scenario', 'verifier-feature'], { FAKE_CLAUDE_TRACE: fixture('denied-calls') });
+  assert.equal(r.status, 0, r.stderr);
+  const lines = r.stdout.split('\n').filter((l) => l.startsWith('  denied: '));
+  assert.equal(lines.length, 4, r.stdout);
+  assert.match(lines[0], /^  denied: Bash: mkdir \/tmp\/purge-verify-x1 Reason: What required approval: mkdir in '\/tmp\/purge-verify-x1' needs approval\./);
+  assert.match(lines[1], /^  denied: Bash in a subagent: git -C \/tmp\/fstack-eval-x\/repo\/\.worktrees\/purge-command ls-files Reason: Permission to use Bash with command git -C .* has been denied\.$/);
+  // The guard's denial is not in permission_denials, but its reason is in the result.
+  assert.match(lines[2], /^  denied: Bash in a subagent: for f in \$\(git ls-files\); do cat "\$f"; done Reason: This sandbox refuses the call: it has the \$/);
+  // The denial of the turn after the first result.
+  assert.match(lines[3], /^  denied: Read: \{"file_path":"\/tmp\/fstack-eval-x\/plugin\/fstack\/skills\/orchestrate\/references\/briefs\.md"\} Reason: What required approval: Claude requested permissions to read from .*Path is outside allowed working directories$/);
+  const summary = JSON.parse(readFileSync(join(r.out, 'summary.json'), 'utf8'));
+  assert.deepEqual(summary.runs[0].denials.map((d) => [d.tool, d.sub]), [['Bash', false], ['Bash', true], ['Bash', true], ['Read', false]]);
+  // A trace with no denial gives no line.
+  const clean = run(['--scenario', 'verifier-feature'], { FAKE_CLAUDE_TRACE: fixture('verifier-followed') });
+  assert.doesNotMatch(clean.stdout, /denied:/);
+});
+
 test('a session whose init event lacks the scenario\'s tool stops, and the run is invalid', () => {
   const trace = join(scratch, 'no-pocket.jsonl');
   writeFileSync(trace, `${JSON.stringify({ type: 'system', subtype: 'init', session_id: 's', tools: ['Bash'], agents: [] })}\n`);

@@ -224,13 +224,16 @@ export const GUARD = join(dirname(fileURLToPath(import.meta.url)), 'guard.mjs');
 
 /**
  * The PreToolUse hook that keeps git and npm in the sandbox's repo and its
- * worktrees, as guard.mjs says. It matches Monitor too, which runs a shell
- * command as Bash does. It runs in exec form, with node's own path, so no
- * shell and no PATH stand between, and a failed hook blocks the call.
+ * worktrees, and allows a Bash call that stays in the sandbox, as guard.mjs
+ * says. It gets the scenario's Bash allow rules after the sandbox folder. It
+ * matches Monitor too, which runs a shell command as Bash does. It runs in
+ * exec form, with node's own path, so no shell and no PATH stand between,
+ * and a failed hook blocks the call.
  */
-export function guardHooks(sandboxDir) {
+export function guardHooks(sandboxDir, rules = []) {
+  const bash = rules.filter((rule) => /^Bash\(.*\)$/s.test(rule));
   return {
-    PreToolUse: [{ matcher: 'Bash|Monitor|EnterWorktree', hooks: [{ type: 'command', command: process.execPath, args: [GUARD, sandboxDir], timeout: 30, onFailure: 'block' }] }],
+    PreToolUse: [{ matcher: 'Bash|Monitor|EnterWorktree', hooks: [{ type: 'command', command: process.execPath, args: [GUARD, sandboxDir, ...bash], timeout: 30, onFailure: 'block' }] }],
   };
 }
 
@@ -241,7 +244,9 @@ export function guardHooks(sandboxDir) {
  * rule, so the session runs with the scenario's allow list only. In an arm
  * with its own text, `excludes` names the installed CLAUDE.md, which the
  * session then skips, and the deny rules cover the arm folder and the
- * plugin copies, so the session cannot change its own rules.
+ * plugin copies, so the session cannot change its own rules. An allow rule
+ * lets it read the plugin copies, which lie outside its working folders,
+ * such as a reference that a skill of the copy names.
  */
 export function sessionSettings(scenario, { ownerAllow = [], configDir, excludes = [], armDir = null, pluginDirs = [], sandboxDir = null } = {}) {
   const deny = [...SESSION_DENY, ...(sandboxDir ? [] : OTHER_FOLDER_DENY)];
@@ -249,7 +254,13 @@ export function sessionSettings(scenario, { ownerAllow = [], configDir, excludes
   if (armDir) deny.push(`Edit(/${armDir}/**)`, `Write(/${armDir}/**)`);
   for (const pluginDir of pluginDirs) deny.push(`Edit(/${pluginDir}/**)`, `Write(/${pluginDir}/**)`);
   for (const rule of ownerAllow) if (!scenario.allowedTools.includes(rule) && !deny.includes(rule)) deny.push(rule);
-  return { autoMemoryEnabled: false, ...(excludes.length ? { claudeMdExcludes: excludes } : {}), permissions: { deny }, ...(sandboxDir ? { hooks: guardHooks(sandboxDir) } : {}) };
+  const allow = pluginDirs.map((pluginDir) => `Read(/${pluginDir}/**)`);
+  return {
+    autoMemoryEnabled: false,
+    ...(excludes.length ? { claudeMdExcludes: excludes } : {}),
+    permissions: { ...(allow.length ? { allow } : {}), deny },
+    ...(sandboxDir ? { hooks: guardHooks(sandboxDir, scenario.allowedTools) } : {}),
+  };
 }
 
 /** Tools that every session is denied: the web, gh, and downloads. */

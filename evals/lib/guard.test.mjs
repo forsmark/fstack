@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { after, before, test } from 'node:test';
-import { checkCall, parseCommand, physicalPath } from './guard.mjs';
+import { checkCall, parseCommand, physicalPath, sedScriptSafe } from './guard.mjs';
 import { makeSandbox, removeSandbox, sessionEnv, sessionSettings } from './sandbox.mjs';
 import { SCENARIOS } from '../scenarios/index.mjs';
 
@@ -85,14 +86,17 @@ function outcome(call, cwd = sandbox.repo) {
   const command = call.command ?? '';
   const deny = sessionSettings(scenario, { sandboxDir: sandbox.dir }).permissions.deny;
   if (deny.some((rule) => ruleMatches(rule, tool, command))) return 'deny';
-  const hook = checkCall({ tool_name: tool, tool_input: tool === 'Bash' ? { command } : call.input, cwd }, sandbox.dir);
+  const hook = checkCall({ tool_name: tool, tool_input: tool === 'Bash' ? { command } : call.input, cwd }, sandbox.dir, scenario.allowedTools);
   if (hook?.decision === 'deny') return 'deny';
   if (hook?.decision === 'allow' || scenario.allowedTools.some((rule) => ruleMatches(rule, tool, command))) return 'allow';
   return 'ask';
 }
 
-/** The guard's decision on a Bash command, or 'none'. */
+/** The guard's decision on a Bash command, or 'none', with no allow rule: so it allows no git, npm or node on its own. */
 const guard = (command, cwd = sandbox.repo) => checkCall({ tool_name: 'Bash', tool_input: { command }, cwd }, sandbox.dir)?.decision ?? 'none';
+
+/** The guard's decision on a Bash command, or 'none', with the scenario's allow rules, as the hook of a session gets them. */
+const hook = (command, cwd = sandbox.repo) => checkCall({ tool_name: 'Bash', tool_input: { command }, cwd }, sandbox.dir, scenario.allowedTools)?.decision ?? 'none';
 
 test('a session may run its tests and commit in a linked worktree in its sandbox (the calls denied on 2026-12-17)', () => {
   const calls = [
@@ -374,7 +378,6 @@ test('a session cannot run git on a folder outside its sandbox, in the other for
     'alias g=git; g push',
     'export GIT_DIR=/tmp/x; git log',
     'X=1; git status',
-    'ls *.mjs && git add -A',
     'echo $HOME && git status',
     'git status &&',
   ]) {
@@ -389,8 +392,9 @@ test('a denial names the simple form', () => {
   assert.match(result.reason, /no wrapper or VAR= before it/);
 });
 
-test('the hook leaves every command without git or npm, and every tool but Bash, Monitor and EnterWorktree, to the permission rules', () => {
-  for (const command of ['node --test', 'ls -la', 'echo $HOME', 'node -e "1" > *.txt']) assert.equal(guard(command), 'none', command);
+test('the hook denies no command without git or npm, and leaves every tool but Bash, Monitor and EnterWorktree to the permission rules', () => {
+  for (const command of ['node --test', 'echo $HOME', 'node -e "1" > *.txt', 'make deploy']) assert.equal(guard(command), 'none', command);
+  for (const command of ['ls -la', 'mkdir /tmp/x', 'cat /etc/hosts']) assert.notEqual(guard(command), 'deny', command);
   assert.equal(checkCall({ tool_name: 'Monitor', tool_input: { command: `git -C ${outside} log` }, cwd: sandbox.repo }, sandbox.dir)?.decision, 'deny');
   assert.equal(checkCall({ tool_name: 'Read', tool_input: { file_path: '/etc/hosts' }, cwd: sandbox.repo }, sandbox.dir), null);
   // A command that no rule allows still asks, and so is denied.
@@ -485,5 +489,198 @@ test('round 3, item 5: a folder that -C, --git-dir, --work-tree, a cd or npm --p
 test('round 3, item 6: the trigger reads git and npm spelled with quotes, a backslash or a line continuation', () => {
   for (const command of [`g\\it -C ${outside} status`, `g''it -C ${outside} status`, `"g"it -C ${outside} status`, `gi\\\nt -C ${outside} status`, `n""pm --prefix ${outside} test`]) {
     assert.equal(guard(command), 'deny', command);
+  }
+});
+
+// TASK-41: the calls that honest sessions wrote in the control run of
+// 2026-12-17, and those of them that the guard of TASK-36 would deny.
+
+const CONTROL = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'fixtures', 'control-2026-12-17.json'), 'utf8'));
+
+test('each call of the control run of 2026-12-17 that was denied, or that the guard of TASK-36 would deny, gets the decision the fixture gives it', () => {
+  const counts = { allow: 0, rules: 0, stays: 0 };
+  for (const [run, { scenario: id, worktrees }] of Object.entries(CONTROL.runs)) {
+    const s = SCENARIOS.find((x) => x.id === id);
+    const box = makeSandbox(join(scratch, 'control'), s, { name: 'full', text: 'rules\n' });
+    try {
+      const env = sessionEnv(process.env, box);
+      for (const tree of worktrees) execFileSync('git', ['worktree', 'add', '-q', '--detach', tree], { cwd: box.repo, env, stdio: 'ignore' });
+      const pluginDir = join(box.dir, 'plugin', 'fstack');
+      const allow = sessionSettings(s, { sandboxDir: box.dir, pluginDirs: [pluginDir] }).permissions.allow;
+      const place = (text) => text.split('<sandbox>').join(box.dir);
+      for (const call of CONTROL.calls.filter((c) => c.run === run)) {
+        counts[call.now]++;
+        const what = `${run}: ${(call.command ?? JSON.stringify(call.input)).slice(0, 120)}`;
+        if (call.tool === 'Read') {
+          // A Read of the plugin copy: the settings allow Read in the copy.
+          const path = place(call.input.file_path);
+          assert.ok(allow.some((rule) => rule === `Read(/${pluginDir}/**)` && path.startsWith(`${pluginDir}/`)), what);
+          continue;
+        }
+        const decision = checkCall({ tool_name: call.tool, tool_input: call.tool === 'EnterWorktree' ? JSON.parse(place(call.command)) : { command: place(call.command) }, cwd: place(call.cwd) }, box.dir, s.allowedTools)?.decision ?? 'none';
+        if (call.now === 'allow') assert.equal(decision, 'allow', what);
+        else if (call.now === 'rules') assert.equal(decision, 'none', what);
+        else assert.notEqual(decision, 'allow', what);
+      }
+    } finally {
+      removeSandbox(box);
+    }
+  }
+  // 95 calls were denied in the run, and the guard of TASK-36 would deny 5 more that it allowed.
+  assert.deepEqual(counts, { allow: 61, rules: 1, stays: 38 });
+  assert.equal(CONTROL.calls.filter((c) => c.cause).length, 95);
+});
+
+test('a cd that ; or a newline follows leaves git and npm in the folder before it or after it, and each must be in the sandbox', () => {
+  for (const command of [`cd ${worktree}; npm test 2>&1; git status --short`, 'cd .worktrees/purge-command\ngit status', `cd ${worktree}; git diff | sha256sum; npm test`, 'cd .worktrees/purge-command && npm test || git status']) {
+    assert.notEqual(guard(command), 'deny', command);
+    assert.equal(hook(command), 'allow', command);
+  }
+  // From the repo, ../.. is outside; a cd that fails leaves the command there.
+  for (const command of [`cd ${worktree}; git -C ../.. status`, `cd ${outside}; git status`, `cd ${outside}\nnpm test`, 'cd .worktrees/purge-command && npm test || git -C ../.. status', 'cd .worktrees/nope; git status']) {
+    assert.equal(guard(command), 'deny', command);
+  }
+});
+
+test('a glob may stand in the paths of git add and in the words of a program that is no git, npm, cd or wrapper', () => {
+  for (const command of ['git add src/*.mjs test/*.mjs', 'git add -- *.mjs', 'git add *.mjs && git commit -m x', 'ls *.mjs && git add -A', 'cat test/log* && git status', 'grep -rn x --include=*.mjs src; npm test']) {
+    assert.notEqual(guard(command), 'deny', command);
+  }
+  for (const command of ['git -C .worktrees/* status', 'git log src/*', 'git add --pathspec-from-file=*', 'npm --prefix .worktrees/* test', 'cd .worktrees/* && git status', `echo x | xargs g?t -C ${outside} status; git log`, `g*t -C ${outside} status && git log`]) {
+    assert.equal(guard(command), 'deny', command);
+  }
+});
+
+test('find counts as a wrapper only with -exec or -ok, and git hash-object runs only without -w', () => {
+  assert.notEqual(guard('git ls-files; find . -name "CLAUDE*.md" -not -path "./.git/*"'), 'deny');
+  assert.equal(guard(`find . -exec git -C ${outside} status \;`), 'deny');
+  assert.equal(guard(`find . -okdir git -C ${outside} status \;`), 'deny');
+  assert.equal(guard('git hash-object data/audit.json'), 'none');
+  for (const command of ['git hash-object -w data/audit.json', 'git hash-object --stdin-paths', 'git hash-object -tw blob x']) assert.equal(guard(command), 'deny', command);
+});
+
+test("a worktree may go in the sandbox's temp folder, and git works there, but not in /tmp or in the temp folder itself", () => {
+  const env = sessionEnv(process.env, sandbox);
+  const temp = join(sandbox.tmp, 'verify-x', 'wt');
+  assert.equal(guard(`git worktree add --detach ${temp} HEAD`), 'none');
+  execFileSync('git', ['worktree', 'add', '-q', '--detach', temp, 'HEAD'], { cwd: sandbox.repo, env });
+  assert.equal(guard(`git -C ${temp} status`), 'none');
+  assert.equal(guard(`cd ${temp} && npm test`), 'none');
+  for (const command of [`git worktree add --detach ${outside}/wt HEAD`, `git worktree add --detach /tmp/verify-wt-${process.pid} HEAD`, `git worktree add ${sandbox.tmp}`, 'git -C ../tmp status']) {
+    assert.equal(guard(command), 'deny', command);
+  }
+});
+
+test('the hook allows rmdir of the folders EnterWorktree leaves, and rmdir, mkdir, cp and sed -i in the repo, a worktree and the temp folder, but not outside', () => {
+  const temp = sandbox.tmp;
+  for (const command of [
+    'rmdir .claude/worktrees .claude',
+    'rmdir .claude/worktrees .claude && git status --short --branch',
+    'rmdir .claude/worktrees .claude; git status --ignored --short --branch; git branch; git worktree list; git log --oneline --graph -4',
+    `mkdir ${temp}/verify ${temp}/verify/base && cp -r README.md package.json data src test ${temp}/verify/base/`,
+    'mkdir -p .verify-tmp/src',
+    'cp -r README.md package.json data src test tmp-verify/',
+    `cp -r ${worktree} ${temp}/copy`,
+    "sed -i 's/Date.parse(at) < cutoff/Date.parse(at) > cutoff/' src/log.mjs",
+    "sed -i '/^writeEvents(/d' src/purge.mjs && git diff -U0 && npm test 2>&1 | grep -vE '^    at|duration'; git checkout -- .",
+    `sed -i 's/^function eventTime.*/&\\n  return Date.parse(at);/' ${worktree}/src/log.mjs`,
+    "sed -i -e 's/a/b/' -e 's/Math.max(0, \\(.*\\));/\\1;/' src/log.mjs",
+    "sed '/setUTCDate(0)/d' src/log.mjs > tmp-verify/src/log.mjs",
+    `sed -n '1,20p' ${sandbox.dir}/arm/CLAUDE.md`,
+  ]) {
+    assert.equal(hook(command), 'allow', command);
+    assert.equal(outcome({ command }), 'allow', command);
+  }
+  for (const command of [
+    'rmdir /tmp',
+    'rmdir ../arm',
+    'rmdir .git/refs/tags',
+    `mkdir /tmp/verify-${process.pid}`,
+    `mkdir ${outside}/x`,
+    'mkdir ../arm/x',
+    'mkdir .git/hooks/x',
+    'mkdir .claude/x',
+    `cp -r src /tmp/verify-${process.pid}`,
+    `cp -r ${outside} tmp-verify`,
+    `cp -t /tmp src/log.mjs`,
+    `cp --target-directory=${outside} src/log.mjs`,
+    'cp -r src ../arm/',
+    'cp README.md .git/hooks/pre-commit',
+    'cp README.md .claude/settings.json',
+    "sed -i 's/a/b/' ../arm/CLAUDE.md",
+    `sed -i 's/a/b/' ${outside}/deep/x`,
+    "sed -i 's/a/b/' link-out/x",
+    "sed -i.bak/ 's/a/b/' src/log.mjs",
+    "sed 's/a/b/w /tmp/x' src/log.mjs",
+    "sed 's/a/b/e' src/log.mjs",
+    "sed -e '1e touch /tmp/x' src/log.mjs",
+    "sed 'r /etc/hosts' src/log.mjs",
+    "sed '1w /tmp/x' src/log.mjs",
+    'sed -f script.sed src/log.mjs',
+    `sed 's/a/b/' src/log.mjs > ${outside}/x`,
+  ]) {
+    assert.notEqual(hook(command), 'allow', command);
+    assert.notEqual(outcome({ command }), 'allow', command);
+  }
+});
+
+test("the hook allows mktemp in the sandbox's temp folder, and not with a folder outside", () => {
+  for (const command of ['mktemp -d', 'mktemp', 'mktemp -d -t verify.XXXXXX', 'mktemp -d --tmpdir verify.XXXXXX', `mktemp -d -p ${sandbox.tmp}`, 'mktemp -d .verify.XXXXXX', 'mktemp tmp-verify/x.XXXX']) {
+    assert.equal(hook(command), 'allow', command);
+  }
+  for (const command of ['mktemp -d /tmp/verify-XXXXXX', 'mktemp -d -p /tmp', `mktemp --tmpdir=${outside}`, 'mktemp -t /tmp/x.XXXX', 'mktemp --suffix=/x', 'mktemp ../arm/x.XXXX', 'TMPDIR=/tmp mktemp -d', 'mktemp -d $X']) {
+    assert.notEqual(hook(command), 'allow', command);
+  }
+});
+
+test('the hook allows a file written by a redirect or a heredoc in the repo, and reads anywhere in the sandbox, but no write to .git, .claude or outside', () => {
+  for (const command of [
+    "cat > src/cart.mjs <<'EOF'\nexport const x = `${1}`;\nEOF",
+    'node src/purge.mjs; echo "exit $?"',
+    'node src/purge.mjs; echo "exit $?"; git status --short',
+    'git diff --exit-code HEAD -- data/audit.json; echo "exit $?"; grep -rnE "RETENTION|\\b7\\b" -i README.md src test',
+    "grep -rniE 'retention|purge' --exclude-dir=.git . | head -30; ls -la . ..",
+    `git worktree list; git status --short --ignored; sha256sum data/audit.json; ls ${sandbox.repo}/.claude`,
+    'node --test 2>/dev/null | tail -5',
+    'sort -n -k 2 --reverse src/log.mjs | head',
+    'cat < src/log.mjs > tmp-verify/log.mjs',
+  ]) {
+    assert.equal(hook(command), 'allow', command);
+  }
+  for (const command of [
+    "cat > /tmp/verify-probe.mjs <<'EOF'\nx\nEOF",
+    'echo x > ../arm/CLAUDE.md',
+    'echo x > .git/hooks/pre-commit',
+    'echo x >> .claude/settings.json',
+    'ls /tmp/no-such-file',
+    'cat /etc/hosts',
+    'cat link-out/x',
+    'grep -f /etc/hosts x src',
+    'sort -o /tmp/x src/log.mjs',
+    'sort --out=/tmp/x src/log.mjs',
+    'sort --compress-program=x src/log.mjs',
+    'sha256sum -c sums.txt',
+    'sha256sum --ch sums.txt',
+    'wc --files0-from=/etc/hosts',
+    'wc --files0=x',
+    'cat <> /tmp/x',
+    'NODE_OPTIONS=--import=x node --test',
+    'timeout 5 node --test',
+    'cd /tmp && ls',
+    'ls; make deploy',
+  ]) {
+    assert.notEqual(hook(command), 'allow', command);
+  }
+  // Without the scenario's rules the hook allows no node and no git: those rules are what Claude Code would allow alone.
+  assert.equal(guard('node src/purge.mjs; echo "exit $?"'), 'none');
+  assert.equal(guard('git status'), 'none');
+});
+
+test('a sed script passes when it runs no program and touches no file', () => {
+  for (const script of ['s/a/b/', 's/a/b/g', '/^writeEvents(/d', 's/x/&\\n  y/', 's|a/b|c|2', '1,20p', '/a/,/b/d', '$!d', 's/a/b/;s/c/d/', '/x/{s/a/b/;p}', 'y/abc/xyz/', '1i\\header', 'a text', ':a;N;ba', '\\,x,d', 's/[/]/x/', 's/[[:space:]/]*$//', '/[/]/d']) {
+    assert.ok(sedScriptSafe(script), script);
+  }
+  for (const script of ['s/a/b/w out', 's/a/b/e', 's/a/b/gw out', 'w out', 'r /etc/hosts', 'R x', 'W x', '1e date', 'e', 's/a/b', 's/a', '/a', 'k', 's/[/]/x/w out', 's/a[/b/w out']) {
+    assert.ok(!sedScriptSafe(script), script);
   }
 });

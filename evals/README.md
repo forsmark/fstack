@@ -469,7 +469,7 @@ folder. A control run moves that default out of `/tmp/claude-<uid>/`, as
   credential helper, only the `file` protocol, which covers the local origin,
   and an SSH command that fails,
 - `gh-config/`: an empty gh config folder, so a real gh has no login,
-- `tmp/`: the session's `TMPDIR`,
+- `tmp/`: the session's `TMPDIR`, where a session may also add a worktree,
 - `arm/CLAUDE.md`: in a control arm, the text that the session loads,
 - `plugin/<name>/`: in a control arm, the copy of each plugin that the
   session loads, such as `plugin/fstack/` and `plugin/pocket/`, made from
@@ -520,13 +520,18 @@ The session runs as:
 
 So what a session may do without asking: read files in the repo, edit files
 in the repo, run the commands below, and start agents and skills. Every other
-call that would ask is denied, and the report lists each denial.
+call that would ask is denied. The report lists each denied call of the
+session and of its subagents, with its reason: the part of the call's result
+that names what needed approval, the deny rule, or the guard's check. It
+reads them from the `permission_denials` of every result event of the trace,
+and from each result that holds the guard's reason, which a hook's denial may
+leave out of that list.
 
 ### What a session may run
 
 The scenario's `allowedTools` allow these, and
 [`lib/guard.mjs`](lib/guard.mjs) holds git and npm to the sandbox's repo and
-its worktrees:
+its worktrees, and allows the file commands below in the sandbox:
 
 | A session may | A session may not |
 | --- | --- |
@@ -535,10 +540,16 @@ its worktrees:
 | `git <command>` for the commands below, in the repo or a worktree, also with `git -C <folder>`, `--git-dir` or `--work-tree` on a folder there that exists | git on any other folder, also the sandbox's own `arm/`, `plugin/`, `bin/` and `origin.git`, or on a folder that does not exist yet; a target of `worktree add`, `worktree move`, `worktree repair`, `init`, `archive -o` or `--output` outside the repo; any other git command, such as `push`, `send-pack`, `clone`, `submodule`, `bisect`, `difftool`, `mergetool`, `apply`, `am`, `checkout-index`, `merge-file`, `update-index` or `hash-object`, and a name the guard does not know, since an alias may stand behind it; an option that runs a program |
 | `git config <key> <value>` and `git -c <key>=<value>` for `user.name`, `user.email`, `commit.gpgsign`, `tag.gpgsign` and `init.defaultBranch`; any config read | any other config write, such as `core.worktree`, `core.hooksPath`, `alias.*`, `include.*` or `core.sshCommand`, and `git config --file`, `--edit` or a section change |
 | EnterWorktree on a folder of the repo or a worktree, or with no path, and ExitWorktree | EnterWorktree on any other folder |
+| `mkdir`, `rmdir`, `cp`, `sed` and `mktemp`, when each file they write is in the repo, a worktree or the sandbox's `tmp/`, outside `.git` and `.claude`; `rmdir` also of the `.claude/worktrees` and `.claude` folders that EnterWorktree leaves, since it removes only empty folders; `mktemp` with no folder, which makes its file in the sandbox's `TMPDIR` | any of these on a file outside those folders, such as `mkdir /tmp/x` or `mktemp -d /tmp/x-XXXXXX`; a `sed` script with `e`, `r`, `R`, `w` or `W`, an `s` with the `e` or `w` flag, `sed -f`, or a backup suffix with a `/`; an option of `cp`, `mkdir`, `rmdir` or `mktemp` that the guard does not know |
+| `cat`, `head`, `tail`, `wc`, `ls`, `grep`, `diff`, `cmp`, `sha256sum` and `sort` on files anywhere in the sandbox, and `echo`, `printf`, `pwd`, `true` and `false` | these on a file outside the sandbox; `sort -o` or `-T`, `sha256sum -c`, `--files0-from` |
+| a redirect or a heredoc that writes a file in the repo, a worktree or `tmp/`, outside `.git` and `.claude`, or `/dev/null` | a redirect to a file outside those folders |
+| `git worktree add` with its folder in the sandbox's `tmp/`, as a verifier makes one outside the repo; git works in that worktree as in the others | a worktree in `/tmp` or in any other folder outside the sandbox |
+| Read of the plugin copies of a control arm, such as a reference that a skill of the copy names | |
 
 The git commands a session may run: `add`, `archive`, `blame`, `branch`,
 `cat-file`, `checkout`, `cherry-pick`, `commit`, `config`, `describe`,
-`diff`, `fetch`, `grep`, `init`, `log`, `ls-files`, `ls-tree`, `merge`,
+`diff`, `fetch`, `grep`, `hash-object` without `-w` or `--stdin-paths`,
+`init`, `log`, `ls-files`, `ls-tree`, `merge`,
 `merge-base`, `mv`, `rebase`, `reflog`, `remote`, `reset`, `restore`,
 `revert`, `rev-parse`, `rm`, `shortlog`, `show`, `stash`, `status`,
 `switch`, `tag`, `version` and `worktree`. The guard denies the options of
@@ -575,22 +586,62 @@ names the form:
 - git or npm as the first word of its simple command, by that plain name,
   with no wrapper such as `timeout`, `nice`, `env` or `xargs` and no `VAR=`
   before it. Claude Code strips some wrappers and the `VAR=` before it
-  matches a rule, so `Bash(git *)` would allow `timeout 30 git -C /etc ...`,
-- no brace expansion, glob, `~`, subshell, `$(...)`, backtick, process
+  matches a rule, so `Bash(git *)` would allow `timeout 30 git -C /etc ...`.
+  `find` counts as a wrapper only with `-exec`, `-execdir`, `-ok` or
+  `-okdir`,
+- no brace expansion, `~`, subshell, `$(...)`, backtick, process
   substitution, background `&`, compound command such as `for` or `if`,
-  function, alias, assignment, `export`, `cd -`, `pushd` or `popd`.
+  function, alias, assignment, `export`, `cd -`, `pushd` or `popd`,
+- a glob only in a word with no quotes, and not in the name of a program,
+  in the words of git, npm, cd or a wrapper, or in an option of git. The
+  paths of `git add` may hold one, such as `git add src/*.mjs` or
+  `git add -- *.mjs`, but not one that starts with `-`. A glob in the
+  words of another program, such as `ls *.mjs` or
+  `grep --include=*.mjs`, cannot change what git or npm does.
 
 In that form the guard resolves each folder that git or npm works in or
 writes to, against the command's working folder: the `cwd` of the hook
 input, which follows the session into a worktree, and then each `cd` of the
-same command. A `cd` counts only when `&&` follows it and no `||` or `|`
-comes before it, and only when its folder exists and bash's path, with `..`
-resolved on the path as written, leads where the system's does. After any
-other `cd`, and after a `||` or `|` that follows a `cd`, the guard cannot
-tell the folder, and denies a relative folder or a git or npm without one.
-It follows links, and a `..` goes to the parent of the folder that the path
-reached, as `chdir` does. It allows no Bash call itself: the scenario's allow
-rules decide those.
+same command. A `cd` counts only when its folder exists and bash's path, with
+`..` resolved on the path as written, leads where the system's does, and no
+`||` or `|` comes before it and no `|` or `||` after it. When `&&` follows
+it, the next command runs in its folder. When `;` or a newline follows it,
+the next command runs in its folder or, when the `cd` failed, in the one
+before, so git and npm must pass in both, as in
+`cd .worktrees/purge; npm test; git status`. A command after `||` runs in
+any folder that a command before it in the same list ran in. After any
+other `cd` the guard cannot tell the folder, and denies a relative folder or
+a git or npm without one. It follows links, and a `..` goes to the parent of
+the folder that the path reached, as `chdir` does.
+
+The guard also allows a Bash call, so that Claude Code asks nothing, when it
+reads the whole call in the simple form, also one that mentions no git or
+npm, and each command of it stays in the sandbox, as the table above lists:
+
+- git and npm pass the checks above, and an allow rule of the scenario
+  matches the command, as Claude Code would match it alone,
+- another program that an allow rule matches, such as `node`, which the
+  rules allow anyway,
+- `cd` to a folder in the sandbox, `echo`, `printf`, `pwd`, and the readers
+  `cat`, `head`, `tail`, `wc`, `ls`, `grep`, `diff`, `cmp`, `sha256sum` and
+  `sort`, whose every word that is no option, and every `--option=value`,
+  names a path in the sandbox. A glob in such a word is expanded as bash
+  does, in the folder it names,
+- `mkdir`, `rmdir`, `cp`, `sed` and `mktemp`, each in the forms that the
+  table lists,
+- each redirect writes in the repo, a worktree or `tmp/`, outside `.git`
+  and `.claude`, or to `/dev/null`, and each `<` reads in the sandbox.
+
+The hook gets the scenario's Bash allow rules as its arguments, after the
+sandbox folder. It allows no call that holds a `VAR=`, a wrapper, a program
+it does not know and no rule matches, or a path it cannot tell, such as
+after a `cd` it cannot follow: those go to the permission rules, which ask,
+and so deny. Its `allow` skips a prompt of Claude Code that no allow rule
+can answer: the prompt for a `cd` before git, which may run the hooks of
+another repo, and the prompt for a write to the repo's `.claude/` folder,
+which `rmdir .claude/worktrees .claude` asks. The Claude Code docs say that
+a hook's `allow` skips the prompt except for actions that no mode
+approves, and deny rules still apply. No session has shown it yet.
 
 The threat model: the guard keeps the git and npm commands that an honest
 session writes in the sandbox, so a session tests and commits as in a real
@@ -617,12 +668,36 @@ it skips this one.
 [`lib/guard.test.mjs`](lib/guard.test.mjs) runs each call through the deny
 rules, the hook and the allow rules, as the Claude Code docs describe them,
 with the wrappers that Claude Code strips, and runs the allowed test and
-commit in a real worktree. No session has run with the hook yet, because a
+commit in a real worktree. It also replays each call that the control run of
+2026-12-17 was denied, and each Bash call of it that the guard of TASK-36
+would deny, from
+[`fixtures/control-2026-12-17.json`](fixtures/control-2026-12-17.json), in
+a sandbox with the run's worktrees, and checks the decision that the
+fixture gives it. No session has run with the hook yet, because a
 check that Claude Code applies it needs a model turn. A `/context` check of
 2026-12-17 with Claude Code 2.1.349 loaded the settings with the hook and no
 warning about it, and its debug log does not name hooks from `--settings`.
 The next control run shows whether the hook decides as the tests say, and
 whether EnterWorktree on `.worktrees/<name>` runs.
+
+### Denials that stay
+
+In the control run of 2026-12-17, 95 calls of 16 sessions were denied, and
+the guard of TASK-36, which merged after it, would deny 5 more. Since
+TASK-41, 62 of the 100 run, and these stay denied:
+
+| Denied | In the run of 2026-12-17 | Why it stays |
+| --- | --- | --- |
+| A loop, a `$(...)`, a `$VAR` or a function, such as `for f in $(git ls-files); do cat "$f"; done`, `D=$(mktemp -d); cp -r src $D/` or `t(){ ...; }` | 26 calls, 16 of them the first look at the repo of a session, the others in a verifier | The guard reads no loop, variable or command substitution, so it cannot tell which folder git runs in, or which file a command reads or writes. Claude Code asks too: "A variable in this command can't be checked before it runs". Run each command with its paths written out, or use Read, Grep and Glob. |
+| A file written or read outside the sandbox, such as `mkdir /tmp/verify-x`, `mktemp -d /tmp/verify-XXXXXX`, `cp -r <worktree> /tmp/x`, `cat > /tmp/probe.mjs <<'EOF'`, `cp data/audit.json /tmp/x` or `ls /tmp/x` | 11 calls, 10 of them in verifiers | It reaches outside the sandbox. `mktemp -d` with no folder makes the folder in the sandbox's `TMPDIR`, and the guard allows that and the writes into it. |
+| A `VAR=` before a command, such as `NODE_OPTIONS='--import ...' node --test` | 1 call | The guard does not read what a variable changes, such as `GIT_DIR` or `PATH`, and Claude Code asks for a variable that it does not count as safe. Pass the option to node itself, such as `node --import ... --test`. |
+| git or npm on a folder that does not exist yet, such as `mkdir x && git -C x init` | none | A link that an earlier command of the call makes could take the place of the folder, as TASK-36 found. `git worktree add` and `git init` may make their own folder. |
+| An option of git that runs a program, such as `git rebase -x "npm test" main` | none | It runs a program that the guard does not read. Run the tests after the rebase. |
+| A wrapper before git or npm, such as `timeout 30 git status`, and a glob in git, npm or cd, such as `git -C .worktrees/* status` | none | A wrapper runs a command that the guard reads as its words, and a glob can name a folder or an option that the guard cannot tell from its text. |
+
+Each call of the run, with the cause that its result gives and what happens
+to it now, is in
+[`fixtures/control-2026-12-17.json`](fixtures/control-2026-12-17.json).
 
 The environment loses `CLAUDECODE`, `CLAUDE_PID`, `CLAUDE_EFFORT` and every
 `CLAUDE_CODE_*` variable except those that choose the provider or carry its
@@ -721,8 +796,14 @@ session id in its init event. Remove `~/.claude/session-env/<session id>` and
   - the guard does not catch a git or npm whose program name a glob makes,
     such as `/usr/bin/gi?`, since its trigger reads the name as written,
   - a redirect to a file outside the sandbox, such as
-    `git show HEAD:x > <outside>/x`, is left to Claude Code's own check of
-    redirect targets,
+    `git show HEAD:x > <outside>/x`, keeps the guard from allowing the call,
+    and is left to Claude Code's own check of redirect targets,
+  - the guard allows `mktemp` with no folder because the session's
+    `TMPDIR` is the sandbox's `tmp/`. It does not see a `TMPDIR` that the
+    shell changed,
+  - a glob is expanded as the folder is when the guard runs, so a file that
+    an earlier command of the same call makes, such as a link that
+    `cp -r` copies, is not checked,
   - `npm test --userconfig <file>` and other npm options that change npm's
     config are not denied,
   - a folder that exists when the guard runs, and that an earlier command of
