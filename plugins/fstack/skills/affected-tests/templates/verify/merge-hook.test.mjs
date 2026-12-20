@@ -3,6 +3,10 @@
  * a scratch git repository that holds the real check, and merges a branch
  * there with git itself. The last scenarios run verify.mjs, which installs the
  * base's copy of the hook by itself.
+ *
+ * The project keeps this file as it is. The next line names the version of
+ * the template for the fstack audit: a hash of its code, without its comments.
+ * fstack template d112c2b63287
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';

@@ -1,6 +1,10 @@
 /**
  * The check of the frozen tests, in scratch repositories. verify.mjs running
  * it is tested end to end in record.test.mjs.
+ *
+ * The project keeps this file as it is. The next line names the version of
+ * the template for the fstack audit: a hash of its code, without its comments.
+ * fstack template 1d1cc27a7461
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';

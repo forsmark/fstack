@@ -65,6 +65,9 @@
  *
  * The project edits protected-configs.txt and config-approvals.txt. It keeps
  * this file as it is: the fstack audit compares it with the template.
+ * The next line names the version of the template for the audit: a hash of
+ * its code, without its comments.
+ * fstack template 18d92ee240bd
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';

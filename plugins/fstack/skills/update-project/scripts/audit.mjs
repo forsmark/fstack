@@ -470,14 +470,33 @@ function regexEnd(text, start) {
 }
 
 /**
+ * Whether a file is a shell script: its first line is a shebang that names a
+ * shell, such as `#!/bin/sh`. The audit reads any other file as JavaScript.
+ */
+export function isShell(text) {
+  return /^#![ \t]*(?:\S*\/)?(?:env[ \t]+)?(?:sh|bash|dash|ksh|zsh)(?:\s|$)/.test(text.split('\n', 1)[0]);
+}
+
+/**
  * The code of a file without its formatting. Each run of whitespace becomes
  * one space, and the space next to a bracket or a comma goes. A comma before
  * a closing bracket goes too. A string in double quotes with no quote in it
  * reads as the same string in single quotes, and `return (a);` reads as
  * `return a;`. A formatter such as Prettier changes only these. A space
  * between two words, such as in 'a b', stays, so a change to it still counts.
+ *
+ * In a shell script, where a line break ends a command, only the indent, the
+ * space at the end of a line and the blank lines go. `shell` says how to read
+ * the file. By default its shebang says it, as isShell() reads it.
  */
-export function withoutFormatting(text) {
+export function withoutFormatting(text, shell = isShell(text)) {
+  if (shell) {
+    return text
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .join('\n');
+  }
   const all = tokens(text);
   const edits = [];
   all.forEach((t, k) => {
@@ -507,25 +526,35 @@ export function withoutFormatting(text) {
 }
 
 /**
- * The line that names the version of a template that a project edits for its
- * layout: CONFIG in verify.mjs, the layout in verify/affected.mjs, and the
- * tests that follow them in verify/affected.test.mjs and verify/record.test.mjs.
- * A copy keeps the line when it changes the layout, and takes the template's
- * line when it merges a newer template.
+ * The line that names the version of a template: each template that
+ * new-project copies has one, other than the two files of PROJECT_OWNED. A copy
+ * keeps the line when it changes the layout, and takes the template's line
+ * when it merges a newer template. It is a comment line of its own: `*` or
+ * `//` in JavaScript, `#` in a shell script.
  */
 const FINGERPRINT = /^[ \t]*(?:\*|\/\/)[ \t]*fstack template ([0-9a-f]{12})\b/m;
+const SHELL_FINGERPRINT = /^[ \t]*#[ \t]*fstack template ([0-9a-f]{12})\b/m;
 
-/** The fingerprint that a file's line names, or null when it has no such line. */
-export function fingerprintIn(text) {
-  return FINGERPRINT.exec(text)?.[1] ?? null;
+/** The fingerprint that a file's line names, or null when it has no such line. `shell` as in withoutFormatting(). */
+export function fingerprintIn(text, shell = isShell(text)) {
+  return (shell ? SHELL_FINGERPRINT : FINGERPRINT).exec(text)?.[1] ?? null;
 }
 
 /**
  * A file without the comments that fill whole lines: each comment with only
  * whitespace before it and after it on its lines. A comment after code, or
  * before code on the same line, stays.
+ *
+ * In a shell script such a comment is a line that starts with `#`, after its
+ * indent. The shebang on the first line is code, so it stays. The script reads
+ * line by line, so a line of a here-document or of a quoted string that
+ * starts with `#` reads as a comment too, and withoutFormatting() trims such
+ * lines. The templates hold no such line, and the test of the fingerprint
+ * fails when a shell template holds a here-document. `shell` as in
+ * withoutFormatting().
  */
-export function withoutComments(text) {
+export function withoutComments(text, shell = isShell(text)) {
+  if (shell) return text.split('\n').filter((line, k) => !line.trimStart().startsWith('#') || (k === 0 && line.startsWith('#!'))).join('\n');
   let out = '';
   let at = 0;
   for (const t of tokens(text)) {
@@ -543,10 +572,10 @@ export function withoutComments(text) {
 /**
  * The fingerprint of a template: a hash of its code without comments and
  * formatting. A change to the code changes it. A change to a comment, the
- * fingerprint line included, does not.
+ * fingerprint line included, does not. `shell` as in withoutFormatting().
  */
-export function fingerprint(text) {
-  return createHash('sha256').update(withoutFormatting(withoutComments(text))).digest('hex').slice(0, 12);
+export function fingerprint(text, shell = isShell(text)) {
+  return createHash('sha256').update(withoutFormatting(withoutComments(text, shell), shell)).digest('hex').slice(0, 12);
 }
 
 /**
@@ -625,9 +654,19 @@ function contentOf(file) {
 
 /**
  * The templates that a project makes its own: the list of protected configs
- * and the owner's approvals. The audit checks only that they exist.
+ * and the owner's approvals. The audit checks only that they exist, and they
+ * carry no fstack template line.
  */
 export const PROJECT_OWNED = ['verify/protected-configs.txt', 'verify/config-approvals.txt'];
+
+/**
+ * The templates that a project edits for its layout: CONFIG in verify.mjs, the
+ * layout in verify/affected.mjs, and the tests that follow them. A copy of one
+ * is `ok` when it names the template's line and holds each of its tests or
+ * names. A copy of any other template is `ok` only when it matches the
+ * template, apart from formatting.
+ */
+export const LAYOUT_TEMPLATES = ['verify.mjs', 'verify/affected.mjs', 'verify/affected.test.mjs', 'verify/record.test.mjs'];
 
 /** The ask rules that new-project writes into the project's .claude/settings.json. */
 export const SETTINGS_TEMPLATE = join(NEW_PROJECT_TEMPLATES, 'settings.json');
@@ -638,22 +677,27 @@ function templateCheck(file, theirs, template) {
   if (theirs == null) return check(id, 'missing', `scripts/${file}`);
   if (PROJECT_OWNED.includes(file)) return check(id, 'ok', `scripts/${file}, the project's own`);
   if (theirs === template) return check(id, 'ok', `scripts/${file} is the template`);
-  if (withoutFormatting(theirs) === withoutFormatting(template)) return check(id, 'ok', `scripts/${file} is the template, formatted`);
-  if (fingerprintIn(template)) {
-    // The template's code decides, also when its own line is out of date.
-    const version = fingerprint(template);
-    const named = fingerprintIn(theirs);
-    if (named !== version) {
-      const from = named ? `follows template ${named}` : 'has no fstack template line';
-      return check(id, 'old', `scripts/${file} is an older copy: it ${from}, and the template is ${version}.`);
-    }
-    const content = contentOf(file);
-    const held = new Set(content.of(theirs));
-    const lacks = content.of(template).filter((item) => !held.has(item));
-    if (lacks.length > 0) return check(id, 'old', `scripts/${file} names template ${version} but lacks its ${content.what} ${lacks.map((t) => `'${t}'`).join(', ')}. It is an older or an edited copy.`);
-    return check(id, 'ok', `scripts/${file} follows template ${version}, with the project's edits`);
+  // The copy reads as the template does, also when its shebang differs or is gone.
+  const shell = isShell(template);
+  if (withoutFormatting(theirs, shell) === withoutFormatting(template, shell)) return check(id, 'ok', `scripts/${file} is the template, formatted`);
+  if (!fingerprintIn(template, shell)) return check(id, 'old', `scripts/${file} differs from the template. It is an older or an edited copy.`);
+  // The template's code decides, also when its own line is out of date.
+  const version = fingerprint(template, shell);
+  const named = fingerprintIn(theirs, shell);
+  const older = () => check(id, 'old', `scripts/${file} is an older copy: it ${named ? `follows template ${named}` : 'has no fstack template line'}, and the template is ${version}.`);
+  if (!LAYOUT_TEMPLATES.includes(file)) {
+    // The project keeps such a file as the template is, so any difference is a gap. The line says which.
+    // A copy with the template's code and other comments stays old too: the template's copy brings its line, so later audits can name its version.
+    if (fingerprint(theirs, shell) === version) return check(id, 'old', `scripts/${file} has the code of template ${version}, and only its comments differ. Take the template's copy: it changes no code, and later audits can name its version.`);
+    if (named !== version) return older();
+    return check(id, 'old', `scripts/${file} is an edited copy: it names template ${version}, the current one, and its code differs from the template's.`);
   }
-  return check(id, 'old', `scripts/${file} differs from the template. It is an older or an edited copy.`);
+  if (named !== version) return older();
+  const content = contentOf(file);
+  const held = new Set(content.of(theirs));
+  const lacks = content.of(template).filter((item) => !held.has(item));
+  if (lacks.length > 0) return check(id, 'old', `scripts/${file} names template ${version} but lacks its ${content.what} ${lacks.map((t) => `'${t}'`).join(', ')}. It is an older or an edited copy.`);
+  return check(id, 'ok', `scripts/${file} follows template ${version}, with the project's edits`);
 }
 
 function affectedTestsPart(repo) {
@@ -824,9 +868,27 @@ function isLink(path) {
 }
 
 /**
+ * The merge hook that this clone installs, as `{ source, text }`: the copy of
+ * scripts/verify/merge-hook.sh that CONFIG.base of scripts/verify.mjs commits,
+ * which verify installs. While the base commits none, the copy in the working
+ * tree, which `sh scripts/verify/merge-hook.sh --install` installs. Whether
+ * that copy is older than the template is the check of its file.
+ */
+function installedHookSource(repo) {
+  const base = /^\s*base:\s*['"]([^'"]+)['"]/m.exec(read(join(repo, 'scripts', 'verify.mjs')) ?? '')?.[1];
+  if (base) {
+    const committed = spawnSync('git', ['cat-file', 'blob', `${base}:scripts/verify/merge-hook.sh`], { cwd: repo, encoding: 'utf8' });
+    if (committed.status === 0) return { source: `${base}:scripts/verify/merge-hook.sh`, text: committed.stdout };
+  }
+  const own = read(join(repo, 'scripts', 'verify', 'merge-hook.sh'));
+  return own != null ? { source: 'scripts/verify/merge-hook.sh', text: own } : { source: 'the template', text: readFileSync(MERGE_HOOK, 'utf8') };
+}
+
+/**
  * Whether git runs the merge hook before a merge commit in this clone: the
- * repo's own hooks folder holds the template as prepare-commit-msg, and the
- * file is executable. git keeps hooks out of a clone, so each clone installs
+ * repo's own hooks folder holds the copy that the clone installs, as
+ * installedHookSource() names it, as prepare-commit-msg, and the file is
+ * executable. git keeps hooks out of a clone, so each clone installs
  * it, and verify installs the base's copy by itself. With core.hooksPath set,
  * git reads its hooks from that folder, so a prepare-commit-msg there, or in
  * its parent folder as with husky, must call the merge hook. When that file is
@@ -842,8 +904,9 @@ function mergeHookCheck(repo) {
   const refused = (why) => check('merge-hook', 'differs', `the clone's prepare-commit-msg hook is another tool's, and it ${why}, so \`${INSTALL}\` moves nothing and installs nothing, and no merge runs the protected-config check. Ask the owner.`);
   if (link) return refused('is a symbolic link, which a move would break');
   if (text == null) return check('merge-hook', 'missing', `the clone has no merge hook, so a merge does not run the protected-config check of the base by itself. ${install}`);
-  if (text !== readFileSync(MERGE_HOOK, 'utf8')) {
-    if (/^# The merge hook\./m.test(text)) return check('merge-hook', 'old', `the prepare-commit-msg hook is an older copy of the merge hook. ${install}`);
+  const wanted = installedHookSource(repo);
+  if (text !== wanted.text) {
+    if (/^# The merge hook\./m.test(text)) return check('merge-hook', 'old', `the prepare-commit-msg hook is another copy of the merge hook than ${wanted.source}, which the clone installs. ${install}`);
     if (/\$0|\$\{0|basename/.test(text)) return refused('reads its own path or name, which a move would change');
     if (existsSync(`${file}.project`)) return refused(`would move to ${file}.project, which exists`);
     return check('merge-hook', 'missing', `the clone's prepare-commit-msg hook is another tool's, so no merge runs the protected-config check. \`${INSTALL}\` moves it to prepare-commit-msg.project beside it, and the merge hook runs it after its check`);

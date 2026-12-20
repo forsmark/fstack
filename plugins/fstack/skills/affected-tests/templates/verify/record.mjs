@@ -15,6 +15,10 @@
  *
  * Take `tree` from `git rev-parse <branch>^{tree}` and `baseCommit` from
  * `git rev-parse <baseRef>^{commit}`.
+ *
+ * The project keeps this file as it is. The next line names the version of
+ * the template for the fstack audit: a hash of its code, without its comments.
+ * fstack template 4bf8ef63e01a
  */
 import { spawnSync } from 'node:child_process';
 import {
