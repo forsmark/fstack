@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@worker-39'
 created_date: '2026-12-17T08:58:38Z'
-updated_date: '2026-12-20T13:05:25Z'
+updated_date: '2026-12-20T13:08:35Z'
 labels:
   - practice
 dependencies:
@@ -48,6 +48,8 @@ Review round (code review at high; the verifier passed all criteria). Fixes in 3
 4. audit.test.mjs:733: a shell template that holds '<<' fails the fingerprint test. Shown in a scratch copy: a here-document added to merge-hook.sh, with its line updated, failed with 'holds a here-document'. The withoutComments() comment names the limit.
 5. mergeHookCheck() compares the installed hook with installedHookSource() (audit.mjs:877, used at :907): the blob of scripts/verify/merge-hook.sh at CONFIG.base of scripts/verify.mjs, which verify installs, or the working tree's copy while the base has none. Test audit.test.mjs:359: an older committed copy installed reads ok, the template's copy reads old and names main:scripts/verify/merge-hook.sh, the base's copy decides over the working tree's, and base: 'trunk' moves it to trunk's copy. With the old audit.mjs it failed (old instead of ok). merge-hook.sh:64-67 header comment says what the audit compares (fingerprint unchanged, a2b572d4cb7e).
 Checks on the clean tree at 34a0fec: audit tests pass 76, fail 0; check-repo every rule passes; template suite in a scratch repo pass 313, fail 0, scratch repo deleted.
+
+Review round (2026-12-20). The verifier passed all 9 criteria and all 4 breaks. The code review at high found 1 important point, 3 nits and 1 pre-existing point; fixed in 34a0fec and 59cca67 by @worker-39. The verifier re-check of the fixes passed criteria 2 to 7 and its 3 breaks. Criterion 1 failed: update-project SKILL.md, the frozen-tests, verify-protected and gitignore-protected items, still said to take the template's verify/protected-configs.mjs, with no step that shows the owner the differences. These lines were on main before. Fix a25b9ac: each item now merges the template's code into the repo's copy, as the item on an old file says, and shows the owner each difference that the template does not explain. No third check, by the verifier rule. The projects item still says to take the template's code of verify/affected.mjs and keep the layout: that is a layout template, and the hand changes it drops are the ones that PROJECTS replaces, so it stays. Checks at the fix: update-project tests 76 pass, 0 fail; check-repo passes.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
